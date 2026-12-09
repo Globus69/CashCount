@@ -5,15 +5,16 @@ import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs'
 
 class Node {
   constructor(tagName) { this.tagName = tagName; this.children = []; this.parent = null; this.textContent = ''; this.listeners = {}; this._value = ''; this.checked = false; this.disabled = false; this.style = {}; }
-  appendChild(child) { child.parent = this; this.children.push(child); return child; }
+  appendChild(child) { child.parent = this; child.parentNode = this; this.children.push(child); return child; }
   replaceChildren(...children) { this.children = []; children.forEach((child) => this.appendChild(child)); }
   setAttribute(name, value) { this[name] = value; }
   addEventListener(name, fn) { this.listeners[name] = fn; }
+  focus() { globalThis.document.activeElement = this; }
   get value() { return this.tagName === 'select' && !this._value ? this.children[0]?.value ?? '' : this._value; }
   set value(value) { this._value = value; }
   async click() { await this.listeners.click?.(); }
 }
-globalThis.document = { createElement: (tag) => new Node(tag) };
+globalThis.document = { createElement: (tag) => new Node(tag), activeElement: null };
 
 const walk = (node) => [node, ...node.children.flatMap(walk)];
 const text = (node) => `${node.textContent} ${node.children.map(text).join(' ')}`;
@@ -34,12 +35,12 @@ const fixture = () => {
   data.envelopes.buckets.push({ id: 'food-bucket', name: 'Lebensmittel', categoryIds: ['food'] }, { id: 'rent-bucket', name: 'Wohnen', categoryIds: ['rent'] });
   return normalizeDesktopData(data);
 };
-function screen(initial = fixture()) {
+function screen(initial = fixture(), { failSave = false } = {}) {
   let data = initial; const listeners = new Set(); const notices = [];
   const container = new Node('main');
   const ctx = {
     getData: () => data,
-    updateData: async (next) => { data = normalizeDesktopData(next); listeners.forEach((listener) => listener()); return data; },
+    updateData: async (next) => { if (failSave) throw new Error('Speichern fehlgeschlagen'); data = normalizeDesktopData(next); listeners.forEach((listener) => listener()); return data; },
     today: () => '2026-03-09',
     notify: (...args) => notices.push(args),
     nativeRequest: async () => ({}),
@@ -161,5 +162,64 @@ test('fehlgeschlagene Zuweisung behält den Betrag zur Korrektur', async () => {
   field(ui.container, 'Eurobetrag').value = '101,00';
   await button(ui.container, 'Jetzt zuweisen').click();
   assert.equal(field(ui.container, 'Eurobetrag').value, '101,00');
+  ui.cleanup();
+});
+
+function assertFieldError(ui, control, expectedValue, before, message) {
+  assert.equal(globalThis.document.activeElement, control, 'Fehlerfeld erhält Fokus');
+  assert.equal(control['aria-invalid'], 'true');
+  const detail = walk(ui.container).find((node) => node.id === control['aria-describedby']);
+  assert.ok(detail, 'Feldfehlermeldung ist im DOM vorhanden');
+  assert.match(detail.textContent, message);
+  if (expectedValue !== undefined) assert.equal(control.type === 'checkbox' ? control.checked : control.value, expectedValue);
+  assert.deepEqual(ui.data, before, 'fehlgeschlagene Aktion ändert den Zustand nicht');
+  assert.equal(ui.notices.some((notice) => notice[1] === 'success'), false, 'kein falscher Erfolg');
+}
+
+test('Feldfehler und Fokus für Anlegen, Bearbeiten, Zuweisen, Ändern, Verschieben und Kontoauswahl', async () => {
+  const cases = [
+    {
+      label: 'Anlegen', setup: (ui) => { field(ui.container, 'Neuer Umschlag').value = 'Lebensmittel'; },
+      action: 'Umschlag anlegen', get: (ui) => field(ui.container, 'Neuer Umschlag'), value: 'Lebensmittel', message: /existiert bereits/,
+    },
+    {
+      label: 'Bearbeiten', setup: (ui) => { field(walk(ui.container).find((node) => node.tagName === 'article'), 'Name').value = 'Wohnen'; },
+      action: 'Änderungen speichern', get: (ui) => field(walk(ui.container).find((node) => node.tagName === 'article'), 'Name'), value: 'Wohnen', message: /existiert bereits/,
+    },
+    {
+      label: 'Zuweisen', setup: (ui) => { field(ui.container, 'Eurobetrag').value = '101,00'; },
+      action: 'Jetzt zuweisen', get: (ui) => field(ui.container, 'Eurobetrag'), value: '101,00', message: /Zuweisung übersteigt/,
+    },
+    {
+      label: 'Ändern', allocation: true, setup: (ui) => { field(ui.container, 'Eurobetrag ändern').value = '101,00'; },
+      action: 'Zuweisung ändern', get: (ui) => field(ui.container, 'Eurobetrag ändern'), value: '101,00', message: /Zuweisung übersteigt/,
+    },
+    {
+      label: 'Verschieben', allocation: true, setup: (ui) => { field(ui.container, 'Eurobetrag verschieben').value = '70,00'; },
+      action: 'Virtuell verschieben', get: (ui) => field(ui.container, 'Eurobetrag verschieben'), value: '70,00', message: /insufficient source allocation/,
+    },
+    {
+      label: 'Kontoauswahl', setup: (ui) => { field(ui.container, 'Bar').checked = false; },
+      action: 'Konten und Regel speichern', get: (ui) => field(ui.container, 'Bar'), value: false, message: /Mindestens ein Finanzierungskonto/,
+    },
+  ];
+  for (const item of cases) {
+    const data = fixture();
+    if (item.allocation) data.envelopes.allocations.push({ id: 'a', month: '2026-03', bucketId: 'food-bucket', amountCents: 6000 });
+    const ui = screen(data);
+    item.setup(ui);
+    const before = structuredClone(ui.data);
+    await button(ui.container, item.action).click();
+    assertFieldError(ui, item.get(ui), item.value, before, item.message);
+    ui.cleanup();
+  }
+});
+
+test('DOM-Speicherfehler behält Eingabe, Fokus und Zustand ohne Erfolgsmeldung', async () => {
+  const ui = screen(fixture(), { failSave: true });
+  field(ui.container, 'Neuer Umschlag').value = 'Freizeit';
+  const before = structuredClone(ui.data);
+  await button(ui.container, 'Umschlag anlegen').click();
+  assertFieldError(ui, field(ui.container, 'Neuer Umschlag'), 'Freizeit', before, /Speichern fehlgeschlagen/);
   ui.cleanup();
 });

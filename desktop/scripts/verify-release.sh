@@ -155,7 +155,7 @@ check_syntax > "$run_dir/syntax.log" 2>&1
 record SOURCE_SYNTAX node-and-shell "$?"
 
 if [ "$mode" = full ]; then
-  (cd "$root" && node --test desktop/tests/*.test.mjs \
+  (cd "$root" && node --test --test-reporter=tap desktop/tests/*.test.mjs \
     desktop/tests/integration/*.test.mjs desktop/tests/acceptance/*.test.mjs) \
     > "$run_dir/node-tests.log" 2>&1
   node_exit=$?
@@ -168,8 +168,10 @@ counts = {}
 for key in ('tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'):
     hits = re.findall(r'^# ' + key + r' (\d+)\s*$', text, re.M)
     counts[key] = int(hits[-1]) if hits else None
-valid = (exit_code == 0 and counts['tests'] is not None and counts['tests'] > 0
+valid = (exit_code == 0 and text.startswith('TAP version 13\n')
+         and counts['tests'] is not None and counts['tests'] > 0
          and all(counts[k] is not None for k in counts)
+         and counts['pass'] > 0
          and counts['fail'] == counts['cancelled'] == 0
          and counts['tests'] == sum(counts[k] for k in ('pass', 'fail', 'cancelled', 'skipped', 'todo')))
 output.write_text(json.dumps({'processExit': exit_code, 'counts': counts, 'validPass': valid}, indent=2) + '\n')

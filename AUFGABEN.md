@@ -8,21 +8,19 @@
 - [x] **F02 Kategorielimits** · Ausgabe-Blätter begrenzen; unbudgetierte Ausgaben bleiben im Gesamt-Ist.
 - [x] **F03 Soll/Ist/Rest** · Fehlendes und Null-Limit, negative Reste und Rückdatierung unterscheidbar.
 - [x] **F04 Monatsvorlagen/Historie** · Kopie nur bewusst; frühere Monatspläne lesbar.
+- [x] **F05 Jahreskosten/Rücklagen/Ziele** · Monatsrate und virtuelle Zuweisung bleiben Plan; Zweck, Fälligkeit und einmalige Ist-Zahlung zählen zusammen nur einmal. Nur ein ausdrücklich verknüpfter, gedeckter Umschlag wird als Finanzierung angezeigt.
 - [x] **F06 Planposten/Fälligkeitskalender** · Plan getrennt vom Ist; expliziter Buchungsabgleich.
 - [x] **F07 Prognose 30/90 Tage** · Ist-Startsaldo, offene Termine, Konten und Transfers.
 - [x] **F08 Budgetübertrag** · Aus, nur positiver Rest oder vorzeichenbehaftet bewusst wählbar.
 - [x] **F09 Was-wäre-wenn** · Betrag/Termin nur in der Vorschau geändert.
+- [x] **F10 Gedecktes Umschlagbudget** · Zuweisung prüft den Istbestand ausgewählter Konten; Defizit und ungedeckter Betrag bleiben sichtbar. Ein optionaler Zielbezug verwendet dieselbe Deckung nur einmal.
 - [x] **F11 Erstattungszuordnung** · Explizite Teilbeträge; getrennt beschriftetes Netto im Erstattungsmonat.
-
-## In Arbeit: Integrationsnachweis fehlt
-
-- [ ] **F05 Jahreskosten/Rücklagen/Ziele** · Zielmodul und Ziel-UI sind synthetisch geprüft; die laufende Ziel- und Zweckintegrationsarbeit ist noch abzunehmen. Monatsrate, Zweck und einmalige Ist-Zahlung müssen zusammen nur einmal zählen.
-- [ ] **F10 Gedecktes Umschlagbudget** · Umschlagmodul und UI sind synthetisch geprüft; die laufende Deckungsintegration ist noch abzunehmen. Zuweisung darf Istmittel nicht übersteigen; Defizit und Zweckreserven müssen sichtbar bleiben.
 
 ## Automatisch geprüft, noch keine Gesamtfreigabe
 
 - [x] **QS-01 Fachfunktionen** · 118 synthetische Node-Tests für Modell, Budget, Ziele, Planung, Prognose, Umschläge, Erstattungen, Konten und Finanzintegration bestanden (09.12.2026; Befehl und Grenze im [Fortschritt](desktop/release/PROJEKT-FORTSCHRITT.md)).
 - [x] **QS-02 Persistenz/Sync-Core** · 55 synthetische Node-Tests für Backup, mobile-v2-Importe, getrennte Dateien, Konflikte, Teil-Upload und Settings-UI bestanden (09.12.2026).
+- [x] **QS-05 F05/F10-Integration und UI** · 35 gezielte Core-/Integrations-/Finanztests und 46 UI-Tests bestanden (09.12.2026; Befehle und Grenze im [Fortschritt](desktop/release/PROJEKT-FORTSCHRITT.md)).
 - [ ] **QS-03 Gesamtsuite** · Nach Abschluss aller Quellautoren `cd desktop && npm test` vollständig grün; Fehler beheben und erneut ausführen.
 - [ ] **QS-04 Native Headless-Prüfung** · Host, Bridge, Speicher und GitHub-Transport mit temporären synthetischen Daten vollständig grün.
 
@@ -37,4 +35,4 @@
 
 **Schutzgrenze:** `src/**`, mobile Formate, Cache, Workflows und Live-Deployment bleiben unangetastet. Bestehende Konten und Ledger-Referenzen bleiben erhalten. Nur freiwillige zusätzliche Desktop-Konfigurationskonten mit späterer ID, Name und Cent-Startwert; kein automatisch erzeugter Bestand. Keine echten Profile, Keychain-, Token- oder Finanzdaten für Prüfungen.
 
-**Kurze Zuordnung (Metadaten, kein Laufzeitstatus):** CashCount T1 Native · T2 QA-Helfer · T3 Settings · T4 Budgets/Goals/Envelopes · T5 DOM-Abnahme · T6 Fortschrittsdoku. Älteres T9 Shell läuft nur aus; keine neuen Jobs dort. Die separaten App-Aufträge T7 Persistenz/Sync, T8 Mac-Host und T9 Haupt-UI/Integration sind hier keine erledigten Freigaben. Keine Prozentwerte aus Agentenlaufzeiten abgeleitet.
+**Plan-/zuletzt zuständige Rollen, kein Laufzeitstatus:** CashCount-Terminals 1–6: T1 Modell/Vertrag, T2 Budgets, T3 Ziele, T4 Prognose, T5 Umschläge, T6 Erstattungen/Einstellungen. Terminal 7–9 gehören zu einem anderen Projekt. Separate App-Arbeitsstränge T7 Persistenz/Sync, T8 Mac-Host und T9 Haupt-UI/Integration bezeichnen hier keine Terminalbelegung und keine erledigte Freigabe. Die expliziten Fxx-IDs bleiben eindeutig und stehen gemäß Terminal-Zentrale-Vertrag am Anfang jedes Planpunkts; Prozentwerte werden nicht aus Laufzeiten abgeleitet.

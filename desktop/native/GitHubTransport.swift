@@ -62,7 +62,7 @@ final class GitHubTransport {
             guard let file = payload["file"] as? String, Self.files.contains(file) else {
                 completion(.failure(GitHubTransportError("GITHUB_CONFIG", "Ungültiger Sync-Dateiname"))); return
             }
-            lock.lock(); let repo = self.repo; let token = self.token; lock.unlock()
+            lock.lock(); let repo = self.repo; let token = self.token; let requestedGeneration = generation; lock.unlock()
             guard let repo, let token else {
                 completion(.failure(GitHubTransportError("GITHUB_CONFIG", "GitHub ist nicht konfiguriert"))); return
             }
@@ -81,7 +81,8 @@ final class GitHubTransport {
                 guard expectedSha == nil || Self.validSHA(expectedSha!) else {
                     completion(.failure(GitHubTransportError("GITHUB_FORMAT", "Ungültiger SHA"))); return
                 }
-                write(url: url, file: file, content: content, sha: expectedSha, token: token, completion: completion)
+                verifyPrivateAndWrite(repo: repo, generation: requestedGeneration, url: url, file: file,
+                                      content: content, sha: expectedSha, token: token, completion: completion)
             }
         default:
             completion(.failure(GitHubTransportError("GITHUB_CONFIG", "Unbekannte GitHub-Aktion")))
@@ -149,6 +150,47 @@ final class GitHubTransport {
                 }
                 completion(.success(["sha": sha, "content": content]))
             }
+        }
+    }
+    private func verifyPrivateAndWrite(repo: String, generation requestedGeneration: Int, url: URL,
+                                       file: String, content: String, sha: String?, token: String,
+                                       completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        guard let metadataURL = URL(string: "https://api.github.com/repos/\(repo)"),
+              metadataURL.scheme == "https", metadataURL.host == "api.github.com" else {
+            completion(.failure(GitHubTransportError("GITHUB_CONFIG", "Ungültige GitHub-Adresse"))); return
+        }
+        requestAsync(request(metadataURL, token: token, method: "GET")) { result in
+            let failure: GitHubTransportError?
+            switch result {
+            case .failure(let error):
+                failure = error as? GitHubTransportError ?? GitHubTransportError("GITHUB_NETWORK", "GitHub ist nicht erreichbar")
+            case .success(let (status, body, response)):
+                if status != 200 {
+                    failure = self.statusError(status, response)
+                } else if let privateValue = body["private"] as? NSNumber,
+                          CFGetTypeID(privateValue) == CFBooleanGetTypeID(), privateValue.boolValue {
+                    failure = nil
+                } else {
+                    failure = GitHubTransportError("GITHUB_FORBIDDEN", "Repository ist nicht nachweislich privat")
+                }
+            }
+            self.lock.lock()
+            guard self.generation == requestedGeneration, self.repo == repo, self.token == token else {
+                self.lock.unlock()
+                completion(.failure(GitHubTransportError("GITHUB_CONFIG", "Konfiguration wurde geändert")))
+                return
+            }
+            if let failure {
+                self.generation += 1
+                self.repo = nil
+                self.token = nil
+                self.lock.unlock()
+                completion(.failure(failure))
+                return
+            }
+            // Generation check and PUT dispatch form one critical section.
+            self.write(url: url, file: file, content: content, sha: sha, token: token, completion: completion)
+            self.lock.unlock()
         }
     }
     private func write(url: URL, file: String, content: String, sha: String?, token: String, completion: @escaping (Result<[String: Any], Error>) -> Void) {

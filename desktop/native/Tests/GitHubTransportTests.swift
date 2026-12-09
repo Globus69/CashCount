@@ -6,11 +6,18 @@ final class FakeGitHubProtocol: URLProtocol {
     static var headers: [String: String] = [:]
     static var lastRequest: URLRequest?
     static var lastBody: Data?
+    static var requests: [URLRequest] = []
+    static var metadataStatus: Int?
+    static var metadataBody: [String: Any]?
+    static var pauseNextMetadata = false
+    static let metadataEntered = DispatchSemaphore(value: 0)
+    static let releaseMetadata = DispatchSemaphore(value: 0)
     static var outage = false
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         Self.lastRequest = request
+        Self.requests.append(request)
         if let body = request.httpBody { Self.lastBody = body }
         else if let stream = request.httpBodyStream {
             stream.open(); defer { stream.close() }
@@ -26,8 +33,23 @@ final class FakeGitHubProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: Self.responseStatus, httpVersion: nil, headerFields: Self.headers)!
-        let body = try! JSONSerialization.data(withJSONObject: Self.responseBody)
+        let isMetadata = request.url?.path == "/repos/owner/repo" && request.httpMethod == "GET"
+        if isMetadata && Self.pauseNextMetadata {
+            Self.pauseNextMetadata = false
+            Self.metadataEntered.signal()
+            DispatchQueue.global().async {
+                _ = Self.releaseMetadata.wait(timeout: .now() + 5)
+                self.respond(isMetadata: isMetadata)
+            }
+            return
+        }
+        respond(isMetadata: isMetadata)
+    }
+    private func respond(isMetadata: Bool) {
+        let status = isMetadata ? (Self.metadataStatus ?? Self.responseStatus) : Self.responseStatus
+        let object = isMetadata ? (Self.metadataBody ?? Self.responseBody) : Self.responseBody
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: Self.headers)!
+        let body = try! JSONSerialization.data(withJSONObject: object)
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
@@ -100,20 +122,66 @@ FakeGitHubProtocol.headers = [:]
 FakeGitHubProtocol.outage = true
 check(code(call("read", first)) == "GITHUB_NETWORK", "Netzausfall")
 FakeGitHubProtocol.outage = false
+FakeGitHubProtocol.metadataStatus = 200
+FakeGitHubProtocol.metadataBody = ["private": true]
 FakeGitHubProtocol.responseStatus = 201
 FakeGitHubProtocol.responseBody = ["content": ["sha": newSHA]]
 let create = try call("write", ["file": file, "content": "{}", "expectedSha": NSNull()]).get()
 check(create["sha"] as? String == newSHA, "201 neue Datei")
+check(FakeGitHubProtocol.requests.suffix(2).map { $0.httpMethod ?? "" } == ["GET", "PUT"], "Privatprüfung unmittelbar vor Anlage")
 let createBody = try JSONSerialization.jsonObject(with: FakeGitHubProtocol.lastBody!) as! [String: Any]
 check(createBody["sha"] == nil, "Neuanlage ohne SHA")
 FakeGitHubProtocol.responseStatus = 200
 let update = try call("write", ["file": file, "content": "{}", "expectedSha": oldSHA]).get()
 check(update["sha"] as? String == newSHA, "200 Update")
+check(FakeGitHubProtocol.requests.suffix(2).map { $0.httpMethod ?? "" } == ["GET", "PUT"], "Privatprüfung unmittelbar vor Update")
 let updateBody = try JSONSerialization.jsonObject(with: FakeGitHubProtocol.lastBody!) as! [String: Any]
 check(updateBody["sha"] as? String == oldSHA, "Update mit CAS-SHA")
 FakeGitHubProtocol.responseStatus = 409
 check(code(call("write", ["file": file, "content": "{}", "expectedSha": oldSHA])) == "GITHUB_CONFLICT", "409 SHA-Konflikt")
 check(code(call("write", ["file": file, "content": "{}", "expectedSha": "bad"])) == "GITHUB_FORMAT", "ungültiger SHA lokal abgewiesen")
+FakeGitHubProtocol.responseStatus = 200
+FakeGitHubProtocol.responseBody = ["content": ["sha": newSHA]]
+for (status, body, expected) in [(200, ["private": false] as [String: Any], "GITHUB_FORBIDDEN"),
+                                 (404, [:], "GITHUB_NOT_FOUND"), (401, [:], "GITHUB_AUTH"),
+                                 (403, [:], "GITHUB_FORBIDDEN"), (429, [:], "GITHUB_RATE_LIMIT")] {
+    FakeGitHubProtocol.metadataStatus = status
+    FakeGitHubProtocol.metadataBody = body
+    let before = FakeGitHubProtocol.requests.filter { $0.httpMethod == "PUT" }.count
+    check(code(call("write", ["file": file, "content": "{}", "expectedSha": oldSHA])) == expected,
+          "Metadaten \(status) verhindert Content-Write")
+    check(FakeGitHubProtocol.requests.filter { $0.httpMethod == "PUT" }.count == before, "kein PUT nach Metadatenfehler \(status)")
+    check(try call("getConfig").get()["configured"] as? Bool == false, "keine alte Freigabe nach Metadatenfehler \(status)")
+    FakeGitHubProtocol.metadataStatus = 200
+    FakeGitHubProtocol.metadataBody = ["private": true]
+    check(code(call("configure", ["repo": "owner/repo", "token": token])) == nil, "nach Metadatenfehler erneut konfiguriert")
+}
+FakeGitHubProtocol.metadataStatus = 200
+FakeGitHubProtocol.metadataBody = ["private": true]
+let budgetFile = "cashcount-budget-desktop.json"
+let beforeBudget = FakeGitHubProtocol.requests.count
+check(try call("write", ["file": budgetFile, "content": "{}", "expectedSha": NSNull()]).get()["sha"] as? String == newSHA,
+      "private Budgetdatei geschrieben")
+let budgetRequests = Array(FakeGitHubProtocol.requests.dropFirst(beforeBudget))
+check(budgetRequests.count == 2 && budgetRequests[0].url?.absoluteString == "https://api.github.com/repos/owner/repo" &&
+      budgetRequests[1].url?.absoluteString == "https://api.github.com/repos/owner/repo/contents/\(budgetFile)",
+      "separate Privatprüfung vor Budgetdatei")
+FakeGitHubProtocol.pauseNextMetadata = true
+let staleDone = DispatchSemaphore(value: 0)
+var staleResult: Result<[String: Any], Error>?
+let putBeforeRace = FakeGitHubProtocol.requests.filter { $0.httpMethod == "PUT" }.count
+transport.perform(action: "write", payload: ["file": file, "content": "{}", "expectedSha": oldSHA]) { value in
+    staleResult = value
+    staleDone.signal()
+}
+check(FakeGitHubProtocol.metadataEntered.wait(timeout: .now() + 5) == .success, "alte Metadatenprüfung angehalten")
+let replacementToken = "synthetic-replacement-token"
+check(code(call("configure", ["repo": "owner/repo", "token": replacementToken])) == nil, "neue Token-Generation konfiguriert")
+FakeGitHubProtocol.releaseMetadata.signal()
+check(staleDone.wait(timeout: .now() + 5) == .success, "alter Write beendet")
+check(staleResult.flatMap(code) == "GITHUB_CONFIG", "alter Write nach Tokenwechsel abgewiesen")
+check(FakeGitHubProtocol.requests.filter { $0.httpMethod == "PUT" }.count == putBeforeRace, "kein PUT aus alter Generation")
+check(try call("getConfig").get()["configured"] as? Bool == true, "neue Konfiguration bleibt aktiv")
 print("Alle GitHub-Transporttests bestanden")
 }
 }

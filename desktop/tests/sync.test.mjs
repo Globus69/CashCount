@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSyncClient, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
 import { desktopSnapshot, IDS } from './integration/fixtures.mjs';
-import { createEmptyDesktopData } from '../core/model.mjs';
+import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
+import { summarizeFunding } from '../core/funding.mjs';
 
 const sha = n => String(n).padStart(40, '0');
 function fake() {
@@ -31,6 +32,94 @@ function fake() {
 }
 const mobile = ledger => ({ meta: { app: 'CashCount', version: 2, exportDate: 'synthetic' }, ...structuredClone(ledger) });
 const withBudget = () => { const root = desktopSnapshot(); root.budget.months.push({ month: '2026-03', limitCents: 100000, categoryLimits: [] }); return root; };
+
+function fundedGoalSnapshot() {
+  const root = desktopSnapshot();
+  const purposeId = 'synthetic-insurance-purpose';
+  root.ledger.recurring.push({ id: 'synthetic-insurance-rule', type: 'expense', amountCents: 60000,
+    accountId: IDS.bank, categoryId: IDS.insurance, interval: 'yearly', startDate: '2026-04-15', anchorDay: 15 });
+  root.budget.templates.push({ id: 'synthetic-template', name: 'Jahresplan', limitCents: 100000,
+    categoryLimits: [{ categoryId: IDS.insurance, limitCents: 60000, purposeId }] });
+  root.budget.months.push({ month: '2026-03', limitCents: 100000, templateId: 'synthetic-template',
+    categoryLimits: [{ categoryId: IDS.insurance, limitCents: 60000, purposeId }] });
+  root.budget.carryovers.push({ month: '2026-04', mode: 'positive' });
+  root.goals.push({ id: IDS.goal, name: 'Jahresversicherung', targetCents: 60000,
+    monthlyContributionCents: 5000, purposeId, startMonth: '2026-03', dueDate: '2026-04-15',
+    categoryId: IDS.insurance, archived: false,
+    assignments: [{ id: 'synthetic-assignment', month: '2026-03', assignedCents: 5000 }] });
+  root.plans.events.push({ id: IDS.plan, date: '2026-04-15', amountCents: 60000, type: 'expense',
+    accountId: IDS.bank, categoryId: IDS.insurance, goalId: IDS.goal, purposeId,
+    recurringId: 'synthetic-insurance-rule', occurrenceDate: '2026-04-15', note: 'Synthetische Fälligkeit' });
+  root.plans.links.push({ id: 'synthetic-link', eventId: IDS.plan, transactionId: IDS.insurancePayment,
+    amountCents: 20000, occurrenceDate: '2026-04-15' });
+  root.envelopes = { settings: { fundingAccountIds: [IDS.bank], overdraft: 'reject' },
+    buckets: [{ id: IDS.envelope, name: 'Versicherung', categoryIds: [IDS.insurance], goalId: IDS.goal, archived: false }],
+    allocations: [{ id: 'synthetic-allocation', month: '2026-03', bucketId: IDS.envelope, amountCents: 60000 }] };
+  root.refunds.push({ id: IDS.refund, expenseTransactionId: IDS.foodExpense,
+    refundTransactionId: IDS.income, amountCents: 1000 });
+  return normalizeDesktopData(root);
+}
+
+test('funded goal and every current optional budget field survive push, inspect and pull byte for byte', async () => {
+  const t = fake(), c = createSyncClient(t), local = fundedGoalSnapshot();
+  assert.equal(summarizeFunding(local, { asOfDate: '2026-03-31' }).coveredByGoalId[IDS.goal], 60000);
+  const before = JSON.stringify(local);
+  const point = (await c.inspect(local)).checkpoint;
+  const pushed = await c.push(local, point, { confirmed: true });
+  assert.equal(pushed.status, 'synced');
+  assert.equal(JSON.stringify(local), before);
+  assert.equal(JSON.parse(t.files.get(LEDGER_FILE).content).budget, undefined);
+  assert.equal(JSON.parse(t.files.get(BUDGET_FILE).content).envelopes.buckets[0].goalId, IDS.goal);
+  const fresh = createSyncClient(t);
+  const inspected = await fresh.inspect(local, pushed.checkpoint);
+  assert.equal(inspected.status, 'ready');
+  assert.equal(JSON.stringify(inspected.remote), before);
+  const pulled = await fresh.pull(local, pushed.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.equal(JSON.stringify(pulled.data), before);
+  assert.deepEqual(pulled.data.ledger, local.ledger);
+});
+
+test('partial budget retry preserves a linked goal bucket and the full canonical snapshot', async () => {
+  const t = fake(), c = createSyncClient(t), local = fundedGoalSnapshot();
+  let point = (await c.inspect(local)).checkpoint;
+  point = (await c.push(local, point, { confirmed: true })).checkpoint;
+  const edited = structuredClone(local);
+  edited.ledger.transactions[0].amountCents += 1;
+  edited.goals[0].assignments[0].assignedCents += 1;
+  const expected = JSON.stringify(normalizeDesktopData(edited));
+  t.failWrite(BUDGET_FILE);
+  const partial = await c.push(edited, point, { confirmed: true });
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.checkpoint.pendingBudget, true);
+  const fresh = createSyncClient(t);
+  assert.equal((await fresh.inspect(edited, partial.checkpoint)).status, 'ready');
+  const retried = await fresh.push(edited, partial.checkpoint, { confirmed: true });
+  assert.equal(retried.status, 'synced');
+  assert.equal(JSON.parse(t.files.get(BUDGET_FILE).content).envelopes.buckets[0].goalId, IDS.goal);
+  assert.equal(t.calls.filter(x => x[0] === 'write' && x[1] === LEDGER_FILE).length, 2);
+  const pulled = await createSyncClient(t).pull(edited, retried.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.equal(JSON.stringify(pulled.data), expected);
+});
+
+test('remote goal bucket validation rejects bad IDs and unknown fields without writing', async () => {
+  const t = fake(), c = createSyncClient(t), local = fundedGoalSnapshot();
+  let point = (await c.inspect(local)).checkpoint;
+  point = (await c.push(local, point, { confirmed: true })).checkpoint;
+  const original = JSON.parse(t.files.get(BUDGET_FILE).content);
+  for (const change of [
+    budget => { budget.envelopes.buckets[0].goalId = '  '; },
+    budget => { budget.envelopes.buckets[0].goalId = 'missing-goal'; },
+    budget => { budget.envelopes.buckets[0].unexpected = true; },
+  ]) {
+    const invalid = structuredClone(original);
+    change(invalid);
+    t.files.set(BUDGET_FILE, { sha: sha(900), content: JSON.stringify(invalid) });
+    assert.equal((await c.inspect(local, point)).status, 'invalid');
+  }
+  assert.equal(t.calls.filter(x => x[0] === 'write').length, 2);
+});
 
 test('new remote requires inspect and explicit push; two files with checkpoint', async () => {
   const t = fake(), c = createSyncClient(t), local = withBudget();

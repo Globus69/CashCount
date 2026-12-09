@@ -46,13 +46,16 @@ function covered(data, ctx) {
 function name(value) { const result = String(value).trim(); if (!result) throw new Error('Bitte einen Namen eingeben.'); return result; }
 function clone(data) { return structuredClone(data); }
 function currentMonth(ctx) { return safeToday(ctx).slice(0, 7); }
-function checkCategories(data, bucketId, categoryIds) {
+function checkCategories(data, bucketId, categoryIds, fieldKey) {
   const selected = new Set(categoryIds);
   for (const bucket of data.envelopes.buckets) {
     if (bucket.id !== bucketId && bucket.categoryIds.some((id) => selected.has(id))) {
-      throw new Error('Eine Kategorie darf nur einem Umschlag zugeordnet sein.');
+      throw new FormFieldError('Eine Kategorie darf nur einem Umschlag zugeordnet sein.', fieldKey);
     }
   }
+}
+class FormFieldError extends Error {
+  constructor(message, fieldKey) { super(message); this.fieldKey = fieldKey; }
 }
 function leafExpenses(data) {
   const parents = new Set(data.ledger.categories.map((cat) => cat.parentId).filter(Boolean));
@@ -64,13 +67,15 @@ export function mount(container, ctx) {
   if (!container || !ctx?.getData || !ctx?.updateData || !ctx?.today || !ctx?.subscribe) throw new TypeError('Umschlag-Screen benötigt den Shell-Kontext.');
   let disposed = false;
   let error = '';
+  let errorField = '';
   let working = false;
   const drafts = new Map(); let skipCapture = false;
   const clearDrafts = () => { drafts.clear(); skipCapture = true; };
-  async function commit(change) {
+  async function commit(change, fieldKey) {
     if (working || disposed) return;
     working = true;
     error = '';
+    errorField = '';
     try {
       const next = change(clone(ctx.getData()));
       await ctx.updateData(next);
@@ -79,6 +84,7 @@ export function mount(container, ctx) {
       render();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
+      errorField = cause instanceof FormFieldError ? cause.fieldKey : fieldKey;
       if (/^(allocation|move) exceeds covered funding balance$/.test(error)) {
         error = 'Zuweisung übersteigt gedecktes Geld. Bitte Betrag reduzieren oder Finanzierung prüfen.';
       }
@@ -90,6 +96,8 @@ export function mount(container, ctx) {
     if (disposed) return;
     const data = ctx.getData();
     const root = el('div'); root.className = 'envelopes-screen'; root.style.fontSize = '1rem'; root.style.lineHeight = '1.5';
+    const fields = new Map();
+    const track = (key, control) => { if (control) fields.set(key, control); return control; };
     append(root, el('h1', 'Gedecktes Umschlagbudget'), el('p', 'Virtuelle Zuweisungen aus bereits vorhandenem Geld. Kontostände und Buchungen bleiben unverändert.'));
     const alert = el('p', error, 'form-error'); alert.setAttribute('role', 'alert'); root.appendChild(alert);
     const settings = data.envelopes.settings;
@@ -101,6 +109,7 @@ export function mount(container, ctx) {
       accountBox.appendChild(labelled(account.name, checkbox));
       return checkbox;
     });
+    track('accounts', accountChecks[0]);
     setup.appendChild(el('p', settings ? 'Umschläge sind aktiv.' : 'Umschläge sind deaktiviert. Zur Aktivierung mindestens ein Konto wählen.'));
     setup.appendChild(el('h3', 'Budgetrelevante Konten'));
     setup.appendChild(accountBox);
@@ -112,7 +121,7 @@ export function mount(container, ctx) {
       next.envelopes.settings = { fundingAccountIds, overdraft: overdraft.value };
       covered(next, ctx);
       return next;
-    })));
+    }, 'accounts')));
     if (settings) {
       setup.appendChild(el('p', 'Beim Deaktivieren werden alle virtuellen Zuweisungen gelöscht. Umschläge und echte Konten bleiben erhalten.'));
       setup.appendChild(button('Zuweisungen löschen und deaktivieren', () => commit((next) => {
@@ -152,36 +161,40 @@ export function mount(container, ctx) {
         box.appendChild(labelled(owner && owner.id !== currentId ? `${cat.name} (bereits zugeordnet)` : cat.name, checkbox));
         checks.push(checkbox);
       }
-      return { box, values: () => checks.filter((check) => check.checked).map((check) => check.value) };
+      return { box, checks, values: () => checks.filter((check) => check.checked).map((check) => check.value) };
     }
     const newBucketName = input('text'); newBucketName.placeholder = 'Name des Umschlags';
     const newCats = categoryPicker([], null);
+    track('new-name', newBucketName);
+    track('new-category', newCats.checks[0]);
     const availableGoals = data.goals.filter((goal) => !data.envelopes.buckets.some((bucket) => bucket.goalId === goal.id));
     const newGoal = select([['', 'Kein Ziel'], ...availableGoals.map((goal) => [goal.id, goal.name])]);
     append(buckets, labelled('Neuer Umschlag', newBucketName), newCats.box, labelled('Zielbezug (optional)', newGoal),
       button('Umschlag anlegen', () => commit((next) => {
         const bucketName = name(newBucketName.value);
         if (next.envelopes.buckets.some((b) => b.name.toLocaleLowerCase('de') === bucketName.toLocaleLowerCase('de'))) throw new Error('Dieser Umschlagname existiert bereits.');
-        const categoryIds = newCats.values(); checkCategories(next, null, categoryIds);
+        const categoryIds = newCats.values(); checkCategories(next, null, categoryIds, 'new-category');
         next.envelopes.buckets.push({ id: newId(), name: bucketName, categoryIds, ...(newGoal.value ? { goalId: newGoal.value } : {}) });
         return next;
-      })));
+      }, 'new-name')));
     for (const bucket of data.envelopes.buckets) {
       const row = el('article'); row.appendChild(el('h3', `${bucket.name}${bucket.archived ? ' (archiviert)' : ''}`));
       const bucketName = input('text', bucket.name);
       const cats = categoryPicker(bucket.categoryIds, bucket.id);
+      track(`edit-name:${bucket.id}`, bucketName);
+      track(`edit-category:${bucket.id}`, cats.checks.find((check) => !check.disabled));
       const goal = select([['', 'Kein Ziel'], ...data.goals.filter((item) => item.id === bucket.goalId || !data.envelopes.buckets.some((other) => other.goalId === item.id)).map((item) => [item.id, item.name])], bucket.goalId ?? '');
       append(row, labelled('Name', bucketName), cats.box, labelled('Zielbezug (optional)', goal),
         button('Änderungen speichern', () => commit((next) => {
           const updated = next.envelopes.buckets.find((item) => item.id === bucket.id);
           const newName = name(bucketName.value);
           if (next.envelopes.buckets.some((item) => item.id !== bucket.id && item.name.toLocaleLowerCase('de') === newName.toLocaleLowerCase('de'))) throw new Error('Dieser Umschlagname existiert bereits.');
-          const categoryIds = cats.values(); checkCategories(next, bucket.id, categoryIds);
+          const categoryIds = cats.values(); checkCategories(next, bucket.id, categoryIds, `edit-category:${bucket.id}`);
           updated.name = newName; updated.categoryIds = categoryIds;
           if (goal.value) updated.goalId = goal.value; else delete updated.goalId;
           covered(next, ctx);
           return next;
-        })),
+        }, `edit-name:${bucket.id}`)),
         button(bucket.archived ? 'Wieder aktivieren' : 'Archivieren', () => commit((next) => {
           next.envelopes.buckets.find((item) => item.id === bucket.id).archived = !bucket.archived;
           return next;
@@ -207,21 +220,22 @@ export function mount(container, ctx) {
       if (active.length) {
         const target = select(active.map((b) => [b.id, b.name]));
         const amount = input('text'); amount.inputMode = 'decimal'; amount.placeholder = 'z. B. 25,50';
-        if (error && /Zuweisung|Betrag|Eurobetrag/.test(error)) { amount.setAttribute('aria-invalid', 'true'); amount.setAttribute('aria-describedby', 'allocation-error'); const detail = el('p', error, 'form-error'); detail.id = 'allocation-error'; allocations.appendChild(detail); }
+        track('allocate', amount);
         append(allocations, labelled('Umschlag', target), labelled('Eurobetrag', amount),
           button('Jetzt zuweisen', () => commit((next) => allocateToEnvelope(next,
             { id: newId(), month: currentMonth(ctx), bucketId: target.value, amountCents: parseEuro(amount.value) },
-            { asOfDate: safeToday(ctx) }))));
+            { asOfDate: safeToday(ctx) }), 'allocate')));
       }
       for (const allocation of data.envelopes.allocations) {
         const row = el('div');
         const bucket = data.envelopes.buckets.find((b) => b.id === allocation.bucketId);
         const value = input('text', (allocation.amountCents / 100).toFixed(2).replace('.', ',')); value.inputMode = 'decimal';
+        track(`reduce:${allocation.id}`, value);
         append(row, el('span', `${allocation.month} · ${bucket?.name ?? allocation.bucketId}: `), labelled('Eurobetrag ändern', value),
           button('Zuweisung ändern', () => commit((next) => {
             next.envelopes.allocations.find((a) => a.id === allocation.id).amountCents = parseEuro(value.value);
             covered(next, ctx); return next;
-          })),
+          }, `reduce:${allocation.id}`)),
           button('Zuweisung entfernen', () => commit((next) => {
             next.envelopes.allocations = next.envelopes.allocations.filter((a) => a.id !== allocation.id);
             return next;
@@ -229,10 +243,11 @@ export function mount(container, ctx) {
         if (active.some((b) => b.id !== allocation.bucketId)) {
           const destination = select(active.filter((b) => b.id !== allocation.bucketId).map((b) => [b.id, b.name]));
           const moveAmount = input('text'); moveAmount.inputMode = 'decimal'; moveAmount.placeholder = 'Eurobetrag';
+          track(`move:${allocation.id}`, moveAmount);
           append(row, labelled('Zielumschlag', destination), labelled('Eurobetrag verschieben', moveAmount),
             button('Virtuell verschieben', () => commit((next) => moveEnvelopeFunds(next,
               allocation.id, destination.value, parseEuro(moveAmount.value), newId(),
-              { asOfDate: safeToday(ctx) }))));
+              { asOfDate: safeToday(ctx) }), `move:${allocation.id}`)));
         }
         allocations.appendChild(row);
       }
@@ -250,7 +265,16 @@ export function mount(container, ctx) {
       for (const child of node.children ?? []) bindDrafts(child);
     };
     bindDrafts(root);
+    const affected = error ? fields.get(errorField) : undefined;
+    if (affected) {
+      const detail = el('span', error, 'form-error');
+      detail.id = `envelope-field-error-${errorField.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+      affected.setAttribute('aria-invalid', 'true');
+      affected.setAttribute('aria-describedby', detail.id);
+      affected.parentNode.appendChild(detail);
+    }
     container.replaceChildren(root);
+    affected?.focus();
   }
   const unsubscribe = ctx.subscribe(() => render());
   render();
