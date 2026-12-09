@@ -18,8 +18,11 @@ const Money = {
     let s = String(input).trim().replace(/\s|€/g, '');
     // Deutsches Format: wenn ein Komma vorkommt, sind Punkte Tausendertrenner.
     if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-    if (s === '' || isNaN(Number(s))) return null;
-    return Math.round(Number(s) * 100);
+    if (s === '') return null;
+    const euros = Number(s);
+    if (!Number.isFinite(euros)) return null;
+    const cents = Math.round(euros * 100);
+    return Number.isSafeInteger(cents) ? cents : null;
   },
 };
 
