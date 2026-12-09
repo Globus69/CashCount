@@ -1,5 +1,7 @@
+import { computePlanningAids } from '../core/analytics.mjs';
 import { forecastDesktop } from '../core/forecast.mjs';
 import { isCalendarDay, normalizeDesktopData } from '../core/model.mjs';
+import { buildForecastLineChart } from './charts.mjs';
 
 const euro = cents => `${(cents / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const clone = value => structuredClone(value);
@@ -209,7 +211,12 @@ export function mount(container, ctx) {
         const low = result.lowestByAccount[account.id];
         list.append(el('li', `${account.name}: ${euro(result.ending.accounts[account.id])} · Tiefststand ${euro(low.balanceCents)} am ${low.date}`));
       }
-      overview.append(list); root.append(overview);
+      overview.append(list);
+      overview.append(buildForecastLineChart(result.rows.map(row => ({ date: row.date, totalCents: row.totalCents })), {
+        title: `Grafischer Kontoverlauf (${controller.days} Tage)`,
+        formatValue: euro,
+      }));
+      root.append(overview);
     }
 
     const existing = data.plans.events.find(e => e.id === editingId);
@@ -347,6 +354,19 @@ export function mount(container, ctx) {
       scenarioSection.append(button('Probe zurücksetzen', () => { controller.clearScenario(); scenarioId = ''; scenarioAmount = ''; scenarioDate = ''; scenarioError = ''; render(); }));
       if (controller.scenario) scenarioSection.append(el('p', `Nur Vorschau: Gesamt am ${result.through} ${euro(result.ending.totalCents)} · Basis ${euro(controller.base().ending.totalCents)}. Tiefststand ${euro(result.lowestTotal.balanceCents)} am ${result.lowestTotal.date}.`));
       root.append(scenarioSection);
+
+      const aids = computePlanningAids(data, { asOfDate: ctx.today(), month: ctx.today().slice(0, 7), horizonDays: controller.days });
+      const aidPanel = el('section', undefined, 'panel stack');
+      aidPanel.append(el('h2', 'Planungshilfe: Wiederkehrende Fixkosten und Puffer-Check'));
+      aidPanel.append(el('p', `Monatliche Fixkosten aus aktiven Regeln: Ausgaben ${euro(aids.recurringCommitments.monthlyRecurringExpenseCents)} · Einnahmen ${euro(aids.recurringCommitments.monthlyRecurringIncomeCents)} · Ziel-Rücklagen (Plan) ${euro(aids.goalBurden.monthlyFrameworkBurdenCents)}.`));
+      if (aids.liquidityCheck.deficitAccounts.length) {
+        const warn = el('p', `Warnung: Unterdeckung im ${controller.days}-Tage-Horizont bei ${aids.liquidityCheck.deficitAccounts.map(a => `${a.name} (${euro(a.lowest.balanceCents)} am ${a.lowest.date})`).join(', ')}.`, 'form-error');
+        warn.setAttribute('role', 'alert');
+        aidPanel.append(warn);
+      } else {
+        aidPanel.append(el('p', `Alle Konten bleiben im ${controller.days}-Tage-Zeitraum im Plus (Tiefststand gesamt ${euro(result.lowestTotal.balanceCents)} am ${result.lowestTotal.date}).`));
+      }
+      root.append(aidPanel);
     }
     container.replaceChildren(root);
   }

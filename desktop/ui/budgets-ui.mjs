@@ -1,3 +1,4 @@
+import { computePlanningAids } from '../core/analytics.mjs';
 import { calculateBudgetHistory, calculateBudgetMonth, copyBudgetPlan, copyBudgetTemplate, nextMonth } from '../core/budgets.mjs';
 import { isCalendarMonth } from '../core/model.mjs';
 
@@ -254,6 +255,37 @@ export function mount(container, ctx) {
       append(past, item);
     }
     append(root, past);
+
+    const aids = computePlanningAids(data, { asOfDate: ctx.today(), month: selectedMonth });
+    const aidSection = element('section', undefined, 'budget-aid-card');
+    append(aidSection, element('h2', 'Planungshilfe: Richtwerte aus bisherigen Monaten'));
+    const histCount = aids.monthlyAverages.activeMonths.length;
+    if (!histCount) {
+      append(aidSection, element('p', 'Noch keine gebuchten Ausgaben bis zu diesem Monat für Richtwerte vorhanden.'));
+    } else {
+      append(aidSection, element('p', `Durchschnitt über ${histCount} aktive Monate (${aids.monthlyAverages.activeMonths.join(', ')}): Ausgaben ${euro(aids.monthlyAverages.averageExpenseCents)} · Einnahmen ${euro(aids.monthlyAverages.averageIncomeCents)}.`));
+      if (aids.monthlyAverages.categorySuggestions.length) {
+        const list = element('ul');
+        for (const row of aids.monthlyAverages.categorySuggestions) {
+          append(list, element('li', `${row.name}: Ø ${euro(row.averageExpenseCents)}`));
+        }
+        append(aidSection, list);
+      }
+      append(aidSection, button('Richtwerte in Monatsplan-Felder übernehmen', () => {
+        limit.input.value = amountValue(aids.monthlyAverages.suggestedTotalLimitCents);
+        limit.input.dispatchEvent?.(new Event('input'));
+        for (const row of aids.monthlyAverages.categorySuggestions) {
+          const input = categoryInputs.get(row.categoryId);
+          if (input) {
+            input.value = amountValue(row.averageExpenseCents);
+            input.dispatchEvent?.(new Event('input'));
+          }
+        }
+        captureInputs(root, drafts);
+        ctx.notify('Richtwerte in die Eingabefelder übernommen (noch nicht gespeichert).');
+      }));
+    }
+    append(root, aidSection);
     if (!skipCapture) captureInputs(container, drafts);
     const nextScope = `${selectedMonth}|${selectedTemplateId}`;
     draftScopes.set(draftScope, drafts);

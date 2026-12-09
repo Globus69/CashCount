@@ -166,3 +166,16 @@ test('both leaf remains selectable for month and template, including archived hi
   assert.deepEqual(app.data.budget.templates[0].categoryLimits, [{ categoryId: 'mixed', limitCents: 2000 }]);
   assert.deepEqual(app.data.ledger, ledger);
 });
+
+test('planning aid fills budget fields with historical averages without saving automatically', async () => {
+  const app = make();
+  mount(app.container, app.ctx);
+  assert.equal(app.data.budget.months.length, 0);
+  await byText(app.container, 'button', 'Richtwerte in Monatsplan-Felder übernehmen').fire('click');
+  assert.equal(app.data.budget.months.length, 0, 'must not save without explicit user click');
+  assert.equal(inputAfter(app.container, 'Gesamtlimit in Euro (leer = kein Limit; 0 = echtes Nulllimit)').value, '360,00');
+  assert.equal(inputAfter(app.container, 'Lebensmittel · Limit in Euro (leer = kein Kategorielimit)').value, '260,00');
+  assert.equal(inputAfter(app.container, 'Sonstiges · Limit in Euro (leer = kein Kategorielimit)').value, '100,00');
+  await byText(app.container, 'button', 'Monatsplan speichern').fire('click');
+  assert.equal(app.data.budget.months[0].limitCents, 36000);
+});

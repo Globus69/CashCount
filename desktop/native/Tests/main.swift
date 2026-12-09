@@ -66,13 +66,13 @@ check(try (NativeJSON.backupRoot(from: mobileBytes)["ledger"] as? [String: Any])
 var legacyMobile = mobile
 legacyMobile["settings"] = ["defaultAccountId": "main"]
 legacyMobile["accounts"] = [["id": "main", "name": "Bar", "startBalanceCents": -10], ["id": "other", "name": "Bank", "startBalanceCents": 50]]
-legacyMobile["transactions"] = [["id": "old", "amountCents": 100], ["id": "new", "accountId": "other", "amountCents": 25]]
+legacyMobile["transactions"] = [["id": "old", "amountCents": 100], ["id": "null-acc", "accountId": NSNull(), "amountCents": 50], ["id": "empty-acc", "accountId": "  ", "amountCents": 15], ["id": "new", "accountId": "other", "amountCents": 25]]
 legacyMobile["recurring"] = [["id": "rule", "amountCents": 10]]
 let legacyBytes = try JSONSerialization.data(withJSONObject: legacyMobile)
 let legacyRoot = try NativeJSON.backupRoot(from: legacyBytes)
 let legacyLedger = legacyRoot["ledger"] as! [String: Any]
 let legacyTransactions = legacyLedger["transactions"] as! [[String: Any]]
-check(legacyTransactions[0]["accountId"] as? String == "main" && legacyTransactions[1]["accountId"] as? String == "other", "nur fehlende mobile Buchungskonten ergänzt")
+check(legacyTransactions[0]["accountId"] as? String == "main" && legacyTransactions[1]["accountId"] as? String == "main" && legacyTransactions[2]["accountId"] as? String == "main" && legacyTransactions[3]["accountId"] as? String == "other", "nur fehlende mobile Buchungskonten ergänzt")
 check((legacyLedger["recurring"] as! [[String: Any]])[0]["accountId"] as? String == "main", "fehlendes mobiles Regelkonto ergänzt")
 check((legacyMobile["transactions"] as! [[String: Any]])[0]["accountId"] == nil, "mobiles Quellobjekt unverändert")
 var invalidLegacy = legacyMobile

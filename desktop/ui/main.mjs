@@ -9,6 +9,7 @@ if (typeof globalThis.structuredClone !== 'function') {
 
 const pages = [
   ['budget', 'Budget', './budgets-ui.mjs'],
+  ['analytics', 'Auswertungen', './analytics-ui.mjs'],
   ['goals', 'Ziele', './goals-ui.mjs'],
   ['planning', 'Planung', './planning-ui.mjs'],
   ['envelopes', 'Umschläge', './envelopes-ui.mjs'],

@@ -274,3 +274,51 @@ test('sync status displays partial and interrupted journal descriptions instead 
   }
   cleanup();
 });
+
+test('selected backup file name and inline parse error remain visible in import section', async () => {
+  globalThis.document = { createElement: tag => new Node(tag) };
+  const root = new Node();
+  const ctx = { getData: desktopSnapshot, updateData: async () => {}, today: () => '2026-03-15', notify() {},
+    nativeRequest: async () => ({ additionalAccounts: [] }), subscribe: () => () => {} };
+  const cleanup = mount(root, ctx); await tick();
+  const badFile = all(root, 'input').find(node => node.type === 'file');
+  badFile.files = [{ name: 'alt-export.json', size: 20, text: async () => '{"meta":{"app":"CashCount","version":1}}' }];
+  await badFile.fire('change');
+  const paragraphsBad = all(root, 'p').map(node => node.textContent).join(' ');
+  assert.match(paragraphsBad, /Ausgewählte Datei: alt-export\.json/);
+  assert.match(paragraphsBad, /Ausgewählte Datei: alt-export\.json Nicht unterstütztes Backup\. Erwartet wird CashCount v2 oder CashCount Desktop v1\./);
+  const goodFile = all(root, 'input').find(node => node.type === 'file');
+  const backup = { meta: { app: 'CashCountDesktop', version: 1 }, data: desktopSnapshot() };
+  goodFile.files = [{ name: 'gueltig.json', size: 500, text: async () => JSON.stringify(backup) }];
+  await goodFile.fire('change');
+  const paragraphsGood = all(root, 'p').map(node => node.textContent).join(' ');
+  assert.match(paragraphsGood, /Ausgewählte Datei: gueltig\.json/);
+  assert.match(paragraphsGood, /Importvorschau \(CashCount Desktop v1\)/);
+  cleanup();
+});
+
+test('help buttons appear on each setting option and toggle inline help cleanly', async () => {
+  globalThis.document = { createElement: tag => new Node(tag) };
+  const root = new Node();
+  let saves = 0;
+  const ctx = { getData: desktopSnapshot, updateData: async () => { saves++; }, today: () => '2026-03-15', notify() {},
+    nativeRequest: async () => ({ additionalAccounts: [] }), subscribe: () => () => {} };
+  const cleanup = mount(root, ctx); await tick();
+  const helpButtons = all(root, 'button').filter(node => node.textContent === '? Hilfe');
+  assert.equal(helpButtons.length, 8);
+  for (const btn of helpButtons) {
+    assert.equal(btn['aria-expanded'], 'false');
+    assert.match(btn['aria-label'], /^Hilfe zu /);
+  }
+  await helpButtons[0].fire('click');
+  const openBoxes = all(root, 'div').filter(node => node.className === 'help-box');
+  assert.equal(openBoxes.length, 1);
+  assert.match(all(openBoxes[0], 'p').map(node => node.textContent).join(' '), /mobilen Kassenbuch/);
+  const closeBtn = all(root, 'button').find(node => node.textContent === '? Hilfe schließen');
+  assert.ok(closeBtn);
+  assert.equal(closeBtn['aria-expanded'], 'true');
+  await closeBtn.fire('click');
+  assert.equal(all(root, 'div').filter(node => node.className === 'help-box').length, 0);
+  assert.equal(saves, 0);
+  cleanup();
+});

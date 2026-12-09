@@ -149,15 +149,20 @@ export function validateLedger(input) {
       seen.add(parent); parent = categories.get(parent).parentId;
     }
   });
-  const checkFlow = (t,p) => {
+  const checkFlow = (t,p,requireCategory=true) => {
     enumValue(t.type, ['expense','income'], `${p}.type`);
     positive(t.amountCents, `${p}.amountCents`);
     ref(id(t.accountId, `${p}.accountId`), accounts, `${p}.accountId`);
-    ref(id(t.categoryId, `${p}.categoryId`), categories, `${p}.categoryId`);
-    if (!acceptsFlow(categories.get(t.categoryId), t.type)) fail('REFERENCE', `${p}.categoryId`);
+    const categoryId = id(t.categoryId, `${p}.categoryId`);
+    const category = categories.get(categoryId);
+    if (category) {
+      if (!acceptsFlow(category, t.type)) fail('REFERENCE', `${p}.categoryId`);
+    } else if (requireCategory) {
+      fail('REFERENCE', `${p}.categoryId`);
+    }
   };
   l.recurring.forEach((r,i) => {
-    const p = `ledger.recurring[${i}]`; checkFlow(r,p);
+    const p = `ledger.recurring[${i}]`; checkFlow(r,p,true);
     enumValue(r.interval, ['daily','weekly','monthly','yearly'], `${p}.interval`);
     day(r.startDate, `${p}.startDate`);
     optional(r, 'endDate', day, p, true); optional(r, 'lastRun', day, p, true); optional(r, 'active', bool, p);
@@ -174,8 +179,8 @@ export function validateLedger(input) {
     }
   });
   l.transactions.forEach((t,i) => {
-    const p = `ledger.transactions[${i}]`; checkFlow(t,p); day(t.date, `${p}.date`);
-    // Historical provenance survives deletion of a recurring rule in the mobile app.
+    const p = `ledger.transactions[${i}]`; checkFlow(t,p,false); day(t.date, `${p}.date`);
+    // Historical provenance survives deletion of a recurring rule or category in the mobile app.
     if (t.recurringId != null) id(t.recurringId, `${p}.recurringId`);
   });
   const transactionIds = new Set(l.transactions.map(x => x.id));

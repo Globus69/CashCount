@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import WebKit
 
 final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -99,6 +100,40 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
 
+    func webView(_ webView: WKWebView,
+                 runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping ([URL]?) -> Void) {
+        guard frame.isMainFrame, local(frame.request.url) else {
+            completionHandler(nil)
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                completionHandler(nil)
+                return
+            }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+            panel.canChooseDirectories = parameters.allowsDirectories
+            panel.canChooseFiles = true
+            NSApp.activate(ignoringOtherApps: true)
+            self.window?.makeKeyAndOrderFront(nil)
+            if let window = self.window {
+                panel.beginSheetModal(for: window) { response in
+                    let urls = panel.urls.isEmpty ? (panel.url.map { [$0] } ?? []) : panel.urls
+                    completionHandler(response == .OK && !urls.isEmpty ? urls : nil)
+                }
+            } else {
+                panel.begin { response in
+                    let urls = panel.urls.isEmpty ? (panel.url.map { [$0] } ?? []) : panel.urls
+                    completionHandler(response == .OK && !urls.isEmpty ? urls : nil)
+                }
+            }
+        }
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard webView != nil, let server else { return }
         let frame = message.frameInfo
@@ -108,6 +143,15 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let id = (message.body as? [String: Any])?["id"] as? String
         do {
             let call = try BridgeValidation.parse(message.body, expectedNonce: nonce)
+            if call.operation == "importBackup" {
+                presentOpenBackupPanel(callId: call.id)
+                return
+            }
+            if call.operation == "exportBackup" {
+                let data = (call.payload as! [String: Any])["data"] as! [String: Any]
+                presentExportBackupPanel(callId: call.id, data: data)
+                return
+            }
             if call.operation == "github" {
                 let payload = call.payload as! [String: Any]
                 github.perform(action: payload["action"] as! String, payload: payload) { [weak self] outcome in
@@ -146,18 +190,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             let data = (call.payload as! [String: Any])["data"] as! [String: Any]
             try store.replaceState(data)
             return ["saved": true]
-        case "importBackup":
-            let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.json]
-            panel.allowsMultipleSelection = false
-            guard panel.runModal() == .OK, let url = panel.url else { throw NativeError.cancelled }
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            guard (attrs[.size] as? NSNumber)?.intValue ?? Int.max <= NativeJSON.maximumBytes else {
-                throw NativeError.invalid("Backup-Datei zu groß")
-            }
-            let data = try Data(contentsOf: url)
-            let imported = try NativeJSON.backupRoot(from: data)
-            return imported
+        case "importBackup": throw NativeError.unavailable
         case "loadAccountConfig": return try store.loadAccountConfig()
         case "saveAccountConfig":
             let config = (call.payload as! [String: Any])["config"] as! [String: Any]
@@ -192,17 +225,85 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
             try store.discardSyncJournal(repo: configuredRepo)
             return ["saved": true]
-        case "exportBackup":
-            let data = (call.payload as! [String: Any])["data"] as! [String: Any]
-            let bytes = try NativeJSON.exportBackup(data)
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.json]
-            panel.nameFieldStringValue = "CashCount-Budget-Backup.json"
-            guard panel.runModal() == .OK, let url = panel.url else { throw NativeError.cancelled }
-            try NativeStore.atomicWrite(bytes, to: url)
-            return ["exported": true]
+        case "exportBackup": throw NativeError.unavailable
         case "github": throw NativeError.unavailable
         default: throw NativeError.invalid("Unbekannte Operation")
+        }
+    }
+
+    private func presentOpenBackupPanel(callId: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            panel.canChooseFiles = true
+            NSApp.activate(ignoringOtherApps: true)
+            self.window?.makeKeyAndOrderFront(nil)
+            let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+                guard let self else { return }
+                guard response == .OK, let url = panel.url else {
+                    self.settle(callId, result: nil, error: .cancelled)
+                    return
+                }
+                do {
+                    let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                    guard (attrs[.size] as? NSNumber)?.intValue ?? Int.max <= NativeJSON.maximumBytes else {
+                        throw NativeError.invalid("Backup-Datei zu groß")
+                    }
+                    let data = try Data(contentsOf: url)
+                    let imported = try NativeJSON.backupRoot(from: data)
+                    self.settle(callId, result: imported, error: nil)
+                } catch let error as NativeError {
+                    self.settle(callId, result: nil, error: error)
+                } catch {
+                    self.settle(callId, result: nil, error: .io("Backup konnte nicht gelesen werden"))
+                }
+            }
+            if let window = self.window {
+                panel.beginSheetModal(for: window, completionHandler: handleResponse)
+            } else {
+                panel.begin(completionHandler: handleResponse)
+            }
+        }
+    }
+
+    private func presentExportBackupPanel(callId: String, data: [String: Any]) {
+        do {
+            let bytes = try NativeJSON.exportBackup(data)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let panel = NSSavePanel()
+                panel.allowedContentTypes = [.json]
+                panel.nameFieldStringValue = "CashCount-Budget-Backup.json"
+                NSApp.activate(ignoringOtherApps: true)
+                self.window?.makeKeyAndOrderFront(nil)
+                let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+                    guard let self else { return }
+                    guard response == .OK, let url = panel.url else {
+                        self.settle(callId, result: nil, error: .cancelled)
+                        return
+                    }
+                    do {
+                        try NativeStore.atomicWrite(bytes, to: url)
+                        self.settle(callId, result: ["exported": true], error: nil)
+                    } catch let error as NativeError {
+                        self.settle(callId, result: nil, error: error)
+                    } catch {
+                        self.settle(callId, result: nil, error: .io("Backup konnte nicht geschrieben werden"))
+                    }
+                }
+                if let window = self.window {
+                    panel.beginSheetModal(for: window, completionHandler: handleResponse)
+                } else {
+                    panel.begin(completionHandler: handleResponse)
+                }
+            }
+        } catch let error as NativeError {
+            settle(callId, result: nil, error: error)
+        } catch {
+            settle(callId, result: nil, error: .io("Backup konnte nicht vorbereitet werden"))
         }
     }
 

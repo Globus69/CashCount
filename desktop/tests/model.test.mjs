@@ -87,15 +87,20 @@ test('existing both categories accept both flows and expense budget leaves', () 
   assert.equal(normalizeDesktopData(d).ledger.categories.find(c => c.id === 'shared').parentId, 'parent');
 });
 
-test('deleted recurring rule remains historical transaction provenance', () => {
+test('deleted recurring rule and deleted category remain historical transaction provenance', () => {
   const d = fixture();
   d.ledger.recurring = [];
   d.ledger.transactions[0].recurringId = 'deleted-rule';
+  d.ledger.transactions[0].categoryId = 'deleted-category';
   const result = normalizeDesktopData(d);
   assert.equal(result.ledger.transactions[0].recurringId, 'deleted-rule');
+  assert.equal(result.ledger.transactions[0].categoryId, 'deleted-category');
   assert.deepEqual(d.ledger.recurring, []);
   d.plans.events[0].recurringId = 'deleted-rule';
   assert.throws(() => normalizeDesktopData(d), e => e.code === 'REFERENCE' && e.path === 'plans.events[0].recurringId');
+  d.plans.events[0].recurringId = undefined;
+  d.ledger.recurring = [{ id: 'rule', type: 'expense', amountCents: 200, accountId: 'cash', categoryId: 'deleted-category', interval: 'monthly', startDate: '2024-02-29', endDate: null }];
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'REFERENCE' && e.path === 'ledger.recurring[0].categoryId');
 });
 
 test('recurring anchors follow the mobile interval format, including Sunday zero', () => {

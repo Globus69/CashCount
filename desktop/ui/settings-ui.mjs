@@ -50,6 +50,8 @@ export function mount(container, ctx) {
   let busy = false;
   let message = '';
   let preview = null;
+  let previewFileName = '';
+  let importError = '';
   let accountConfig = null;
   let accountText = '{\n  "additionalAccounts": []\n}';
   let syncStatus = 'Noch nicht abgefragt.';
@@ -58,6 +60,39 @@ export function mount(container, ctx) {
   let accountDraft = { name: '', euro: '', id: newAccountId() };
   let accountFieldError = '';
   let jsonError = ''; 
+  const openHelp = new Set();
+  const renderHelpToggle = (buttonParent, boxParent, key, label, body) => {
+    const expanded = openHelp.has(key);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'help-button';
+    btn.textContent = expanded ? '? Hilfe schließen' : '? Hilfe';
+    btn.setAttribute('aria-expanded', String(expanded));
+    btn.setAttribute('aria-controls', `help-${key}`);
+    btn.setAttribute('aria-label', `Hilfe zu ${label}`);
+    btn.addEventListener('click', () => {
+      if (openHelp.has(key)) openHelp.delete(key);
+      else openHelp.add(key);
+      render();
+    });
+    buttonParent.append(btn);
+    if (expanded) {
+      const box = document.createElement('div');
+      box.className = 'help-box';
+      box.setAttribute('id', `help-${key}`);
+      box.setAttribute('role', 'region');
+      box.setAttribute('aria-label', `Hilfe zu ${label}`);
+      el('p', body, box);
+      boxParent.append(box);
+    }
+  };
+  const helpControl = (parent, key, title, body) => {
+    const row = el('div', undefined, parent);
+    row.className = 'setting-header row';
+    el('h3', title, row);
+    renderHelpToggle(row, parent, key, title, body);
+  };
+  const inlineHelp = (parent, key, label, body) => renderHelpToggle(parent, parent, key, label, body);
   const native = async (operation, payload) => {
     if (typeof ctx.nativeRequest !== 'function') throw new Error(`Native Bridge fehlt: ${operation}.`);
     return ctx.nativeRequest(operation, payload);
@@ -118,12 +153,22 @@ export function mount(container, ctx) {
     const data = ctx.getData();
     el('h2', 'Einstellungen', container);
     if (message) { const status = el('p', message, container); status.setAttribute('role', 'status'); }
-    el('h3', 'Bestehende Konten (nur Anzeige)', container);
+    helpControl(
+      container,
+      'existing-accounts',
+      'Bestehende Konten (nur Anzeige)',
+      'Diese Konten stammen aus deinem mobilen Kassenbuch (z. B. iPhone-Backup oder Sync). Sie bleiben mit ID, Name und Anfangsbestand unverändert, damit der Geräteabgleich kompatibel bleibt.',
+    );
     const accounts = el('ul', undefined, container);
     for (const account of data.ledger.accounts) el('li', `${account.name} · ${account.id} · Startwert ${centsText(account.startBalanceCents)}`, accounts);
     if (!data.ledger.accounts.length) el('li', 'Keine Konten vorhanden.', accounts);
 
-    el('h3', 'Zusätzliche Desktop-Konten', container);
+    helpControl(
+      container,
+      'additional-accounts',
+      'Zusätzliche Desktop-Konten',
+      'Lege hier freiwillige Konten nur für den Desktop an (z. B. ein separates Sparkonto). Name und Startwert in Euro eingeben (auch negativ oder 0,00). Bestehende Konten und Buchungen werden dabei nicht verändert.',
+    );
     el('p', 'Freiwilliges neues Konto. Bestehende Konten bleiben unverändert. Ohne Konten und Kategorien können Sie ein vorhandenes Backup importieren oder die Synchronisierung verbinden.', container);
     const accountName = document.createElement('input'); accountName.type = 'text'; accountName.value = accountDraft.name;
     labelled(container, 'Neuer Kontoname ', accountName);
@@ -134,6 +179,12 @@ export function mount(container, ctx) {
     const idDetails = el('details', undefined, container);
     el('summary', 'Erweitert: dauerhafte Konto-ID', idDetails);
     el('p', 'Die ID wird automatisch erzeugt. Vor dem ersten Speichern kann sie geändert werden.', idDetails);
+    inlineHelp(
+      idDetails,
+      'account-id',
+      'Erweitert: dauerhafte Konto-ID',
+      'Jedes Konto braucht eine eindeutige dauerhafte ID (standardmäßig eine zufällige UUID). Ändere sie nur, wenn du auf einem zweiten Mac exakt dieselbe Konto-ID wiederherstellen willst.',
+    );
     const accountId = document.createElement('input'); accountId.type = 'text'; accountId.value = accountDraft.id;
     labelled(idDetails, 'Konto-ID ', accountId);
     accountId.addEventListener('input', () => { accountDraft.id = accountId.value; });
@@ -172,6 +223,12 @@ export function mount(container, ctx) {
     const jsonDetails = el('details', undefined, container);
     el('summary', 'Erweitert: Konfiguration als JSON', jsonDetails);
     el('p', 'Technische Konfiguration aller freiwilligen Zusatzkonten mit additionalAccounts, ID, Name und startBalanceCents.', jsonDetails);
+    inlineHelp(
+      jsonDetails,
+      'account-json',
+      'Erweitert: Konfiguration als JSON',
+      'Erwartetes Format: {"additionalAccounts":[{"id":"konto-id","name":"Kontoname","startBalanceCents":10000}]}. Beträge stehen in ganzen Cent (10000 = 100,00 €). Bereits angelegte Konten bleiben mit derselben ID erhalten.',
+    );
     const accountEditor = document.createElement('textarea'); accountEditor.rows = 7; accountEditor.cols = 60; accountEditor.value = accountText;
     labelled(jsonDetails, 'Konfiguration als JSON ', accountEditor);
     accountEditor.addEventListener('input', () => { accountText = accountEditor.value; });
@@ -200,22 +257,45 @@ export function mount(container, ctx) {
       finally { busy = false; if (alive) render(); }
     });
 
-    el('h3', 'Import und Export', container);
+    helpControl(
+      container,
+      'import-export',
+      'Import und Export',
+      'Import: Unterstützt CashCount v2 (iPhone-Backup) und CashCount Desktop v1. Nach Auswahl siehst du erst eine Vorschau; erst nach Bestätigung wird der Desktop-Bestand ersetzt (Vorher-Sicherung bleibt lokal). Export: Schreibt eine vollständige JSON-Sicherung ohne Zugangsdaten oder Sync-Status.',
+    );
     const file = document.createElement('input'); file.type = 'file'; file.accept = '.json,application/json';
     labelled(container, 'Backup auswählen ', file);
     file.addEventListener('change', async () => {
       preview = null;
+      previewFileName = '';
+      importError = '';
+      let pickedName = '';
       try {
         const selected = file.files?.[0]; if (!selected) return;
+        pickedName = selected.name || 'Ausgewählte Datei';
         if (selected.size > 20_000_000) throw new Error('Backup überschreitet 20 MB.');
         preview = parseBackup(await selected.text());
+        previewFileName = pickedName;
         message = `Importvorschau: ${preview.kind} · ${summary(preview.data)}.`;
-      } catch (cause) { report(cause); return; }
+      } catch (cause) {
+        previewFileName = pickedName;
+        importError = bridgeError(cause);
+        report(cause);
+        return;
+      }
       render();
     });
+    if (previewFileName) {
+      el('p', `Ausgewählte Datei: ${previewFileName}`, container);
+    }
+    if (importError) {
+      const error = el('p', importError, container);
+      error.className = 'error';
+      error.setAttribute('role', 'alert');
+    }
     if (preview) {
       const old = summary(data), incoming = summary(preview.data);
-      el('p', `Aktuell: ${old}. Nach Import: ${incoming}. Der gesamte Desktop-Datenbestand wird ersetzt.`, container);
+      el('p', `Importvorschau (${preview.kind}): Aktuell: ${old}. Nach Import: ${incoming}. Der gesamte Desktop-Datenbestand wird ersetzt.`, container);
       const confirm = document.createElement('input'); confirm.type = 'checkbox';
       labelled(container, 'Vollständigen Ersatz bestätigen ', confirm);
       const importButton = el('button', 'Geprüftes Backup importieren', container); importButton.type = 'button'; importButton.disabled = true;
@@ -223,11 +303,12 @@ export function mount(container, ctx) {
       importButton.addEventListener('click', async () => {
         if (!confirm.checked || busy || !preview) return;
         busy = true;
+        importError = '';
         try {
           const next = normalizeDesktopData(preview.data);
           await ctx.updateData(next, { reason: 'import', createBackup: true, allowReplace: true });
-          preview = null; message = 'Backup vollständig importiert.'; ctx.notify(message);
-        } catch (cause) { report(cause); }
+          preview = null; previewFileName = ''; message = 'Backup vollständig importiert.'; ctx.notify(message);
+        } catch (cause) { importError = bridgeError(cause); report(cause); }
         finally { busy = false; if (alive) render(); }
       });
     }
@@ -238,8 +319,19 @@ export function mount(container, ctx) {
       catch (cause) { report(cause); }
       finally { busy = false; if (alive) render(); }
     });
+    inlineHelp(
+      container,
+      'export-backup',
+      'Desktop-Backup als JSON exportieren',
+      'Speichert Konten, Buchungen, Budgets, Ziele, Planposten, Umschläge und Erstattungen in eine frei wählbare JSON-Datei. Dein GitHub-Zugangsschlüssel und Sync-Checkpoints werden niemals exportiert.',
+    );
 
-    el('h3', 'Private GitHub-Synchronisierung', container);
+    helpControl(
+      container,
+      'github-sync',
+      'Private GitHub-Synchronisierung',
+      'Verbinde ein ausschließlich privates GitHub-Repository (Eigentümer/Name) mit einem Fine-grained Access Token (Berechtigung Contents: Read and write). Öffentliche Repositories werden aus Datenschutzgründen abgewiesen; der Schlüssel bleibt nur während der laufenden Sitzung im Arbeitsspeicher.',
+    );
     el('p', 'Das vorhandene mobile Ledger-v2-JSON und die separate Budgetdatei werden getrennt synchronisiert.', container);
     const form = el('form', undefined, container);
     const repo = document.createElement('input'); repo.type = 'text'; repo.placeholder = 'Eigentümer/privates-repo'; repo.required = true; repo.value = repoDraft; repo.addEventListener('input', () => { repoDraft = repo.value; });
@@ -260,6 +352,12 @@ export function mount(container, ctx) {
     statusButton.addEventListener('click', () => { void sync('getSyncStatus'); });
     const syncButton = el('button', 'Jetzt synchronisieren', container); syncButton.type = 'button'; syncButton.disabled = busy;
     syncButton.addEventListener('click', () => { void sync('syncNow'); });
+    inlineHelp(
+      container,
+      'sync-actions',
+      'Sync-Status abrufen und Jetzt synchronisieren',
+      'Sync-Status abrufen liest nur lesend und verändert nichts. Jetzt synchronisieren prüft cashcount-data.json (iPhone) und cashcount-budget-desktop.json (Desktop) getrennt und fragt bei Konflikten immer vor dem Überschreiben nach.',
+    );
   }
   const unsubscribe = ctx.subscribe(render);
   render(); void loadConfig();

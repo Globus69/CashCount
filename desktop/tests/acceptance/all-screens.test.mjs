@@ -172,6 +172,10 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.match(f.view.textContent, /Durch Umschlag für dieses Ziel nachgewiesen[\s\S]*60,00/);
     assert.match(f.view.textContent, /Virtuell zugewiesen[\s\S]*50,00/);
 
+    await f.navigate('Auswertungen');
+    assert.match(f.view.textContent, /Ausgaben nach Bereich/);
+    assert.ok(descendants(f.view).some(node => node.tagName === 'svg'));
+
     await f.navigate('Erstattungen');
     const refundForm = find(f.view, 'form', () => true); assert.ok(refundForm);
     const selects = descendants(refundForm).filter(node => node.tagName === 'select');

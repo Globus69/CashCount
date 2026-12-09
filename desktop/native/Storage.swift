@@ -134,7 +134,12 @@ enum NativeJSON {
                   let recurring = backup["recurring"] as? [[String: Any]] else {
                 throw NativeError.invalid("Unvollständiges mobiles Backup")
             }
-            let needsDefault = (transactions + recurring).contains { $0["accountId"] == nil }
+            let missingAccountId: (Any?) -> Bool = { value in
+                guard let value, !(value is NSNull) else { return true }
+                if let text = value as? String { return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                return false
+            }
+            let needsDefault = (transactions + recurring).contains { missingAccountId($0["accountId"]) }
             var defaultAccountId: String?
             if needsDefault {
                 guard let id = settings["defaultAccountId"] as? String, !id.isEmpty,
@@ -145,7 +150,7 @@ enum NativeJSON {
             }
             func resolved(_ rows: [[String: Any]]) -> [[String: Any]] {
                 rows.map { row in
-                    guard row["accountId"] == nil else { return row }
+                    guard missingAccountId(row["accountId"]) else { return row }
                     var copy = row
                     copy["accountId"] = defaultAccountId!
                     return copy
