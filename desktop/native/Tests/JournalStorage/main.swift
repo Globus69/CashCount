@@ -125,4 +125,106 @@ check(try discardStore.loadSyncJournal(repo: "f/repo")?["confirmedBudgetSha"] as
 rejects("Verwerfen mit ungültigem Repository abgewiesen") { try discardStore.discardSyncJournal(repo: "../x") }
 check(try BridgeValidation.parse(["id": requestId, "nonce": nonce, "operation": "discardSyncJournal", "payload": NSNull()], expectedNonce: nonce).operation == "discardSyncJournal", "Bridge erlaubt discardSyncJournal(null)")
 rejects("Bridge verlangt Null-Payload für discardSyncJournal") { _ = try BridgeValidation.parse(["id": requestId, "nonce": nonce, "operation": "discardSyncJournal", "payload": ["repo": "e/repo"]], expectedNonce: nonce) }
+
+// F12: Sync-Journal-Durchlauf & Bridge-Validierung mit annotations[]
+let sampleAnnotations: [[String: Any]] = [
+    [
+        "transactionId": "tx-syn-1",
+        "costType": "fixed",
+        "scope": "private",
+        "merchant": "Stadtwerke Muster",
+        "location": "Berlin",
+        "tags": ["Energie", "Monatlich"],
+        "note": "Abschlag Synthetik"
+    ],
+    [
+        "transactionId": "tx-syn-2",
+        "costType": "one_off",
+        "scope": "business",
+        "merchant": NSNull(),
+        "location": NSNull(),
+        "tags": [],
+        "note": NSNull()
+    ]
+]
+var annotatedCandidate = candidate
+annotatedCandidate["annotations"] = sampleAnnotations
+let annotatedHash = "bcb2b66a864b33e391fd5ccfe3cd05a40627edf7fa51b25596fc10fe0ee55e45"
+let annotatedJournal: [String: Any] = [
+    "version": 1, "base": base, "candidate": annotatedCandidate,
+    "ledgerHash": hash, "budgetHash": annotatedHash, "writesLedger": false
+]
+let parsedAnnotatedBegin = try BridgeValidation.parse(request(annotatedJournal), expectedNonce: nonce)
+let parsedAnnotatedPayload = parsedAnnotatedBegin.payload as? [String: Any]
+let parsedAnnotatedCandidate = (parsedAnnotatedPayload?["journal"] as? [String: Any])?["candidate"] as? [String: Any]
+let parsedAnnotations = parsedAnnotatedCandidate?["annotations"] as? [[String: Any]]
+check(parsedAnnotatedBegin.operation == "beginSyncJournal" &&
+      parsedAnnotations?.count == 2 &&
+      parsedAnnotations?[0]["transactionId"] as? String == "tx-syn-1" &&
+      parsedAnnotations?[0]["costType"] as? String == "fixed" &&
+      parsedAnnotations?[0]["scope"] as? String == "private" &&
+      (parsedAnnotations?[0]["tags"] as? [String]) == ["Energie", "Monatlich"] &&
+      parsedAnnotations?[1]["transactionId"] as? String == "tx-syn-2" &&
+      parsedAnnotations?[1]["costType"] as? String == "one_off" &&
+      parsedAnnotations?[1]["scope"] as? String == "business",
+      "Bridge erlaubt beginSyncJournal mit annotations[] verlustfrei")
+
+var emptyAnnotatedCandidate = candidate
+emptyAnnotatedCandidate["annotations"] = []
+let emptyAnnotatedJournal: [String: Any] = [
+    "version": 1, "base": base, "candidate": emptyAnnotatedCandidate,
+    "ledgerHash": hash, "budgetHash": "58d21351824a7fa16cd9116411a82e1268a66946d21c58e4446b7aec5734fffd",
+    "writesLedger": false
+]
+check(try BridgeValidation.parse(request(emptyAnnotatedJournal), expectedNonce: nonce).operation == "beginSyncJournal",
+      "Bridge erlaubt beginSyncJournal mit leerem annotations[]")
+check(try BridgeValidation.parse(["id": requestId, "nonce": nonce, "operation": "confirmSyncJournal",
+      "payload": ["file": "budget", "sha": shaB]], expectedNonce: nonce).operation == "confirmSyncJournal",
+      "Bridge erlaubt confirmSyncJournal(budget) im annotations-Durchlauf")
+check(try BridgeValidation.parse(["id": requestId, "nonce": nonce, "operation": "clearSyncJournal",
+      "payload": NSNull()], expectedNonce: nonce).operation == "clearSyncJournal",
+      "Bridge erlaubt clearSyncJournal(null) im annotations-Durchlauf")
+
+let annotatedRoot: [String: Any] = [
+    "budgetDesktopVersion": 1,
+    "ledger": ["settings": [:], "accounts": [], "categories": [], "transactions": [], "transfers": [], "recurring": []],
+    "budget": candidate["budget"]!, "plans": candidate["plans"]!, "goals": candidate["goals"]!,
+    "envelopes": candidate["envelopes"]!, "refunds": candidate["refunds"]!,
+    "annotations": sampleAnnotations
+]
+for op in ["saveState", "replaceState", "exportBackup"] {
+    check(try BridgeValidation.parse(["id": requestId, "nonce": nonce, "operation": op,
+          "payload": ["data": annotatedRoot]], expectedNonce: nonce).operation == op,
+          "Bridge erlaubt \(op) mit annotations[]")
+}
+
+var hugeAnnotated = annotatedJournal
+var hugeAnnotatedCandidate = candidate
+hugeAnnotatedCandidate["annotations"] = [["transactionId": "tx-big", "note": String(repeating: "x", count: 4 * 1024 * 1024)]]
+hugeAnnotated["candidate"] = hugeAnnotatedCandidate
+rejects("Bridge sperrt übergroße annotations[] im Journal") { _ = try BridgeValidation.parse(request(hugeAnnotated), expectedNonce: nonce) }
+
+var deepAnnotated = annotatedJournal
+var nestedAnnotation: Any = "end"
+for _ in 0..<40 { nestedAnnotation = ["nested": nestedAnnotation] }
+var deepAnnotatedCandidate = candidate
+deepAnnotatedCandidate["annotations"] = [["transactionId": "tx-deep", "extra": nestedAnnotation]]
+deepAnnotated["candidate"] = deepAnnotatedCandidate
+rejects("Bridge sperrt tiefe Verschachtelung in annotations[] im Journal") { _ = try BridgeValidation.parse(request(deepAnnotated), expectedNonce: nonce) }
+
+// Geheimfeld-Ablehnung in annotations[]-Journal-Nutzdaten im NativeStore.
+// Hinweis: Storage.swift (außerhalb des exklusiven Scopes dieses Checks) sperrt
+// derzeit zusätzlich alle candidate-Objekte mit annotations[] über die feste
+// 5-Key-Allowlist in validateJournal (Zeile 437); nach dessen Freigabe greift
+// für die folgenden beiden Fälle weiterhin validateJournalSecrets.
+var secretAnnotated = annotatedJournal
+var secretAnnotatedCandidate = candidate
+secretAnnotatedCandidate["annotations"] = [["transactionId": "tx-sec", "costType": "fixed", "apiToken": "synthetic"]]
+secretAnnotated["candidate"] = secretAnnotatedCandidate
+rejects("Geheimfeld direkt in annotations[]-Journal-Nutzdaten abgewiesen") { try store.beginSyncJournal(secretAnnotated, repo: "ann-sec/repo") }
+secretAnnotatedCandidate["annotations"] = [["transactionId": "tx-sec-2", "meta": ["password": "synthetic"]]]
+secretAnnotated["candidate"] = secretAnnotatedCandidate
+rejects("verschachteltes Geheimfeld in annotations[]-Journal-Nutzdaten abgewiesen") { try store.beginSyncJournal(secretAnnotated, repo: "ann-sec/repo") }
+check(try store.loadSyncJournal(repo: "ann-sec/repo") == nil, "abgewiesenes annotations-Geheimfeld-Journal ohne Persistenz")
+
 print("Journal-Storage-Tests bestanden")

@@ -11,6 +11,30 @@ const synthetic = (name, cents) => {
   root.ledger.accounts.push({ id: 'synthetic-account', name, startBalanceCents: cents });
   return root;
 };
+const syntheticWithTransaction = (name, cents) => {
+  const root = synthetic(name, cents);
+  root.ledger.categories.push({ id: 'synthetic-cat-food', name: 'Lebensmittel', type: 'expense' });
+  root.ledger.transactions.push({
+    id: 'synthetic-tx-1',
+    date: '2026-04-05',
+    type: 'expense',
+    amountCents: 4500,
+    accountId: 'synthetic-account',
+    categoryId: 'synthetic-cat-food',
+    note: 'Synthetischer Einkauf',
+  });
+  return root;
+};
+const syntheticAnnotation = (overrides = {}) => ({
+  transactionId: 'synthetic-tx-1',
+  costType: 'variable',
+  scope: 'private',
+  merchant: 'Testmarkt Nord',
+  location: 'Musterstadt',
+  tags: ['Haushalt', 'Einkauf'],
+  note: 'Synthetische Zuordnung',
+  ...overrides,
+});
 const mobile = root => JSON.stringify({ meta: { app: 'CashCount', version: 2 }, ...root.ledger });
 const later = () => new Promise(resolve => setImmediate(resolve));
 
@@ -20,12 +44,13 @@ function fixture({ local, remote = null, checkpoint = null }) {
   const calls = [];
   let serial = 0;
   let failCheckpoint = false;
-  const putRemote = (root, file = LEDGER_FILE) => {
+  const putRemote = (root, file = LEDGER_FILE, revision = 1) => {
     const content = file === LEDGER_FILE ? mobile(root) : JSON.stringify({
-      app: 'CashCountBudgetDesktop', version: 1, revision: 1,
+      app: 'CashCountBudgetDesktop', version: 1, revision,
       ledgerSha: files.get(LEDGER_FILE)?.sha ?? null, budgetDesktopVersion: 1,
       budget: root.budget, plans: root.plans, goals: root.goals,
       envelopes: root.envelopes, refunds: root.refunds,
+      annotations: root.annotations ?? [],
     });
     files.set(file, { sha: `synthetic-sha-${++serial}`, content });
   };
@@ -494,5 +519,314 @@ test('concurrent getSyncStatus during syncNow reports running without resetting 
     await choose(ids, 'Lokale Daten veröffentlichen');
     assert.equal((await run).status, 'synced');
     assert.equal(bridge.disk.journal, null);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('local annotations-only change pushes only cashcount-budget-desktop.json with writesLedger: false', async () => {
+  const base = syntheticWithTransaction('Basis', 150000);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE);
+  try {
+    const { app, ids } = await mounted(bridge);
+    assert.equal((await app.syncNow()).status, 'synced');
+    const ledgerBefore = copy(bridge.files.get(LEDGER_FILE));
+    const budgetBefore = copy(bridge.files.get(BUDGET_FILE));
+    const writesBefore = bridge.writes().length;
+
+    const updated = app.store.getData();
+    const annotation = syntheticAnnotation();
+    updated.annotations.push(annotation);
+    await app.store.updateData(updated);
+
+    const pushRun = app.syncNow(); pushRun.catch(() => {});
+    await choose(ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await pushRun).status, 'synced');
+
+    const beginCalls = bridge.calls.filter(call => call.operation === 'beginSyncJournal');
+    assert.equal(beginCalls.length, 1);
+    assert.equal(beginCalls[0].payload.journal.writesLedger, false);
+    assert.deepEqual(beginCalls[0].payload.journal.candidate.annotations, [annotation]);
+
+    const confirmCalls = bridge.calls.filter(call => call.operation === 'confirmSyncJournal');
+    assert.deepEqual(confirmCalls.map(call => call.payload.file), ['budget']);
+
+    const newWrites = bridge.writes().slice(writesBefore);
+    assert.deepEqual(newWrites.map(call => call.payload.file), [BUDGET_FILE]);
+    assert.equal(newWrites[0].payload.expectedSha, budgetBefore.sha);
+
+    assert.deepEqual(bridge.files.get(LEDGER_FILE), ledgerBefore);
+    assert.equal('annotations' in JSON.parse(bridge.files.get(LEDGER_FILE).content), false);
+
+    const remoteBudget = JSON.parse(bridge.files.get(BUDGET_FILE).content);
+    assert.equal(remoteBudget.revision, 2);
+    assert.equal(remoteBudget.ledgerSha, ledgerBefore.sha);
+    assert.deepEqual(remoteBudget.annotations, [annotation]);
+    assert.equal(bridge.disk.journal, null);
+    assert.equal(bridge.disk.checkpoint.ledgerSha, ledgerBefore.sha);
+    assert.equal(bridge.disk.checkpoint.budgetRevision, 2);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('conflict with concurrent remote mobile booking and local annotations reaches dialog and resolves via useRemote without data loss', async () => {
+  const base = syntheticWithTransaction('Basis', 150000);
+  const syncedAnnotation = syntheticAnnotation({ merchant: 'Sync-Markt', note: 'Synchronisierter Stand' });
+  base.annotations.push(syncedAnnotation);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE);
+  try {
+    const { app, ids } = await mounted(bridge);
+    assert.equal((await app.syncNow()).status, 'synced');
+    const writesBefore = bridge.writes().length;
+
+    const remoteAdvanced = copy(base);
+    const mobileBooking = {
+      id: 'synthetic-tx-mobile',
+      date: '2026-04-08',
+      type: 'expense',
+      amountCents: 1850,
+      accountId: 'synthetic-account',
+      categoryId: 'synthetic-cat-food',
+      note: 'Handy-Buchung',
+    };
+    remoteAdvanced.ledger.transactions.push(mobileBooking);
+    bridge.putRemote(remoteAdvanced, LEDGER_FILE);
+
+    const locallyEdited = app.store.getData();
+    locallyEdited.annotations[0] = syntheticAnnotation({
+      merchant: 'Lokaler Markt',
+      tags: ['Haushalt', 'Lokal'],
+      note: 'Lokale Zuordnung',
+    });
+    await app.store.updateData(locallyEdited);
+
+    const cancelRun = app.syncNow(); cancelRun.catch(() => {});
+    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Remote-Daten übernehmen'); attempt++) await later();
+    assert.ok(button(ids.get('sync-decision'), 'Remote-Daten übernehmen'), 'useRemote choice must be reachable');
+    assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'), 'useLocal choice must be reachable');
+    assert.ok(button(ids.get('sync-decision'), 'Abbrechen'), 'cancel choice must be reachable');
+    assert.equal(bridge.writes().length, writesBefore);
+    await choose(ids, 'Abbrechen');
+    await assert.rejects(cancelRun, /abgebrochen/);
+    assert.equal(app.store.getData().annotations[0].merchant, 'Lokaler Markt');
+    assert.equal(bridge.writes().length, writesBefore);
+
+    const useRemoteRun = app.syncNow(); useRemoteRun.catch(() => {});
+    await choose(ids, 'Remote-Daten übernehmen');
+    assert.equal((await useRemoteRun).status, 'synced');
+    assert.equal(bridge.writes().length, writesBefore);
+    assert.equal(bridge.disk.journal, null);
+
+    const merged = app.store.getData();
+    assert.deepEqual(merged.ledger.transactions.map(tx => tx.id), ['synthetic-tx-1', 'synthetic-tx-mobile']);
+    assert.deepEqual(merged.annotations, [syncedAnnotation]);
+    assert.deepEqual(bridge.disk.root.ledger.transactions.map(tx => tx.id), ['synthetic-tx-1', 'synthetic-tx-mobile']);
+    assert.deepEqual(bridge.disk.root.annotations, [syncedAnnotation]);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('conflict with concurrent remote mobile booking and local annotations resolves via useLocal preserving annotations', async () => {
+  const base = syntheticWithTransaction('Basis', 150000);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE);
+  try {
+    const { app, ids } = await mounted(bridge);
+    assert.equal((await app.syncNow()).status, 'synced');
+
+    const remoteAdvanced = copy(base);
+    remoteAdvanced.ledger.transactions.push({
+      id: 'synthetic-tx-mobile',
+      date: '2026-04-08',
+      type: 'expense',
+      amountCents: 1850,
+      accountId: 'synthetic-account',
+      categoryId: 'synthetic-cat-food',
+      note: 'Handy-Buchung',
+    });
+    bridge.putRemote(remoteAdvanced, LEDGER_FILE);
+
+    const localAnnotation = syntheticAnnotation({
+      costType: 'fixed',
+      scope: 'business',
+      merchant: 'Büro-Bedarf Test',
+      note: 'Lokal priorisierte Zuordnung',
+    });
+    const locallyEdited = app.store.getData();
+    locallyEdited.annotations.push(localAnnotation);
+    await app.store.updateData(locallyEdited);
+
+    const useLocalRun = app.syncNow(); useLocalRun.catch(() => {});
+    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    assert.ok(button(ids.get('sync-decision'), 'Remote-Daten übernehmen'));
+    assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
+    await choose(ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await useLocalRun).status, 'synced');
+
+    const beginCalls = bridge.calls.filter(call => call.operation === 'beginSyncJournal');
+    assert.equal(beginCalls.length, 1);
+    assert.equal(beginCalls[0].payload.journal.writesLedger, true);
+    assert.deepEqual(beginCalls[0].payload.journal.candidate.annotations, [localAnnotation]);
+
+    const remoteLedger = JSON.parse(bridge.files.get(LEDGER_FILE).content);
+    assert.deepEqual(remoteLedger.transactions.map(tx => tx.id), ['synthetic-tx-1']);
+    assert.equal('annotations' in remoteLedger, false);
+
+    const remoteBudget = JSON.parse(bridge.files.get(BUDGET_FILE).content);
+    assert.equal(remoteBudget.revision, 2);
+    assert.deepEqual(remoteBudget.annotations, [localAnnotation]);
+    assert.deepEqual(app.store.getData().annotations, [localAnnotation]);
+    assert.deepEqual(bridge.disk.root.annotations, [localAnnotation]);
+    assert.equal(bridge.disk.journal, null);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('offline failure before confirmed remote write after local annotations change discards unconfirmed journal via discardSyncJournal and syncs updated annotations', async () => {
+  const base = syntheticWithTransaction('Basis', 150000);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE);
+  let outage = true;
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (outage && operation === 'github' && payload.action === 'write' && payload.file === BUDGET_FILE) {
+      outage = false;
+      throw Object.assign(new Error('synthetic offline before budget write'), { code: 'GITHUB_NETWORK' });
+    }
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    assert.equal((await first.app.syncNow()).status, 'synced');
+    const ledgerBefore = copy(bridge.files.get(LEDGER_FILE));
+    const budgetBefore = copy(bridge.files.get(BUDGET_FILE));
+
+    const firstEdit = first.app.store.getData();
+    firstEdit.annotations.push(syntheticAnnotation({ note: 'Erste Zuordnung vor Offline' }));
+    await first.app.store.updateData(firstEdit);
+
+    const failedRun = first.app.syncNow(); failedRun.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(failedRun, /offline/);
+
+    assert.ok(bridge.disk.journal);
+    assert.equal(bridge.disk.journal.writesLedger, false);
+    assert.equal(bridge.disk.journal.confirmedLedgerSha, undefined);
+    assert.equal(bridge.disk.journal.confirmedBudgetSha, undefined);
+    assert.deepEqual(bridge.files.get(BUDGET_FILE), budgetBefore);
+    assert.deepEqual(bridge.files.get(LEDGER_FILE), ledgerBefore);
+
+    const secondAnnotation = syntheticAnnotation({
+      merchant: 'Testmarkt Süd',
+      tags: ['Haushalt', 'Aktualisiert'],
+      note: 'Aktualisierte Zuordnung nach Offline',
+    });
+    const secondEdit = first.app.store.getData();
+    secondEdit.annotations[0] = secondAnnotation;
+    await first.app.store.updateData(secondEdit);
+
+    const restarted = await mounted(bridge);
+    const retryRun = restarted.app.syncNow(); retryRun.catch(() => {});
+    await choose(restarted.ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await retryRun).status, 'synced');
+
+    assert.equal(bridge.calls.filter(call => call.operation === 'discardSyncJournal').length, 1);
+    const discardIdx = bridge.calls.findIndex(call => call.operation === 'discardSyncJournal');
+    const secondBeginIdx = bridge.calls.findLastIndex(call => call.operation === 'beginSyncJournal');
+    assert.ok(discardIdx !== -1 && secondBeginIdx > discardIdx);
+    assert.equal(bridge.calls[secondBeginIdx].payload.journal.writesLedger, false);
+    assert.equal(bridge.disk.journal, null);
+    assert.deepEqual(bridge.files.get(LEDGER_FILE), ledgerBefore);
+    assert.deepEqual(JSON.parse(bridge.files.get(BUDGET_FILE).content).annotations, [secondAnnotation]);
+    assert.deepEqual(restarted.app.store.getData().annotations, [secondAnnotation]);
+    assert.deepEqual(bridge.disk.root.annotations, [secondAnnotation]);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('conflict with concurrently changed remote and local annotations reaches dialog and useLocal writes budget only with writesLedger: false', async () => {
+  const base = syntheticWithTransaction('Basis', 150000);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE, 1);
+  try {
+    const { app, ids } = await mounted(bridge);
+    assert.equal((await app.syncNow()).status, 'synced');
+    const ledgerBefore = copy(bridge.files.get(LEDGER_FILE));
+    const writesBefore = bridge.writes().length;
+
+    const remoteEdited = copy(base);
+    remoteEdited.annotations.push(syntheticAnnotation({ merchant: 'Zweitgerät-Markt', note: 'Remote-Zuordnung' }));
+    bridge.putRemote(remoteEdited, BUDGET_FILE, 2);
+    const remoteBudgetSha = bridge.files.get(BUDGET_FILE).sha;
+
+    const localAnnotation = syntheticAnnotation({ merchant: 'Erstgerät-Markt', note: 'Lokale Zuordnung' });
+    const localEdited = app.store.getData();
+    localEdited.annotations.push(localAnnotation);
+    await app.store.updateData(localEdited);
+
+    const resolveRun = app.syncNow(); resolveRun.catch(() => {});
+    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    assert.ok(button(ids.get('sync-decision'), 'Remote-Daten übernehmen'));
+    assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
+    await choose(ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await resolveRun).status, 'synced');
+
+    const beginCalls = bridge.calls.filter(call => call.operation === 'beginSyncJournal');
+    assert.equal(beginCalls.length, 1);
+    assert.equal(beginCalls[0].payload.journal.writesLedger, false);
+    assert.deepEqual(beginCalls[0].payload.journal.candidate.annotations, [localAnnotation]);
+
+    const newWrites = bridge.writes().slice(writesBefore);
+    assert.deepEqual(newWrites.map(call => call.payload.file), [BUDGET_FILE]);
+    assert.equal(newWrites[0].payload.expectedSha, remoteBudgetSha);
+    assert.deepEqual(bridge.files.get(LEDGER_FILE), ledgerBefore);
+
+    const finalBudget = JSON.parse(bridge.files.get(BUDGET_FILE).content);
+    assert.equal(finalBudget.revision, 3);
+    assert.deepEqual(finalBudget.annotations, [localAnnotation]);
+    assert.equal(bridge.disk.journal, null);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('crash before confirmSyncJournal on annotations-only budget write discards unconfirmed journal via discardSyncJournal and recovers cleanly', async () => {
+  const base = syntheticWithTransaction('Basis', 150000);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE);
+  let failConfirm = true;
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (failConfirm && operation === 'confirmSyncJournal' && payload.file === 'budget') {
+      failConfirm = false;
+      throw new Error('synthetic journal fsync failure');
+    }
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    assert.equal((await first.app.syncNow()).status, 'synced');
+    const ledgerBefore = copy(bridge.files.get(LEDGER_FILE));
+
+    const annotation = syntheticAnnotation({ note: 'Crash vor Journal-Bestätigung' });
+    const edited = first.app.store.getData();
+    edited.annotations.push(annotation);
+    await first.app.store.updateData(edited);
+
+    const crashedRun = first.app.syncNow(); crashedRun.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(crashedRun, /journal fsync failure/);
+
+    assert.ok(bridge.disk.journal);
+    assert.equal(bridge.disk.journal.writesLedger, false);
+    assert.equal(bridge.disk.journal.confirmedLedgerSha, undefined);
+    assert.equal(bridge.disk.journal.confirmedBudgetSha, undefined);
+    const writesAfterCrash = bridge.writes().length;
+
+    const restarted = await mounted(bridge);
+    assert.equal((await restarted.app.syncNow()).status, 'synced');
+
+    assert.equal(bridge.calls.filter(call => call.operation === 'discardSyncJournal').length, 1);
+    assert.equal(bridge.writes().length, writesAfterCrash);
+    assert.equal(bridge.disk.journal, null);
+    assert.deepEqual(bridge.files.get(LEDGER_FILE), ledgerBefore);
+    assert.deepEqual(JSON.parse(bridge.files.get(BUDGET_FILE).content).annotations, [annotation]);
+    assert.deepEqual(restarted.app.store.getData().annotations, [annotation]);
+    assert.equal(bridge.disk.checkpoint.budgetSha, bridge.files.get(BUDGET_FILE).sha);
+    assert.equal(bridge.disk.checkpoint.budgetRevision, 2);
   } finally { delete globalThis.cashCountNative; }
 });

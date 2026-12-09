@@ -24,6 +24,7 @@ function fixture() {
     goals: [],
     envelopes: { settings: null, buckets: [], allocations: [] },
     refunds: [],
+    annotations: [],
   };
 }
 
