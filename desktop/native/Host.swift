@@ -1,0 +1,195 @@
+import AppKit
+import Foundation
+import WebKit
+
+final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    private let store = NativeStore()
+    private let github = GitHubTransport()
+    private var configuredRepo: String?
+    private let nonce = UUID().uuidString
+    private var server: LocalHTTPServer?
+    private var window: NSWindow?
+    private var webView: WKWebView?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            guard let resources = Bundle.main.resourceURL else { throw NativeError.io("App-Ressourcen fehlen") }
+            let server = try LocalHTTPServer(resourceDirectory: resources.appendingPathComponent("Desktop"))
+            let entry = try server.start()
+            self.server = server
+            let controller = WKUserContentController()
+            controller.add(self, name: "cashCountBridge")
+            let boot = """
+            (() => {
+              const nonce = '\(nonce)';
+              const pending = new Map();
+              Object.defineProperty(window, 'cashCountNative', {
+                configurable: false, enumerable: false,
+                value: Object.freeze({
+                  request(operation, payload = null) {
+                    return new Promise((resolve, reject) => {
+                      const id = crypto.randomUUID();
+                      pending.set(id, {resolve, reject});
+                      window.webkit.messageHandlers.cashCountBridge.postMessage({id, nonce, operation, payload});
+                    });
+                  },
+                  __settle(id, result, error) {
+                    const item = pending.get(id);
+                    if (!item) return;
+                    pending.delete(id);
+                    if (error) {
+                      const failure = new Error(error.message);
+                      failure.code = error.code;
+                      item.reject(failure);
+                    } else item.resolve(result);
+                  }
+                })
+              });
+            })();
+            """
+            controller.addUserScript(WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            let configuration = WKWebViewConfiguration()
+            configuration.userContentController = controller
+            configuration.websiteDataStore = .nonPersistent()
+            configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+            let webView = WKWebView(frame: .zero, configuration: configuration)
+            webView.navigationDelegate = self
+            webView.uiDelegate = self
+            self.webView = webView
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "CashCount Budget"
+            window.center()
+            window.contentView = webView
+            window.delegate = self
+            self.window = window
+            window.makeKeyAndOrderFront(nil)
+            webView.load(URLRequest(url: entry, cachePolicy: .reloadIgnoringLocalCacheData))
+            NSApp.activate(ignoringOtherApps: true)
+        } catch {
+            NSApp.terminate(nil)
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        server?.stop()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "cashCountBridge")
+    }
+
+    func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { NSApp.terminate(nil) }
+
+    private func local(_ url: URL?) -> Bool {
+        guard let url, let server else { return false }
+        return BridgeValidation.validFrame(isMainFrame: true, scheme: url.scheme, host: url.host,
+                                           port: url.port, expectedPort: server.port)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(local(navigationAction.request.url) && navigationAction.targetFrame?.isMainFrame == true ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(local(navigationResponse.response.url) ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard webView != nil, let server else { return }
+        let frame = message.frameInfo
+        let url = frame.request.url
+        guard BridgeValidation.validFrame(isMainFrame: frame.isMainFrame, scheme: url?.scheme,
+                                          host: url?.host, port: url?.port, expectedPort: server.port) else { return }
+        let id = (message.body as? [String: Any])?["id"] as? String
+        do {
+            let call = try BridgeValidation.parse(message.body, expectedNonce: nonce)
+            if call.operation == "github" {
+                let payload = call.payload as! [String: Any]
+                github.perform(action: payload["action"] as! String, payload: payload) { [weak self] outcome in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        switch outcome {
+                        case .success(let value):
+                            if payload["action"] as? String == "configure" { self.configuredRepo = value["repo"] as? String }
+                            self.settle(call.id, result: value, error: nil)
+                        case .failure(let failure as GitHubTransportError):
+                            self.settle(call.id, result: nil, error: .transport(failure.code, failure.message))
+                        case .failure:
+                            self.settle(call.id, result: nil, error: .transport("GITHUB_ERROR", "GitHub-Vorgang fehlgeschlagen"))
+                        }
+                    }
+                }
+                return
+            }
+            let result = try perform(call)
+            settle(call.id, result: result, error: nil)
+        } catch let error as NativeError {
+            if let id { settle(id, result: nil, error: error) }
+        } catch {
+            if let id { settle(id, result: nil, error: .io("Vorgang fehlgeschlagen")) }
+        }
+    }
+
+    private func perform(_ call: BridgeCall) throws -> Any {
+        switch call.operation {
+        case "loadState": return try store.load() ?? NSNull()
+        case "saveState":
+            let data = (call.payload as! [String: Any])["data"] as! [String: Any]
+            try store.save(data)
+            return ["saved": true]
+        case "replaceState":
+            let data = (call.payload as! [String: Any])["data"] as! [String: Any]
+            try store.replaceState(data)
+            return ["saved": true]
+        case "importBackup":
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let url = panel.url else { throw NativeError.cancelled }
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard (attrs[.size] as? NSNumber)?.intValue ?? Int.max <= NativeJSON.maximumBytes else {
+                throw NativeError.invalid("Backup-Datei zu groß")
+            }
+            let data = try Data(contentsOf: url)
+            let imported = try NativeJSON.backupRoot(from: data)
+            return imported
+        case "loadAccountConfig": return try store.loadAccountConfig()
+        case "saveAccountConfig":
+            let config = (call.payload as! [String: Any])["config"] as! [String: Any]
+            try store.saveAccountConfig(config)
+            return ["saved": true]
+        case "loadSyncState":
+            guard let configuredRepo else { return NSNull() }
+            return try store.loadSyncState(repo: configuredRepo) ?? NSNull()
+        case "saveSyncState":
+            guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
+            let state = (call.payload as! [String: Any])["state"] as! [String: Any]
+            try store.saveSyncState(state, repo: configuredRepo)
+            return ["saved": true]
+        case "exportBackup":
+            let data = (call.payload as! [String: Any])["data"] as! [String: Any]
+            let bytes = try NativeJSON.exportBackup(data)
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.json]
+            panel.nameFieldStringValue = "CashCount-Budget-Backup.json"
+            guard panel.runModal() == .OK, let url = panel.url else { throw NativeError.cancelled }
+            try NativeStore.atomicWrite(bytes, to: url)
+            return ["exported": true]
+        case "github": throw NativeError.unavailable
+        default: throw NativeError.invalid("Unbekannte Operation")
+        }
+    }
+
+    private func settle(_ id: String, result: Any?, error: NativeError?) {
+        guard let webView else { return }
+        let errorValue: Any = error.map { ["code": $0.code, "message": $0.message] } ?? NSNull()
+        webView.callAsyncJavaScript("window.cashCountNative.__settle(id, result, error)",
+                                    arguments: ["id": id, "result": result ?? NSNull(), "error": errorValue],
+                                    in: nil, in: .page) { _ in }
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "cashcount-desktop-core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "cd .. && node --test desktop/tests/*.test.mjs desktop/tests/integration/*.test.mjs desktop/tests/acceptance/*.test.mjs"
+  }
+}

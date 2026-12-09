@@ -1,0 +1,244 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BUDGET_DESKTOP_VERSION, ModelValidationError, createEmptyDesktopData,
+  normalizeDesktopData, validateDesktopData, validateLedger,
+  assertSafeCents, addCents, isCalendarDay, isCalendarMonth, monthOfDay
+} from '../core/model.mjs';
+
+const fixture = () => {
+  const d = createEmptyDesktopData();
+  d.ledger.settings = { defaultAccountId: 'cash' };
+  d.ledger.accounts = [
+    { id: 'cash', name: 'Synthetisch Bar', startBalanceCents: -100, order: 0 },
+    { id: 'bank', name: 'Synthetisch Bank', startBalanceCents: 5000, order: 1 }
+  ];
+  d.ledger.categories = [
+    { id: 'parent', name: 'Ausgaben', type: 'expense', parentId: null },
+    { id: 'food', name: 'Essen', type: 'expense', parentId: 'parent' },
+    { id: 'pay', name: 'Einnahmen', type: 'income', parentId: null }
+  ];
+  d.ledger.recurring = [{ id: 'rule', type: 'expense', amountCents: 200, accountId: 'cash', categoryId: 'food', interval: 'monthly', anchorDay: 29, startDate: '2024-02-29', endDate: null }];
+  d.ledger.transactions = [
+    { id: 'out', type: 'expense', date: '2024-02-29', amountCents: 1000, accountId: 'cash', categoryId: 'food', recurringId: 'rule', importedId: 'unchanged' },
+    { id: 'in', type: 'income', date: '2024-03-01', amountCents: 400, accountId: 'bank', categoryId: 'pay' }
+  ];
+  d.ledger.transfers = [{ id: 'move', date: '2024-03-02', amountCents: 50, fromAccountId: 'cash', toAccountId: 'bank' }];
+  d.budget.templates = [{ id: 'tmpl', name: 'Vorschlag', limitCents: 3000, categoryLimits: [{ categoryId: 'food', limitCents: 1500 }] }];
+  d.budget.months = [{ month: '2024-02', limitCents: 3000, categoryLimits: [{ categoryId: 'food', limitCents: 1500 }], templateId: 'tmpl' }];
+  d.budget.carryovers = [{ month: '2024-03', mode: 'signed' }];
+  d.goals = [{ id: 'goal', name: 'Versicherung', targetCents: 12000, monthlyContributionCents: 1000, dueDate: '2024-12-31', categoryId: 'food' }];
+  d.plans.events = [{ id: 'event', date: '2024-03-02', type: 'transfer', amountCents: 50, fromAccountId: 'cash', toAccountId: 'bank', goalId: 'goal' }];
+  d.plans.links = [{ id: 'link', eventId: 'event', transferId: 'move' }];
+  d.envelopes.settings = { fundingAccountIds: ['cash','bank'], overdraft: 'reject' };
+  d.envelopes.buckets = [{ id: 'bucket', name: 'Essen', categoryIds: ['food'] }];
+  d.envelopes.allocations = [{ id: 'alloc', month: '2024-02', bucketId: 'bucket', amountCents: 100 }];
+  d.refunds = [{ id: 'refund', expenseTransactionId: 'out', refundTransactionId: 'in', amountCents: 400 }];
+  return d;
+};
+const bad = (edit, code) => {
+  const d = fixture();
+  const before = structuredClone(d);
+  edit(d);
+  const snapshot = structuredClone(d);
+  assert.throws(() => normalizeDesktopData(d), e => e instanceof ModelValidationError && e.code === code);
+  assert.deepEqual(d, snapshot, 'failed validation must not mutate input');
+  assert.notDeepEqual(d, before);
+};
+
+test('exports and empty desktop root', () => {
+  assert.equal(BUDGET_DESKTOP_VERSION, 1);
+  const empty = createEmptyDesktopData();
+  assert.deepEqual(validateDesktopData(empty), empty);
+  assert.deepEqual(empty.ledger.accounts, []);
+  assert.equal(typeof validateLedger, 'function');
+  assert.equal(typeof assertSafeCents, 'function');
+});
+
+test('normalization is a deep copy and keeps imported ledger identifiers', () => {
+  const original = fixture();
+  const untouched = structuredClone(original);
+  const expected = structuredClone(original);
+  expected.goals[0].purposeId = 'goal';
+  expected.goals[0].assignments = [];
+  expected.plans.events[0].purposeId = 'goal';
+  const result = normalizeDesktopData(original);
+  assert.deepEqual(original, untouched);
+  assert.deepEqual(result, expected);
+  assert.notStrictEqual(result, original);
+  assert.notStrictEqual(result.ledger.transactions[0], original.ledger.transactions[0]);
+  result.ledger.transactions[0].importedId = 'changed in copy';
+  assert.equal(original.ledger.transactions[0].importedId, 'unchanged');
+  assert.deepEqual(validateLedger(original.ledger), original.ledger);
+});
+
+test('existing both categories accept both flows and expense budget leaves', () => {
+  const d = fixture();
+  d.ledger.categories.push({ id: 'shared', name: 'Beides', type: 'both', parentId: null });
+  d.ledger.transactions[0].categoryId = 'shared';
+  d.ledger.transactions[1].categoryId = 'shared';
+  d.budget.months[0].categoryLimits = [{ categoryId: 'shared', limitCents: 1500 }];
+  d.budget.templates[0].categoryLimits = [{ categoryId: 'shared', limitCents: 1500 }];
+  const result = normalizeDesktopData(d);
+  assert.equal(result.ledger.transactions[0].categoryId, 'shared');
+  assert.equal(result.ledger.transactions[1].categoryId, 'shared');
+  assert.equal(result.budget.months[0].categoryLimits[0].categoryId, 'shared');
+  d.ledger.categories.find(c => c.id === 'shared').parentId = 'parent';
+  assert.equal(normalizeDesktopData(d).ledger.categories.find(c => c.id === 'shared').parentId, 'parent');
+});
+
+test('deleted recurring rule remains historical transaction provenance', () => {
+  const d = fixture();
+  d.ledger.recurring = [];
+  d.ledger.transactions[0].recurringId = 'deleted-rule';
+  const result = normalizeDesktopData(d);
+  assert.equal(result.ledger.transactions[0].recurringId, 'deleted-rule');
+  assert.deepEqual(d.ledger.recurring, []);
+  d.plans.events[0].recurringId = 'deleted-rule';
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'REFERENCE' && e.path === 'plans.events[0].recurringId');
+});
+
+test('recurring anchors follow the mobile interval format, including Sunday zero', () => {
+  const d = fixture();
+  const rule = d.ledger.recurring[0];
+  rule.interval = 'weekly';
+  rule.anchorDay = 0;
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].anchorDay, 0);
+  rule.anchorDay = 6;
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].anchorDay, 6);
+  rule.anchorDay = 7;
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'INTEGER' && e.path === 'ledger.recurring[0].anchorDay');
+  rule.anchorDay = -1;
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'INTEGER' && e.path === 'ledger.recurring[0].anchorDay');
+  rule.interval = 'daily';
+  rule.anchorDay = 1;
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].anchorDay, 1);
+  rule.anchorDay = 0;
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'INTEGER' && e.path === 'ledger.recurring[0].anchorDay');
+  rule.interval = 'monthly';
+  rule.anchorDay = 31;
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].anchorDay, 31);
+  rule.anchorDay = 0;
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'INTEGER' && e.path === 'ledger.recurring[0].anchorDay');
+  rule.interval = 'yearly';
+  rule.anchorDay = 29;
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].anchorDay, 29);
+  rule.anchorDay = 28;
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'INTEGER' && e.path === 'ledger.recurring[0].anchorDay');
+  delete rule.anchorDay;
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].anchorDay, undefined);
+  rule.endDate = '2025-02-29';
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'DATE' && e.path === 'ledger.recurring[0].endDate');
+  rule.endDate = '2024-02-28';
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'DATE_RANGE' && e.path === 'ledger.recurring[0].endDate');
+  rule.endDate = '2024-02-29';
+  assert.equal(normalizeDesktopData(d).ledger.recurring[0].endDate, '2024-02-29');
+});
+
+test('shifted recurring occurrence and partial booking link retain their dates and cents', () => {
+  const d = fixture();
+  d.plans.events = [{ id: 'shifted', date: '2024-03-02', occurrenceDate: '2024-02-29',
+    recurringId: 'rule', type: 'expense', amountCents: 500, accountId: 'cash', categoryId: 'food' }];
+  d.plans.links = [{ id: 'partial', eventId: 'shifted', transactionId: 'out',
+    amountCents: 200, occurrenceDate: '2024-02-29' }];
+  const original = structuredClone(d);
+  const result = normalizeDesktopData(d);
+  assert.deepEqual(d, original);
+  assert.deepEqual(result.plans.events[0], d.plans.events[0]);
+  assert.deepEqual(result.plans.links[0], d.plans.links[0]);
+  d.plans.links[0].amountCents = 501;
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'PLAN_OVERALLOCATION' && e.path === 'plans.links[0].amountCents');
+  d.plans.links[0].amountCents = 200;
+  d.plans.events[0].recurringId = 'deleted-rule';
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'REFERENCE' && e.path === 'plans.events[0].recurringId');
+});
+
+test('purpose links and virtual goal progress survive full normalization', () => {
+  const d = fixture();
+  d.goals[0].purposeId = 'insurance-purpose';
+  d.goals[0].startMonth = '2024-01';
+  d.goals[0].assignments = [{ id: 'assignment-1', month: '2024-02', assignedCents: 1000 }];
+  d.budget.templates[0].categoryLimits[0].purposeId = 'insurance-purpose';
+  d.budget.months[0].categoryLimits[0].purposeId = 'insurance-purpose';
+  d.plans.events[0].purposeId = 'insurance-purpose';
+  d.plans.links[0].amountCents = 25;
+  const result = normalizeDesktopData(d);
+  assert.deepEqual(result, d);
+  assert.notStrictEqual(result.goals[0].assignments, d.goals[0].assignments);
+  assert.equal(result.goals[0].dueDate, '2024-12-31');
+  assert.equal(result.plans.links[0].amountCents, 25);
+  delete d.plans.events[0].purposeId;
+  assert.equal(normalizeDesktopData(d).plans.events[0].purposeId, 'insurance-purpose');
+});
+
+test('unknown contract fields and contradictory purpose references reject', () => {
+  bad(d => { d.goals[0].targetDate = '2024-12-31'; }, 'UNKNOWN_FIELD');
+  bad(d => { d.goals[0].purposeId = 'other'; d.plans.events[0].purposeId = 'goal'; }, 'REFERENCE');
+  bad(d => { d.goals[0].assignments = [{ id: 'a', month: '2024-02', assignedCents: 1.5 }]; }, 'CENTS');
+  bad(d => { d.goals[0].assignments = [{ id: 'a', month: '2024-02', assignedCents: 1 }, { id: 'a', month: '2024-03', assignedCents: 1 }]; }, 'DUPLICATE');
+  bad(d => { d.goals[0].assignments = [{ id: 'a', month: '2024-02', assignedCents: Number.MAX_SAFE_INTEGER }, { id: 'b', month: '2024-03', assignedCents: 1 }]; }, 'CENTS_OVERFLOW');
+  bad(d => { d.goals.push({ ...d.goals[0], id: 'second', purposeId: 'goal' }); }, 'DUPLICATE');
+  bad(d => { d.budget.months[0].categoryLimits[0].unexpected = true; }, 'UNKNOWN_FIELD');
+  bad(d => { d.plans.links[0].amountCents = 51; }, 'PLAN_OVERALLOCATION');
+});
+
+test('local calendar days and months have no UTC dependency', () => {
+  assert.equal(isCalendarDay('2024-02-29'), true);
+  assert.equal(isCalendarDay('2000-02-29'), true);
+  for (const date of ['1900-02-29','2025-02-29','2024-04-31','2024-13-01','0000-01-01','2024-2-1']) assert.equal(isCalendarDay(date), false, date);
+  assert.equal(isCalendarMonth('2024-02'), true);
+  assert.equal(isCalendarMonth('2024-13'), false);
+  assert.equal(monthOfDay('2024-03-31'), '2024-03');
+  assert.throws(() => monthOfDay('2023-02-29'), ModelValidationError);
+});
+
+test('safe cent arithmetic rejects fractions and overflow', () => {
+  assert.equal(addCents(100, -50, 25), 75);
+  assert.throws(() => addCents(Number.MAX_SAFE_INTEGER, 1), e => e.code === 'CENTS_OVERFLOW');
+  assert.throws(() => assertSafeCents(1.5), e => e.code === 'CENTS');
+  assert.throws(() => assertSafeCents(0, 'amount', { positive: true }), e => e.code === 'CENTS');
+});
+
+test('adversarial data fail before any input mutation', () => {
+  bad(d => { d.budgetDesktopVersion = 2; }, 'VERSION');
+  bad(d => { d.ledger.transactions[0].amountCents = 1.5; }, 'CENTS');
+  bad(d => { d.ledger.transactions[0].amountCents = 0; }, 'CENTS');
+  bad(d => { d.ledger.accounts[0].startBalanceCents = Number.MAX_SAFE_INTEGER + 1; }, 'CENTS');
+  bad(d => { d.ledger.accounts[0].archived = null; }, 'BOOLEAN');
+  bad(d => { d.ledger.transactions = null; }, 'ARRAY');
+  bad(d => { d.ledger.accounts[1].startBalanceCents = Number.MAX_SAFE_INTEGER; }, 'CENTS_OVERFLOW');
+  bad(d => { d.ledger.transactions[0].date = '2023-02-29'; }, 'DATE');
+  bad(d => { d.ledger.transactions.push(structuredClone(d.ledger.transactions[0])); }, 'DUPLICATE');
+  bad(d => { d.ledger.transfers[0].id = 'out'; }, 'DUPLICATE');
+  bad(d => { d.ledger.transactions[0].accountId = 'missing'; }, 'REFERENCE');
+  bad(d => { d.ledger.categories[0].parentId = 'food'; }, 'CATEGORY_CYCLE');
+  bad(d => { d.budget.months[0].categoryLimits[0].categoryId = 'parent'; }, 'REFERENCE');
+  bad(d => { d.budget.months[0].categoryLimits[0].limitCents = 3001; }, 'PLAN_OVERALLOCATION');
+  bad(d => { d.plans.links[0].transferId = 'missing'; }, 'REFERENCE');
+  bad(d => { d.plans.events.push({ id: 'event2', date: '2024-03-02', type: 'transfer', amountCents: 50, fromAccountId: 'cash', toAccountId: 'bank' }); d.plans.links.push({ id: 'link2', eventId: 'event2', transferId: 'move' }); }, 'DUPLICATE');
+  bad(d => { d.envelopes.buckets[0].categoryIds.push('food'); }, 'DUPLICATE');
+  bad(d => { d.envelopes.allocations.push({ id: 'alloc2', month: '2024-02', bucketId: 'bucket', amountCents: Number.MAX_SAFE_INTEGER }); }, 'CENTS_OVERFLOW');
+  bad(d => { d.refunds[0].amountCents = 401; }, 'REFUND_OVERPAYMENT');
+  bad(d => { d.plans.events[0].date = '2024-03-32'; }, 'DATE');
+  bad(d => { d.budget.months[0].limitCents = Number.MAX_SAFE_INTEGER + 1; }, 'CENTS');
+});
+
+test('no implicit plan, no mutation on defaults, explicit cross references', () => {
+  const d = { budgetDesktopVersion: 1, ledger: { settings: {}, accounts: [], categories: [], transactions: [], transfers: [], recurring: [] } };
+  const copy = structuredClone(d);
+  const normalized = normalizeDesktopData(d);
+  assert.deepEqual(d, copy);
+  assert.deepEqual(normalized.budget.months, []);
+  assert.equal(normalized.envelopes.settings, null);
+});
+
+test('optional bucket goal link is canonical, unique and references an existing goal', () => {
+  const d = fixture();
+  assert.equal(normalizeDesktopData(d).envelopes.buckets[0].goalId, undefined);
+  d.envelopes.buckets[0].goalId = 'goal';
+  assert.equal(normalizeDesktopData(d).envelopes.buckets[0].goalId, 'goal');
+  d.envelopes.buckets.push({ id: 'second', name: 'Zweiter', categoryIds: [], goalId: 'goal' });
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'DUPLICATE' && e.path === 'envelopes.buckets[1].goalId');
+  d.envelopes.buckets[1].goalId = 'missing';
+  assert.throws(() => normalizeDesktopData(d), e => e.code === 'REFERENCE' && e.path === 'envelopes.buckets[1].goalId');
+});

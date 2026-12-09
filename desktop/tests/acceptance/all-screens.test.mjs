@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mountApp } from '../../ui/main.mjs';
+import { parseLegacyBackup } from '../../core/persistence.mjs';
+import { button, descendants, field, find, makeDocument, settle } from './test-dom.mjs';
+
+const day = new Date();
+const month = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}`;
+const date = `${month}-${String(day.getDate()).padStart(2, '0')}`;
+const later = date;
+const IDs = { account: 'synthetic-bank', food: 'synthetic-food', other: 'synthetic-other', income: 'synthetic-income', expense: 'synthetic-expense', otherExpense: 'synthetic-other-expense', received: 'synthetic-received' };
+const mobile = {
+  meta: { app: 'CashCount', version: 2 }, settings: { defaultAccountId: IDs.account },
+  accounts: [{ id: IDs.account, name: 'Synthetische Bank', startBalanceCents: 100000 }],
+  categories: [
+    { id: IDs.food, name: 'Lebensmittel', type: 'expense' },
+    { id: IDs.other, name: 'Sonstiges', type: 'expense' },
+    { id: IDs.income, name: 'Einnahmen', type: 'income' },
+  ],
+  transactions: [
+    { id: IDs.expense, date, type: 'expense', amountCents: 26000, accountId: IDs.account, categoryId: IDs.food, note: 'nur Test' },
+    { id: IDs.otherExpense, date, type: 'expense', amountCents: 10000, accountId: IDs.account, categoryId: IDs.other },
+    { id: IDs.received, date: later, type: 'income', amountCents: 5000, accountId: IDs.account, categoryId: IDs.income },
+  ], transfers: [], recurring: [],
+};
+
+function fixture() {
+  const { ids, document } = makeDocument();
+  const previous = { document: globalThis.document, bridge: globalThis.cashCountNative };
+  let disk = null; let failSave = false; const calls = [];
+  globalThis.document = document;
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    calls.push({ operation, payload });
+    if (operation === 'loadState') return structuredClone(disk);
+    if (operation === 'importBackup') return parseLegacyBackup(structuredClone(mobile));
+    if (operation === 'saveState') {
+      if (failSave) throw new Error('Synthetischer Speicherfehler');
+      disk = structuredClone(payload.data); return { saved: true };
+    }
+    if (operation === 'exportBackup') return { exported: true };
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: false };
+    throw new Error(`Unerwartete Native-Operation: ${operation}`);
+  } };
+  const app = mountApp(document);
+  const view = ids.get('view');
+  async function navigate(label) {
+    const previousScreen = view.children[0];
+    const nav = find(ids.get('navigation'), 'button', node => node.textContent === label);
+    assert.ok(nav, `Navigation ${label}`); await nav.fire('click'); await settle();
+    if (previousScreen) assert.equal(previousScreen.parentNode, null, `alter Screen nach ${label} entfernt`);
+    assert.equal(ids.get('page-title').textContent, label);
+    assert.doesNotMatch(view.textContent, /Bereich konnte nicht geöffnet werden/);
+  }
+  return { app, ids, view, calls, navigate, set failSave(value) { failSave = value; }, get disk() { return structuredClone(disk); }, close() { globalThis.document = previous.document; globalThis.cashCountNative = previous.bridge; } };
+}
+function requireButton(root, label) { const result = button(root, label); assert.ok(result, `Schaltfläche ${label}`); return result; }
+function requireField(root, label) { const result = field(root, label); assert.ok(result, `Feld ${label}`); return result; }
+async function click(root, label) { await requireButton(root, label).fire('click'); await settle(); }
+
+test('real six-screen journey through native mock retains mobile ledger and IDs', async () => {
+  const f = fixture();
+  try {
+    await settle();
+    assert.deepEqual(f.app.store.getData().ledger.accounts, []);
+    assert.match(f.view.textContent, /Noch keine Desktop-Daten/);
+    assert.equal(f.calls.filter(call => call.operation === 'saveState').length, 0);
+    await click(f.view, 'Backup importieren');
+    assert.deepEqual(f.app.store.getData().ledger, parseLegacyBackup(mobile).ledger);
+    const originalLedger = structuredClone(f.app.store.getData().ledger);
+
+    await f.navigate('Budget');
+    requireField(f.view, 'Gesamtlimit in Euro').value = '500,00';
+    await requireField(f.view, 'Gesamtlimit in Euro').fire('input');
+    requireField(f.view, 'Lebensmittel · Limit').value = '300,00';
+    await click(f.view, 'Monatsplan speichern');
+    assert.equal(f.app.store.getData().budget.months[0].limitCents, 50000);
+    assert.equal(f.app.store.getData().budget.months[0].categoryLimits[0].limitCents, 30000);
+    assert.match(f.view.textContent, /140,00/);
+
+    await f.navigate('Ziele');
+    requireField(f.view, 'Name').value = 'Jahresversicherung';
+    requireField(f.view, 'Jahreskosten / Zielbetrag').value = '600,00';
+    await requireField(f.view, 'Jahreskosten / Zielbetrag').fire('input');
+    requireField(f.view, 'Fälligkeitsdatum').value = later;
+    await click(f.view, 'Ziel anlegen');
+    assert.equal(f.app.store.getData().goals.length, 1);
+    requireField(f.view, 'Zuweisung in Euro').value = '50,00';
+    await requireField(f.view, 'Zuweisung in Euro').fire('input');
+    await click(f.view, 'Monatszuweisung speichern');
+    assert.equal(f.app.store.getData().goals[0].assignments[0].assignedCents, 5000);
+
+    await f.navigate('Planung');
+    requireField(f.view, 'Fälligkeit').value = date;
+    requireField(f.view, 'Betrag in Euro').value = '12,50';
+    await requireField(f.view, 'Betrag in Euro').fire('input');
+    requireField(f.view, 'Konto').value = IDs.account;
+    requireField(f.view, 'Kategorie').value = IDs.food;
+    requireField(f.view, 'Zielzuordnung').value = f.app.store.getData().goals[0].id;
+    const form = find(f.view, 'form', () => true); assert.ok(form);
+    await form.fire('submit'); await settle();
+    assert.equal(f.app.store.getData().plans.events.length, 1);
+    assert.match(f.view.textContent, /Fälligkeitskalender · 30 Tage/);
+    assert.match(f.view.textContent, /Gesamt: 677,50/);
+    const actualChoice = find(f.view, 'select', node => node.attributes['aria-label']?.startsWith('Ist-Buchung'));
+    assert.ok(actualChoice); actualChoice.value = IDs.expense;
+    await click(f.view, 'Mit Ist abgleichen');
+    assert.equal(f.app.store.getData().plans.links[0].transactionId, IDs.expense);
+    assert.match(f.view.textContent, /Gesamt: 690,00/);
+    const beforeScenario = f.app.store.getData();
+    const saves = f.calls.filter(call => call.operation === 'saveState').length;
+    requireField(f.view, 'Plan- oder Regeltermin').value = beforeScenario.plans.events[0].id;
+    requireField(f.view, 'Probebetrag in Euro').value = '50,00';
+    requireField(f.view, 'Probetermin').value = later;
+    await click(f.view, 'Szenario berechnen');
+    assert.match(f.view.textContent, /Nur Vorschau:/);
+    assert.deepEqual(f.app.store.getData(), beforeScenario);
+    assert.equal(f.calls.filter(call => call.operation === 'saveState').length, saves);
+    await click(f.view, 'Probe zurücksetzen');
+    assert.doesNotMatch(f.view.textContent, /Nur Vorschau:/);
+    await click(f.view, '90 Tage');
+    assert.match(f.view.textContent, /Fälligkeitskalender · 90 Tage/);
+    assert.match(f.view.textContent, /Gesamt: 690,00/);
+
+    await f.navigate('Umschläge');
+    requireField(f.view, 'Synthetische Bank').checked = true;
+    await click(f.view, 'Umschläge aktivieren');
+    assert.deepEqual(f.app.store.getData().envelopes.settings.fundingAccountIds, [IDs.account]);
+    requireField(f.view, 'Neuer Umschlag').value = 'Lebensmittel';
+    await click(f.view, 'Umschlag anlegen');
+    requireField(f.view, 'Umschlag').value = f.app.store.getData().envelopes.buckets[0].id;
+    requireField(f.view, 'Eurobetrag').value = '60,00';
+    await requireField(f.view, 'Eurobetrag').fire('input');
+    await click(f.view, 'Jetzt zuweisen');
+    assert.equal(f.app.store.getData().envelopes.allocations[0].amountCents, 6000);
+
+    await f.navigate('Erstattungen');
+    const refundForm = find(f.view, 'form', () => true); assert.ok(refundForm);
+    const selects = descendants(refundForm).filter(node => node.tagName === 'select');
+    selects[0].value = IDs.received; selects[1].value = IDs.expense;
+    requireField(refundForm, 'Teilbetrag in Euro').value = '12,50';
+    await requireField(refundForm, 'Teilbetrag in Euro').fire('input');
+    await refundForm.fire('submit'); await settle();
+    assert.equal(f.app.store.getData().refunds[0].amountCents, 1250);
+    assert.deepEqual(f.app.store.getData().ledger, originalLedger);
+    assert.deepEqual(f.disk.ledger, originalLedger);
+
+    await f.navigate('Einstellungen');
+    await click(f.view, 'Desktop-Backup als JSON exportieren');
+    const exported = f.calls.find(call => call.operation === 'exportBackup');
+    assert.deepEqual(exported.payload.data.ledger, originalLedger);
+    await f.app.reload(); await settle();
+    assert.deepEqual(f.app.store.getData(), f.disk);
+    assert.deepEqual(f.app.store.getData().ledger, originalLedger);
+  } finally { f.close(); }
+});
+
+test('invalid input and native save failure leave last confirmed root in place', async () => {
+  const f = fixture();
+  try {
+    await settle(); await click(f.view, 'Backup importieren'); await f.navigate('Budget');
+    const baseline = f.app.store.getData();
+    const saves = f.calls.filter(call => call.operation === 'saveState').length;
+    requireField(f.view, 'Gesamtlimit in Euro').value = '100,00';
+    requireField(f.view, 'Lebensmittel · Limit').value = '101,00';
+    await click(f.view, 'Monatsplan speichern');
+    assert.equal(f.calls.filter(call => call.operation === 'saveState').length, saves);
+    assert.deepEqual(f.app.store.getData(), baseline);
+    f.failSave = true;
+    requireField(f.view, 'Gesamtlimit in Euro').value = '500,00';
+    requireField(f.view, 'Lebensmittel · Limit').value = '300,00';
+    await click(f.view, 'Monatsplan speichern');
+    assert.deepEqual(f.app.store.getData(), baseline);
+    assert.deepEqual(f.disk, baseline);
+    assert.match(f.ids.get('storage-status').textContent, /Speichern fehlgeschlagen/);
+  } finally { f.close(); }
+});

@@ -1,0 +1,61 @@
+# CashCount Desktop-Datenvertrag v1
+
+**Verbindlich für `desktop/core/*.mjs`.** `budgetDesktopVersion: 1` ist die einzige akzeptierte Version. Alle Funktionen erhalten und liefern gewöhnliche JSON-Daten; sie verändern Eingaben nie. Geld ist stets ein sicherer ganzer Centbetrag (`Number.isSafeInteger`), nie Gleitkomma-Euro. Buchungs-, Transfer- und Regelbeträge sind strikt positiv; Anfangsbestände, Prognosesalden und Budgetreste dürfen negativ sein. Ein Kalendertag ist `YYYY-MM-DD` im lokalen Kalender, ein Monat `YYYY-MM`; kein UTC-Parsing zur Monatszuordnung. IDs sind nichtleere Strings und werden bei Übernahme unverändert bewahrt. Unbekannte Felder in Ledger-Datensätzen bleiben erhalten.
+
+## Wurzel
+
+```js
+{
+  budgetDesktopVersion: 1,
+  ledger: { settings: {}, accounts: [], categories: [], transactions: [], transfers: [], recurring: [] },
+  budget: { months: [], templates: [], carryovers: [] },
+  plans: { events: [], links: [] },
+  goals: [],
+  envelopes: { settings: null, buckets: [], allocations: [] },
+  refunds: []
+}
+```
+
+`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, und ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
+
+**Zweck- und Referenztypen:** `goal.id` ist die Zielreferenz für `plans.events[].goalId`; `goal.purposeId` ist eine separate Zweckkennung für die fachliche Zuordnung von Ziel, Kategorieplan und Fälligkeit. Fehlt sie im v1-Eingang, gilt `goal.id`. Jede Ziel-Zweckkennung ist eindeutig. `categoryLimits[].purposeId` und `plans.events[].purposeId` sind optionale Zweckkennungen; sie dürfen auch einen Zweck ohne Ziel bezeichnen. Bei einem Ereignis mit `goalId` wird ein fehlender `purposeId` kanonisch aus `goal.purposeId` übernommen; sind beide angegeben, müssen sie übereinstimmen. `goalId` bezeichnet dieselbe Verpflichtung und erzeugt keine zweite Reservierung. Umschläge haben ihren eigenen `bucketId`-Namensraum; eine gleichlautende Zielkennung begründet allein keine Kollision. IDs werden nicht aus Namen, Kategorien, Betrag oder Datum erraten.
+
+**Ziel-Fortschritt:** `goals[].assignments: [{id,month,assignedCents}]` enthält virtuelle Monatszuweisungen. Jede ID ist innerhalb dieses Ziels eindeutig; `month` ist ein lokaler Kalendermonat, `assignedCents` ein nichtnegativer sicherer Cent-Integer. Die Summe muss ebenfalls sicher sein. Eine Zuweisung ist weder Ledger-Buchung noch eigenes Konto. `goals[].startMonth?` ist optional; `dueDate?` ist der einzige gespeicherte Fälligkeitstag (`targetDate` ist kein Vertragsfeld). `monthlyContributionCents` bleibt eine Planrate und schreibt keine Zuweisung automatisch.
+
+### Ledger (Format der bestehenden `src`-Stores, nur gelesen/importiert)
+
+- `settings`: Objekt; `defaultAccountId?` muss auf Konto zeigen.
+- `accounts[]`: `{id,name,startBalanceCents,order?,archived?,...}`. Anfangsbestand ist sicherer vorzeichenbehafteter Cent-Integer; Name nichtleer. IDs und Namen jeweils eindeutig.
+- `categories[]`: `{id,name,type:'expense'|'income'|'both',parentId?:string|null,group?,order?,archived?,...}`. Elternreferenz existiert; keine Zyklen. Der mobile Bestand erlaubt gemischte Eltern-/Kindtypen bei `both`; der Import deutet sie nicht um. Ausgabe-Kategorielimits beziehen sich auf `expense`- oder `both`-Blatt-IDs.
+- `transactions[]`: `{id,date,type:'expense'|'income',amountCents,accountId,categoryId,recurringId?:string|null,...}`. Betrag positiv; Konto und Kategorie existieren; `both` akzeptiert beide Buchungsarten. Historisches `recurringId` ist Provenienz und darf auf eine gelöschte Regel zeigen. Es bleibt beim Import unverändert.
+- `transfers[]`: `{id,date,amountCents,fromAccountId,toAccountId,...}`. Beide Konten existieren und sind verschieden. Transfer zählt nicht zum Ausgaben-Ist.
+- `recurring[]`: `{id,type,amountCents,accountId,categoryId,interval:'daily'|'weekly'|'monthly'|'yearly',anchorDay?,startDate,endDate?,lastRun?,active?,...}`. Datums- und Referenzregeln wie Buchung; Enddatum nicht vor Startdatum. `anchorDay` darf fehlen. Beim mobilen Format ist er für `daily` gleich `1`, für `weekly` ein Wochentag `0..6` (Sonntag `0`, Samstag `6`), für `monthly` ein Monatstag `1..31` (am Monatsende begrenzt). `yearly` ist ein Desktop-Zusatz: der Termin folgt Monat und Tag von `startDate`; ein vorhandener `anchorDay` muss dessen Tag entsprechen. Das mobile Ledger-v2-JSON wird dafür nicht erweitert oder umgeschrieben.
+
+IDs sind innerhalb jedes Arrays eindeutig; `transactions` und `transfers` teilen zusätzlich einen Ereignis-Namensraum. Ein Legacy-Ledger mit fehlenden `accountId`-Feldern muss **vor** Normalisierung explizit und verlustfrei konvertiert werden; der Core rät keine Referenzen.
+
+### Einfacher Soll/Ist-Plan, strikt getrennt von Umschlägen
+
+- `budget.months[]`: `{month, limitCents:null|nonnegativeInteger, categoryLimits:[{categoryId,limitCents,purposeId?}], templateId?:string|null}`. Ein Datensatz je Monat. `null` bedeutet „kein Gesamtlimit“; `0` ist ein echtes Limit. Kategorien sind vorhandene Ausgabe-Blätter, auch vom Typ `both`, innerhalb eines Monats eindeutig. Kategoriegrenzen sind Aufteilungen des Gesamtlimits; ihre Summe darf ein gesetztes Gesamtlimit nicht überschreiten. Sie sind keine zusätzlichen Ausgaben oder Guthaben. Ein neuer Monat hat ohne ausdrückliche Kopie keinen Plan.
+- `budget.templates[]`: `{id,name,limitCents:null|nonnegativeInteger,categoryLimits:[{categoryId,limitCents,purposeId?}]}`. Kopieren ist eine ausdrückliche Aktion des Aufrufers; Vorlage ist keine Buchung.
+- `budget.carryovers[]`: `{month, mode:'off'|'positive'|'signed'}`. Standard bei fehlendem Datensatz: `off`; gilt für den Übergang **in** diesen Monat. Übertrag verändert nie Konten. Ein Datensatz je Monat.
+
+`IstBrutto` ist die Summe aller gebuchten Ausgaben mit Buchungsmonat, auch ohne Kategorielimit. `Planrest = Monatslimit + expliziter Übertrag − IstBrutto`; ohne Limit ist der Rest `null`. Einnahmen, Transfers, Ziele, Planereignisse und Regeln sind kein Ist. Negative Reste bleiben negativ. Erstattungen werden nur in **separat beschrifteten Nettoauswertungen** verrechnet.
+
+### Ziele, Fälligkeiten, Szenarien
+
+- `goals[]`: `{id,name,targetCents,monthlyContributionCents,purposeId,assignments:[{id,month,assignedCents}],startMonth?:month,dueDate?:day|null,categoryId?:expenseLeafId|null,archived?:boolean}`; Beträge nichtnegativ. Zielbeitrag und Zuweisungen sind Planmarkierungen und keine zusätzlichen Ist-Ausgaben oder Kontogutschriften.
+- `plans.events[]`: `{id,date,amountCents,type:'expense'|'income'|'transfer',accountId?,fromAccountId?,toAccountId?,categoryId?,goalId?:string|null,purposeId?:string,recurringId?:string|null,occurrenceDate?:day,note?}`. Positive Beträge; Referenzen passen zum Typ; aktive `recurringId` verweist weiter streng auf eine bestehende Regel. `occurrenceDate` ist nur mit `recurringId` zulässig und bezeichnet den ausdrücklich abgeglichenen Regeltermin, unabhängig vom Zahlungstag. Fälligkeit ist Plan, nie Buchung.
+- `plans.links[]`: `{id,eventId,transactionId?:string,transferId?:string,amountCents?:positiveInteger,occurrenceDate?:day}`. Genau ein gebuchtes Ziel; ein Ereignis höchstens einmal abgeglichen. `amountCents?` ist der ausdrücklich abgeglichene Teilbetrag und darf weder Planereignis noch Buchung übersteigen. `occurrenceDate?` setzt ein Ereignis mit aktiver `recurringId` voraus. Ohne diese Felder gilt der bisherige volle Einzelabgleich. Der Abgleich verhindert doppeltes Zählen in Prognosen.
+- Was-wäre-wenn-Szenarien werden **nicht gespeichert**: Aufrufer geben Kopien von Ereignissen mit Probeänderungen an Rechenfunktionen. Der Core schreibt keinen Ledger-Eintrag.
+
+### Gedeckte Umschläge und Erstattungen
+
+- `envelopes.settings`: `null` (aus) oder `{fundingAccountIds:[accountId],overdraft:'reject'|'allowNegative'}`. Finanzierung zählt ausschließlich den überprüften Istbestand der genannten Konten; weder Soll-Limits noch erwartete Einnahmen finanzieren Umschläge.
+- `envelopes.buckets[]`: `{id,name,categoryIds:[expenseLeafId],goalId?:goalId,archived?:boolean}`; Kategorie höchstens einem Umschlag zugeordnet. `goalId` ist eine **freiwillige ausdrückliche** Referenz auf ein bestehendes Ziel; je Ziel ist höchstens ein Umschlag verknüpft. Ohne Referenz wird keine Zieldeckung aus Kategorie, Name oder Zweckkennung erraten. Alte v1-Daten ohne `goalId` bleiben gültig.
+- `envelopes.allocations[]`: `{id,month,bucketId,amountCents}`; Betrag nichtnegativ. Zuweisungen und verfügbare Mittel sind in der Umschlagrechnung gegen die Finanzierungsbasis zu prüfen; der Datensatz allein behauptet keine Deckung.
+- **Gemeinsame Geldbasis:** `summarizeFunding(canonicalRoot, {asOfDate})` aus `core/funding.mjs` liefert `{envelopeReport, coveredByGoalId, coveredByPurposeMap}`. Die beiden Deckungskarten enthalten die positiven Restmittel des jeweils ausdrücklich verknüpften Umschlags, sonst `0`; bei nicht gedecktem oder ausgeschaltetem Pool überall `0`. `envelopeReport` ist die unveränderte Rechnung von `summarizeEnvelopes` **ohne zusätzliche Zielreservierungen**. Zielbeitrag, Kategorieplan, Planereignis und virtuelle Zielzuweisung sind keine reale Reserve. `summarizeDesktopGoals` begrenzt die nachgewiesene Zieldeckung auf `min(offenes Ziel, gedeckter Umschlagrest)`, unabhängig vom virtuellen Planfortschritt; `freeUseDeductionCents` ist dort nur der ungedeckte offene Teil. Eine gebuchte Zielzahlung ist einmal Ist; der Umschlagrest berücksichtigt zugeordnete Kategorieausgaben. Die Gleichung `Istbasis = freie Mittel + reale positive Umschlagreserven` gilt weiterhin. UI-Aufrufer verwenden diesen Helper statt aus Monatsraten `otherReservations` zu erzeugen; sie können `bucket.goalId` ausdrücklich setzen und Planfortschritt und reale Deckung getrennt anzeigen.
+- `refunds[]`: `{id,expenseTransactionId,refundTransactionId,amountCents}`. Ausgabe und Einnahme müssen existieren, Verknüpfungsbetrag positiv. Summierte Links dürfen weder Ausgabe noch Einnahme übersteigen. Nettoausgabe im Monat der **Erstattung** kann negativ sein; Kategoriezuordnung folgt der Originalausgabe, auch nach späterer Bearbeitung der Kategorienplanung. Unverknüpfte Einnahmen bleiben außen vor.
+
+## Integrität und Persistenz
+
+Jeder Import validiert die gesamte Wurzel, bevor eine Speicherung beginnen darf. Speicheradapter schreiben den normalisierten Snapshot atomar in einen **eigenen Desktop-Datenroot**. Für den Geräteabgleich bleibt das bestehende mobile **Ledger-v2-JSON unverändert**; Desktop-Budgetdaten reisen in einer **separaten Budgetdatei** mit eigenem Versions- und Konfliktvertrag. Der lokale Desktop-Root oben ist ein zusammengesetztes Arbeitsmodell und darf nicht als geändertes mobiles Ledger-v2-JSON hochgeladen werden. `src/`, mobile IndexedDB, Browserprofile und Live-Deployment bleiben unangetastet. Aufrufende Module dürfen nur `model.mjs`-Exports und den obigen Shape voraussetzen; Formatänderungen erfordern eine neue `budgetDesktopVersion` und explizite Migration.

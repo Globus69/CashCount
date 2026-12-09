@@ -1,0 +1,382 @@
+export const BUDGET_DESKTOP_VERSION = 1;
+
+export class ModelValidationError extends Error {
+  constructor(code, path, message = code) {
+    super(`${path}: ${message}`);
+    this.name = 'ModelValidationError';
+    this.code = code;
+    this.path = path;
+  }
+}
+
+const fail = (code, path, message) => { throw new ModelValidationError(code, path, message); };
+const object = (v, p) => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v) || Object.getPrototypeOf(v) !== Object.prototype)
+    fail('OBJECT', p, 'plain object required');
+  return v;
+};
+const array = (v, p) => Array.isArray(v) ? v : fail('ARRAY', p, 'array required');
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const fields = (o, allowed, p) => {
+  for (const k of Object.keys(o)) if (!allowed.includes(k)) fail('UNKNOWN_FIELD', `${p}.${k}`);
+};
+const id = (v, p) => typeof v === 'string' && v.trim() && v === v.trim() ? v : fail('ID', p);
+const name = (v, p) => typeof v === 'string' && v.trim() ? v : fail('NAME', p);
+const bool = (v, p) => typeof v === 'boolean' ? v : fail('BOOLEAN', p);
+const enumValue = (v, values, p) => values.includes(v) ? v : fail('ENUM', p);
+const optional = (o, k, fn, p, nullable = false) => {
+  if (!own(o, k)) return;
+  if (o[k] === null && nullable) return;
+  fn(o[k], `${p}.${k}`);
+};
+const required = (o, k, fn, p) => fn(o[k], `${p}.${k}`);
+const unique = (rows, key, p) => {
+  const seen = new Set();
+  rows.forEach((r, i) => {
+    const value = r[key];
+    if (seen.has(value)) fail('DUPLICATE', `${p}[${i}].${key}`);
+    seen.add(value);
+  });
+};
+const ref = (value, set, p) => { if (!set.has(value)) fail('REFERENCE', p); };
+
+export function assertSafeCents(value, path = 'amountCents', { positive = false, nonnegative = false } = {}) {
+  if (!Number.isSafeInteger(value)) fail('CENTS', path, 'safe integer cents required');
+  if (positive && value <= 0) fail('CENTS', path, 'positive cents required');
+  if (nonnegative && value < 0) fail('CENTS', path, 'nonnegative cents required');
+  return value;
+}
+
+export function addCents(...values) {
+  let total = 0;
+  values.forEach((value, i) => {
+    assertSafeCents(value, `values[${i}]`);
+    total += value;
+    if (!Number.isSafeInteger(total)) fail('CENTS_OVERFLOW', `values[${i}]`);
+  });
+  return total;
+}
+
+export function isCalendarDay(value) {
+  if (typeof value !== 'string' || !/^(\d{4})-(\d{2})-(\d{2})$/.test(value)) return false;
+  const year = +value.slice(0, 4), month = +value.slice(5, 7), day = +value.slice(8, 10);
+  if (year < 1 || month < 1 || month > 12) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= days[month - 1];
+}
+export function isCalendarMonth(value) {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value.slice(0, 4) !== '0000';
+}
+export function monthOfDay(value) {
+  if (!isCalendarDay(value)) fail('DATE', 'date');
+  return value.slice(0, 7);
+}
+const day = (v, p) => isCalendarDay(v) ? v : fail('DATE', p);
+const month = (v, p) => isCalendarMonth(v) ? v : fail('MONTH', p);
+const cents = (v, p) => assertSafeCents(v, p);
+const positive = (v, p) => assertSafeCents(v, p, { positive: true });
+const nonnegative = (v, p) => assertSafeCents(v, p, { nonnegative: true });
+
+// Copy only JSON data. Rejected values cannot be serialized or silently discarded.
+function clone(value, p, seen = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fail('JSON', p);
+  if (typeof value !== 'object' || seen.has(value)) fail('JSON', p);
+  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) fail('JSON', p);
+  seen.add(value);
+  const out = Array.isArray(value) ? [] : {};
+  for (const [k, v] of Object.entries(value)) {
+    if (k === '__proto__') fail('JSON', `${p}.${k}`);
+    out[k] = clone(v, `${p}.${k}`, seen);
+  }
+  seen.delete(value);
+  return out;
+}
+
+const ledgerKeys = ['settings', 'accounts', 'categories', 'transactions', 'transfers', 'recurring'];
+const leaf = (categoryId, categories) => {
+  const c = categories.get(categoryId);
+  return (c?.type === 'expense' || c?.type === 'both') && ![...categories.values()].some(x => x.parentId === categoryId);
+};
+const acceptsFlow = (category, type) => category.type === type || category.type === 'both';
+const validateCategoryLimits = (limits, categories, p) => {
+  array(limits, p); unique(limits, 'categoryId', p);
+  let total = 0;
+  limits.forEach((row, i) => {
+    const q = `${p}[${i}]`; object(row, q); fields(row, ['categoryId', 'limitCents', 'purposeId'], q);
+    id(row.categoryId, `${q}.categoryId`); nonnegative(row.limitCents, `${q}.limitCents`);
+    optional(row, 'purposeId', id, q);
+    if (!leaf(row.categoryId, categories)) fail('REFERENCE', `${q}.categoryId`);
+    total = addCents(total, row.limitCents);
+  });
+  return total;
+};
+
+export function validateLedger(input) {
+  const raw = object(input, 'ledger'); fields(raw, ledgerKeys, 'ledger');
+  const l = clone(raw, 'ledger');
+  if (l.settings === undefined) l.settings = {};
+  object(l.settings, 'ledger.settings');
+  for (const key of ledgerKeys.slice(1)) if (l[key] === undefined) l[key] = [];
+  for (const key of ledgerKeys.slice(1)) {
+    array(l[key], `ledger.${key}`);
+    l[key].forEach((row, i) => { object(row, `ledger.${key}[${i}]`); id(row.id, `ledger.${key}[${i}].id`); });
+    unique(l[key], 'id', `ledger.${key}`);
+  }
+  const accounts = new Map(l.accounts.map(x => [x.id, x]));
+  const categories = new Map(l.categories.map(x => [x.id, x]));
+  optional(l.settings, 'defaultAccountId', (v,p) => ref(id(v,p), accounts,p), 'ledger.settings', true);
+  const names = new Set();
+  l.accounts.forEach((a,i) => {
+    const p = `ledger.accounts[${i}]`; name(a.name, `${p}.name`); cents(a.startBalanceCents, `${p}.startBalanceCents`);
+    if (names.has(a.name)) fail('DUPLICATE', `${p}.name`); names.add(a.name);
+    optional(a, 'order', (v,q) => Number.isSafeInteger(v) || fail('INTEGER', q), p);
+    optional(a, 'archived', bool, p);
+  });
+  l.categories.forEach((c,i) => {
+    const p = `ledger.categories[${i}]`; name(c.name, `${p}.name`);
+    enumValue(c.type, ['expense','income','both'], `${p}.type`);
+    if (c.parentId != null) {
+      ref(id(c.parentId, `${p}.parentId`), categories, `${p}.parentId`);
+    }
+    optional(c, 'archived', bool, p);
+  });
+  l.categories.forEach((c,i) => {
+    const seen = new Set([c.id]); let parent = c.parentId;
+    while (parent != null) {
+      if (seen.has(parent)) fail('CATEGORY_CYCLE', `ledger.categories[${i}].parentId`);
+      seen.add(parent); parent = categories.get(parent).parentId;
+    }
+  });
+  const checkFlow = (t,p) => {
+    enumValue(t.type, ['expense','income'], `${p}.type`);
+    positive(t.amountCents, `${p}.amountCents`);
+    ref(id(t.accountId, `${p}.accountId`), accounts, `${p}.accountId`);
+    ref(id(t.categoryId, `${p}.categoryId`), categories, `${p}.categoryId`);
+    if (!acceptsFlow(categories.get(t.categoryId), t.type)) fail('REFERENCE', `${p}.categoryId`);
+  };
+  l.recurring.forEach((r,i) => {
+    const p = `ledger.recurring[${i}]`; checkFlow(r,p);
+    enumValue(r.interval, ['daily','weekly','monthly','yearly'], `${p}.interval`);
+    day(r.startDate, `${p}.startDate`);
+    optional(r, 'endDate', day, p, true); optional(r, 'lastRun', day, p, true); optional(r, 'active', bool, p);
+    if (r.endDate && r.endDate < r.startDate) fail('DATE_RANGE', `${p}.endDate`);
+    if (r.anchorDay != null) {
+      const anchor = r.anchorDay;
+      const valid = Number.isSafeInteger(anchor) && (
+        (r.interval === 'daily' && anchor === 1) ||
+        (r.interval === 'weekly' && anchor >= 0 && anchor <= 6) ||
+        (r.interval === 'monthly' && anchor >= 1 && anchor <= 31) ||
+        (r.interval === 'yearly' && anchor === Number(r.startDate.slice(8, 10)))
+      );
+      if (!valid) fail('INTEGER', `${p}.anchorDay`);
+    }
+  });
+  l.transactions.forEach((t,i) => {
+    const p = `ledger.transactions[${i}]`; checkFlow(t,p); day(t.date, `${p}.date`);
+    // Historical provenance survives deletion of a recurring rule in the mobile app.
+    if (t.recurringId != null) id(t.recurringId, `${p}.recurringId`);
+  });
+  const transactionIds = new Set(l.transactions.map(x => x.id));
+  l.transfers.forEach((t,i) => {
+    const p = `ledger.transfers[${i}]`;
+    if (transactionIds.has(t.id)) fail('DUPLICATE', `${p}.id`);
+    day(t.date, `${p}.date`); positive(t.amountCents, `${p}.amountCents`);
+    ref(id(t.fromAccountId, `${p}.fromAccountId`), accounts, `${p}.fromAccountId`);
+    ref(id(t.toAccountId, `${p}.toAccountId`), accounts, `${p}.toAccountId`);
+    if (t.fromAccountId === t.toAccountId) fail('REFERENCE', `${p}.toAccountId`);
+  });
+  // Sum exactly and check the final balance independent of array order.
+  const balances = new Map(l.accounts.map(a => [a.id, BigInt(a.startBalanceCents)]));
+  for (const t of l.transactions) balances.set(t.accountId,
+    balances.get(t.accountId) + BigInt(t.type === 'income' ? t.amountCents : -t.amountCents));
+  for (const t of l.transfers) {
+    balances.set(t.fromAccountId, balances.get(t.fromAccountId) - BigInt(t.amountCents));
+    balances.set(t.toAccountId, balances.get(t.toAccountId) + BigInt(t.amountCents));
+  }
+  for (const [accountId, balance] of balances)
+    if (balance > BigInt(Number.MAX_SAFE_INTEGER) || balance < BigInt(Number.MIN_SAFE_INTEGER))
+      fail('CENTS_OVERFLOW', `ledger.accounts.${accountId}.balance`);
+  return l;
+}
+
+export function createEmptyDesktopData() {
+  return {
+    budgetDesktopVersion: BUDGET_DESKTOP_VERSION,
+    ledger: { settings: {}, accounts: [], categories: [], transactions: [], transfers: [], recurring: [] },
+    budget: { months: [], templates: [], carryovers: [] },
+    plans: { events: [], links: [] }, goals: [],
+    envelopes: { settings: null, buckets: [], allocations: [] }, refunds: []
+  };
+}
+
+export function normalizeDesktopData(input) {
+  const raw = object(input, 'root');
+  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds'], 'root');
+  if (raw.budgetDesktopVersion !== BUDGET_DESKTOP_VERSION) fail('VERSION', 'budgetDesktopVersion');
+  const d = createEmptyDesktopData();
+  d.ledger = validateLedger(raw.ledger);
+  const cats = new Map(d.ledger.categories.map(x => [x.id,x]));
+  const accounts = new Set(d.ledger.accounts.map(x => x.id));
+  const tx = new Map(d.ledger.transactions.map(x => [x.id,x]));
+  const tr = new Map(d.ledger.transfers.map(x => [x.id,x]));
+  const rules = new Set(d.ledger.recurring.map(x => x.id));
+  const copyArea = (value, fallback, p, allowed) => {
+    if (value === undefined) return fallback;
+    const out = clone(object(value,p),p); fields(out,allowed,p);
+    for (const k of allowed) if (!own(out,k)) out[k] = clone(fallback[k],`${p}.${k}`);
+    return out;
+  };
+  d.budget = copyArea(raw.budget, d.budget, 'budget', ['months','templates','carryovers']);
+  d.plans = copyArea(raw.plans, d.plans, 'plans', ['events','links']);
+  d.envelopes = copyArea(raw.envelopes, d.envelopes, 'envelopes', ['settings','buckets','allocations']);
+  d.goals = raw.goals === undefined ? [] : clone(array(raw.goals,'goals'),'goals');
+  d.refunds = raw.refunds === undefined ? [] : clone(array(raw.refunds,'refunds'),'refunds');
+  const rows = (items,p,key,allowed,fn) => {
+    array(items,p); unique(items,key,p);
+    items.forEach((row,i) => { const q = `${p}[${i}]`; object(row,q); fields(row,allowed,q); fn(row,q); });
+  };
+  rows(d.budget.templates,'budget.templates','id',['id','name','limitCents','categoryLimits'],(t,p) => {
+    id(t.id,`${p}.id`); name(t.name,`${p}.name`);
+    if (t.limitCents !== null) nonnegative(t.limitCents,`${p}.limitCents`);
+    const assigned = validateCategoryLimits(t.categoryLimits,cats,`${p}.categoryLimits`);
+    if (t.limitCents !== null && assigned > t.limitCents) fail('PLAN_OVERALLOCATION',`${p}.categoryLimits`);
+  });
+  const templates = new Set(d.budget.templates.map(x => x.id));
+  rows(d.budget.months,'budget.months','month',['month','limitCents','categoryLimits','templateId'],(m,p) => {
+    month(m.month,`${p}.month`);
+    if (m.limitCents !== null) nonnegative(m.limitCents,`${p}.limitCents`);
+    const assigned = validateCategoryLimits(m.categoryLimits,cats,`${p}.categoryLimits`);
+    if (m.limitCents !== null && assigned > m.limitCents) fail('PLAN_OVERALLOCATION',`${p}.categoryLimits`);
+    if (m.templateId != null) ref(id(m.templateId,`${p}.templateId`),templates,`${p}.templateId`);
+  });
+  rows(d.budget.carryovers,'budget.carryovers','month',['month','mode'],(c,p) => {
+    month(c.month,`${p}.month`); enumValue(c.mode,['off','positive','signed'],`${p}.mode`);
+  });
+  rows(d.goals,'goals','id',['id','name','targetCents','monthlyContributionCents','dueDate','startMonth','categoryId','archived','purposeId','assignments'],(g,p) => {
+    id(g.id,`${p}.id`); name(g.name,`${p}.name`);
+    nonnegative(g.targetCents,`${p}.targetCents`); nonnegative(g.monthlyContributionCents,`${p}.monthlyContributionCents`);
+    optional(g,'dueDate',day,p,true); optional(g,'startMonth',month,p); optional(g,'archived',bool,p);
+    if (g.categoryId != null && !leaf(g.categoryId,cats)) fail('REFERENCE',`${p}.categoryId`);
+    if (!own(g,'purposeId')) g.purposeId = g.id;
+    id(g.purposeId,`${p}.purposeId`);
+    if (!own(g,'assignments')) g.assignments = [];
+    rows(g.assignments,`${p}.assignments`,'id',['id','month','assignedCents'],(a,q) => {
+      id(a.id,`${q}.id`); month(a.month,`${q}.month`); nonnegative(a.assignedCents,`${q}.assignedCents`);
+    });
+    let assignedTotal = 0;
+    for (const a of g.assignments) assignedTotal = addCents(assignedTotal,a.assignedCents);
+  });
+  unique(d.goals,'purposeId','goals');
+  const goals = new Set(d.goals.map(x => x.id));
+  const goalsById = new Map(d.goals.map(x => [x.id,x]));
+  rows(d.plans.events,'plans.events','id',['id','date','amountCents','type','accountId','fromAccountId','toAccountId','categoryId','goalId','purposeId','recurringId','occurrenceDate','note'],(e,p) => {
+    id(e.id,`${p}.id`); day(e.date,`${p}.date`); positive(e.amountCents,`${p}.amountCents`);
+    enumValue(e.type,['expense','income','transfer'],`${p}.type`);
+    if (e.type === 'transfer') {
+      ref(id(e.fromAccountId,`${p}.fromAccountId`),accounts,`${p}.fromAccountId`);
+      ref(id(e.toAccountId,`${p}.toAccountId`),accounts,`${p}.toAccountId`);
+      if (e.fromAccountId === e.toAccountId || e.accountId != null || e.categoryId != null) fail('REFERENCE',p);
+    } else {
+      ref(id(e.accountId,`${p}.accountId`),accounts,`${p}.accountId`);
+      ref(id(e.categoryId,`${p}.categoryId`),cats,`${p}.categoryId`);
+      if (!acceptsFlow(cats.get(e.categoryId), e.type) || e.fromAccountId != null || e.toAccountId != null) fail('REFERENCE',p);
+    }
+    if (e.goalId != null) ref(id(e.goalId,`${p}.goalId`),goals,`${p}.goalId`);
+    if (e.goalId != null && !own(e,'purposeId')) e.purposeId = goalsById.get(e.goalId).purposeId;
+    optional(e,'purposeId',id,p);
+    if (e.goalId != null && e.purposeId != null && goalsById.get(e.goalId).purposeId !== e.purposeId)
+      fail('REFERENCE',`${p}.purposeId`);
+    if (e.recurringId != null) ref(id(e.recurringId,`${p}.recurringId`),rules,`${p}.recurringId`);
+    optional(e,'occurrenceDate',day,p);
+    if (e.occurrenceDate != null && e.recurringId == null) fail('REFERENCE',`${p}.occurrenceDate`);
+    optional(e,'note',(v,q) => typeof v === 'string' || fail('STRING',q),p);
+  });
+  const events = new Map(d.plans.events.map(x => [x.id,x]));
+  rows(d.plans.links,'plans.links','id',['id','eventId','transactionId','transferId','amountCents','occurrenceDate'],(link,p) => {
+    id(link.id,`${p}.id`); ref(id(link.eventId,`${p}.eventId`),events,`${p}.eventId`);
+    const hasTx = link.transactionId != null, hasTr = link.transferId != null;
+    if (hasTx === hasTr) fail('REFERENCE',p);
+    if (hasTx) {
+      ref(id(link.transactionId,`${p}.transactionId`),tx,`${p}.transactionId`);
+      if (events.get(link.eventId).type !== tx.get(link.transactionId).type) fail('REFERENCE',p);
+    } else {
+      ref(id(link.transferId,`${p}.transferId`),tr,`${p}.transferId`);
+      if (events.get(link.eventId).type !== 'transfer') fail('REFERENCE',p);
+    }
+    optional(link,'amountCents',positive,p);
+    if (link.amountCents != null) {
+      const booked = hasTx ? tx.get(link.transactionId) : tr.get(link.transferId);
+      if (link.amountCents > events.get(link.eventId).amountCents || link.amountCents > booked.amountCents)
+        fail('PLAN_OVERALLOCATION',`${p}.amountCents`);
+    }
+    optional(link,'occurrenceDate',day,p);
+    if (link.occurrenceDate != null && events.get(link.eventId).recurringId == null)
+      fail('REFERENCE',`${p}.occurrenceDate`);
+  });
+  unique(d.plans.links,'eventId','plans.links');
+  const linkedTransactions = new Set(), linkedTransfers = new Set();
+  d.plans.links.forEach((link,i) => {
+    const key = link.transactionId != null ? 'transactionId' : 'transferId';
+    const seen = key === 'transactionId' ? linkedTransactions : linkedTransfers;
+    if (seen.has(link[key])) fail('DUPLICATE',`plans.links[${i}].${key}`);
+    seen.add(link[key]);
+  });
+  rows(d.envelopes.buckets,'envelopes.buckets','id',['id','name','categoryIds','archived','goalId'],(b,p) => {
+    id(b.id,`${p}.id`); name(b.name,`${p}.name`); optional(b,'archived',bool,p);
+    if (b.goalId != null) ref(id(b.goalId,`${p}.goalId`),goals,`${p}.goalId`);
+    array(b.categoryIds,`${p}.categoryIds`);
+    const seen = new Set(); b.categoryIds.forEach((c,i) => {
+      const q = `${p}.categoryIds[${i}]`; id(c,q);
+      if (!leaf(c,cats)) fail('REFERENCE',q);
+      if (seen.has(c)) fail('DUPLICATE',q); seen.add(c);
+    });
+  });
+  const linkedGoals = new Set();
+  d.envelopes.buckets.forEach((b,i) => {
+    if (b.goalId == null) return;
+    if (linkedGoals.has(b.goalId)) fail('DUPLICATE',`envelopes.buckets[${i}].goalId`);
+    linkedGoals.add(b.goalId);
+  });
+  const bucketIds = new Set(d.envelopes.buckets.map(x => x.id));
+  const usedCategories = new Set();
+  for (const b of d.envelopes.buckets) for (const c of b.categoryIds) {
+    if (usedCategories.has(c)) fail('DUPLICATE','envelopes.buckets.categoryIds');
+    usedCategories.add(c);
+  }
+  if (d.envelopes.settings !== null) {
+    const s = object(d.envelopes.settings,'envelopes.settings');
+    fields(s,['fundingAccountIds','overdraft'],'envelopes.settings');
+    array(s.fundingAccountIds,'envelopes.settings.fundingAccountIds');
+    if (s.fundingAccountIds.length === 0) fail('REFERENCE','envelopes.settings.fundingAccountIds');
+    if (new Set(s.fundingAccountIds).size !== s.fundingAccountIds.length) fail('DUPLICATE','envelopes.settings.fundingAccountIds');
+    s.fundingAccountIds.forEach((a,i) => ref(id(a,`envelopes.settings.fundingAccountIds[${i}]`),accounts,`envelopes.settings.fundingAccountIds[${i}]`));
+    enumValue(s.overdraft,['reject','allowNegative'],'envelopes.settings.overdraft');
+  }
+  rows(d.envelopes.allocations,'envelopes.allocations','id',['id','month','bucketId','amountCents'],(a,p) => {
+    id(a.id,`${p}.id`); month(a.month,`${p}.month`);
+    ref(id(a.bucketId,`${p}.bucketId`),bucketIds,`${p}.bucketId`);
+    nonnegative(a.amountCents,`${p}.amountCents`);
+    if (d.envelopes.settings === null) fail('REFERENCE','envelopes.settings');
+  });
+  const allocationTotals = new Map();
+  for (const a of d.envelopes.allocations)
+    allocationTotals.set(a.month, addCents(allocationTotals.get(a.month) ?? 0, a.amountCents));
+  rows(d.refunds,'refunds','id',['id','expenseTransactionId','refundTransactionId','amountCents'],(r,p) => {
+    id(r.id,`${p}.id`); positive(r.amountCents,`${p}.amountCents`);
+    ref(id(r.expenseTransactionId,`${p}.expenseTransactionId`),tx,`${p}.expenseTransactionId`);
+    ref(id(r.refundTransactionId,`${p}.refundTransactionId`),tx,`${p}.refundTransactionId`);
+    if (tx.get(r.expenseTransactionId).type !== 'expense' || tx.get(r.refundTransactionId).type !== 'income') fail('REFERENCE',p);
+  });
+  const expenseTotals = new Map(), refundTotals = new Map();
+  for (const r of d.refunds) {
+    expenseTotals.set(r.expenseTransactionId,addCents(expenseTotals.get(r.expenseTransactionId) ?? 0,r.amountCents));
+    refundTotals.set(r.refundTransactionId,addCents(refundTotals.get(r.refundTransactionId) ?? 0,r.amountCents));
+  }
+  for (const [key,total] of expenseTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
+  for (const [key,total] of refundTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
+  return d;
+}
+
+export const validateDesktopData = normalizeDesktopData;

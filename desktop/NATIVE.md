@@ -1,0 +1,9 @@
+# CashCount Budget für macOS
+
+Der AppKit-Host lädt die gebündelte Oberfläche in WebKit über einen HTTP-Listener auf `127.0.0.1` mit dynamischem Port. Der WebKit-Datenspeicher ist nichtpersistent. Der private Desktop-Root liegt unter `~/Library/Application Support/de.sws.cashcount.budget/`; bestehende mobile IndexedDB, Profile und Konten werden nicht geöffnet oder verändert. Die Operationen und Dateiformate stehen in [native/BRIDGE.md](native/BRIDGE.md).
+
+`desktop/scripts/build-mac.sh` erstellt aus der vollständigen UI und allen Core-Modulen `desktop/build/CashCount Budget.app`, ein ZIP und `SHA256SUMS.txt`. Es kompiliert den GitHub-Transport mit. `--compile-stub` ist nur eine Host-Prüfung. Das Build-Verzeichnis ignoriert alle erzeugten Artefakte außer seiner `.gitignore`.
+
+`desktop/native/test-headless.sh` prüft mit synthetischen Daten JSON-Validierung einschließlich `limitCents:null`, mobile und Desktop-Backups, getrennte Konto-Config, Repository-gebundenen Checkpoint, atomaren Speicher und Rechte, Nonce/Origin, lokalen HTTP-Zugriff und den GitHub-Transport mit einem simulierten HTTP-Protokoll. Der Test verwendet nur einen zufälligen temporären Datenroot. Die lokale Socket-Bindung kann eine Sandbox-Freigabe erfordern. Es wird keine GUI gestartet.
+
+Der Host prüft JSON-Größe, Desktop-Version, Struktur, Cent-Integer und Geheimfeldnamen. Der JavaScript-Core übernimmt die vollständigen fachlichen Referenzregeln. Die erste Dateiwahl beim Import liefert nur geprüfte Daten; die bestätigte Übernahme erfolgt mit `replaceState({data})`, das den bisherigen Root zuvor dauerhaft in `before-import.json` sichert. Gewöhnliches `saveState` erstellt diese Sicherung nicht. Der Sync-Checkpoint speichert ein optionales boolesches `pendingBudget` für den sicheren Budgetdatei-Retry nach Neustart. Das App-Build-Skript bindet `CashCountBudget.icns` als Bundle-Icon ein. Die native Bridge ersetzt keinen persönlichen Sync-Test und keinen GUI-Test.

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>CashCount Budget</title>
+  <link rel="stylesheet" href="./ui/styles.css">
+  <script type="module" src="./ui/main.mjs"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside class="sidebar" aria-label="Hauptnavigation">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">●</span><span>CashCount<br><small>Budget</small></span></div>
+      <nav id="navigation" aria-label="Bereiche"></nav>
+      <div class="sidebar-note">Private Finanzplanung auf diesem Mac</div>
+    </aside>
+    <main id="main" class="main-area" tabindex="-1">
+      <header class="topbar"><div><p class="eyebrow">CashCount Desktop</p><h1 id="page-title">Budget</h1></div><div id="storage-status" class="storage-status" role="status">Laden …</div></header>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="sync-decision" class="sync-decision" hidden></div>
+      <section id="view" class="view" aria-label="Inhalt"><p>Lade lokale Daten …</p></section>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,102 @@
+#!/bin/zsh
+set -euo pipefail
+
+project_root="${0:A:h:h:h}"
+desktop_root="$project_root/desktop"
+build_root="$desktop_root/build"
+app="$build_root/CashCount Budget.app"
+resources="$app/Contents/Resources/Desktop"
+stub=0
+if [[ "${1:-}" == "--compile-stub" ]]; then stub=1; fi
+if (( ! stub )) && [[ ! -f "$desktop_root/index.html" ]]; then
+  print -u2 'desktop/index.html fehlt; für eine reine Host-Prüfung --compile-stub verwenden.'
+  exit 2
+fi
+if (( ! stub )) && [[ ! -f "$desktop_root/ui/main.mjs" ]]; then
+  print -u2 'desktop/ui/main.mjs fehlt; die Oberfläche ist noch nicht bundelbar.'
+  exit 2
+fi
+if (( ! stub )); then
+  for module in ${(f)"$(rg -o --no-filename "'\\./[^']+\\.mjs'" "$desktop_root/ui/main.mjs" | tr -d "'")"}; do
+    if [[ ! -f "$desktop_root/ui/${module#./}" ]]; then
+      print -u2 "UI-Modul fehlt: $module"
+      exit 2
+    fi
+  done
+fi
+
+mkdir -p "$build_root/ModuleCache"
+cat > "$build_root/.gitignore" <<'IGNORE'
+*
+!.gitignore
+IGNORE
+rm -rf "$app" "$build_root/CashCount Budget.zip"
+mkdir -p "$app/Contents/MacOS" "$resources"
+icon="$desktop_root/assets/CashCountBudget.icns"
+[[ -f "$icon" ]] || { print -u2 "App-Icon fehlt: $icon"; exit 2; }
+cp "$icon" "$app/Contents/Resources/CashCountBudget.icns"
+
+xcrun swiftc -swift-version 5 -O -module-cache-path "$build_root/ModuleCache" \
+  "$desktop_root/native/Storage.swift" \
+  "$desktop_root/native/BridgeValidation.swift" \
+  "$desktop_root/native/LocalHTTPServer.swift" \
+  "$desktop_root/native/GitHubTransport.swift" \
+  "$desktop_root/native/Host.swift" \
+  "$desktop_root/native/main.swift" \
+  -o "$app/Contents/MacOS/CashCountBudget"
+
+if (( stub )); then
+  cat > "$resources/index.html" <<'HTML'
+<!doctype html><html lang="de"><meta charset="utf-8"><title>CashCount Budget – Host-Prüfung</title><body>Host-Prüfung: Die Budget-Oberfläche ist noch nicht gebündelt.</body></html>
+HTML
+else
+  cp "$desktop_root/index.html" "$resources/index.html"
+  ditto "$desktop_root/ui" "$resources/ui"
+  ditto "$desktop_root/core" "$resources/core"
+  [[ ! -f "$desktop_root/config.mjs" ]] || cp "$desktop_root/config.mjs" "$resources/config.mjs"
+  while IFS= read -r module; do node --check "$module"; done < <(find "$resources" -name '*.mjs' -type f)
+  python3 - "$desktop_root" "$resources" <<'PY'
+from pathlib import Path
+import hashlib, sys
+source, bundle = map(Path, sys.argv[1:])
+expected = {str(p.relative_to(source)) for group in ('ui', 'core') for p in (source/group).rglob('*') if p.is_file()}
+expected |= {'index.html'}
+if (source/'config.mjs').is_file(): expected.add('config.mjs')
+actual = {str(p.relative_to(bundle)) for p in bundle.rglob('*') if p.is_file()}
+if expected != actual: raise SystemExit(f'Ressourcenmanifest fehlerhaft: fehlt {sorted(expected-actual)}, extra {sorted(actual-expected)}')
+for name in expected:
+    if hashlib.sha256((source/name).read_bytes()).digest() != hashlib.sha256((bundle/name).read_bytes()).digest():
+        raise SystemExit(f'Ressource weicht ab: {name}')
+print(f'Ressourcenmanifest: {len(expected)} Dateien exakt')
+PY
+fi
+
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>CashCount Budget</string>
+<key>CFBundleDisplayName</key><string>CashCount Budget</string>
+<key>CFBundleIdentifier</key><string>de.sws.cashcount.budget</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>CashCountBudget</string>
+<key>CFBundleIconFile</key><string>CashCountBudget.icns</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>
+PLIST
+
+plutil -lint "$app/Contents/Info.plist"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$build_root/CashCount Budget.zip"
+(
+  cd "$build_root"
+  find 'CashCount Budget.app' -type f -print | LC_ALL=C sort | while IFS= read -r file; do shasum -a 256 "$file"; done
+  shasum -a 256 'CashCount Budget.zip'
+) > "$build_root/SHA256SUMS.txt"
+print "Fertig: $app"
+print "ZIP: $build_root/CashCount Budget.zip"
