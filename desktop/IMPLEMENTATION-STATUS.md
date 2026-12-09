@@ -10,6 +10,6 @@ Der Shell-Sync nutzt `core/sync.mjs` und die getrennten Ledger-v2-/Budgetdateien
 
 ## Prüfstand
 
-`cd desktop && npm test` führt Root-, Integrations- und Acceptance-Tests aus. Letzter vollständiger Lauf: **185 bestanden, 3 fehlgeschlagen** (188 insgesamt).
+`cd desktop && npm test` führt Root-, Integrations- und Acceptance-Tests aus: **227 bestanden, 0 fehlgeschlagen** (227 insgesamt).
 
-Die Shell-Integrationstests bestehen (23/23): Bridge-Pflicht, lokales Datum, leerer Start, tiefe Kopie, atomarer Schreibfehler-Rollback, Schutz vor veraltetem Snapshot, Import über `replaceState` mit unverändertem Speicherzustand bei Sicherungsfehler, idempotenter Startabgleich freiwilliger Konten, erster Remote-Pull mit getrenntem Checkpoint, boolescher Teil-Upload und sicherer Retry nach simuliertem Neustart ohne erneuten Ledger-Write. `npm test` findet jetzt auch die Acceptance-Suite; aktueller Lauf: 188 Tests, 185 bestanden, 3 fehlgeschlagen. Zwei Acceptance-UI-Fälle simulieren nur `saveState` und müssen an den vertraglichen Import über `replaceState` angepasst werden (fremde Testdatei). Der native Checkpoint-Test meldet `Ungültiger Sync-Checkpoint` aus dem Swift-Host (T8/T7). Dieser Auftrag hat keinen App-Build und keine GUI-Prüfung ausgeführt.
+Die Shell- und Recovery-Integrationstests, die sechs Screen-Journeys sowie `settings-ui.test.mjs` bestehen vollständig. Dazu kommen die `JournalStorage`-Swift-Tests (38 PASS) sowie die vollständige native Headless-Suite (`desktop/native/test-headless.sh` inklusive `LocalHTTPServer` und `GitHubTransport`) und der reguläre macOS-App-Build (`desktop/scripts/build-mac.sh`). Persönliche GUI- und Zwei-Geräte-Prüfungen (`PERS-01`, `PERS-02`) stehen aus.

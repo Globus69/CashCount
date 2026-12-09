@@ -119,7 +119,7 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$build_root/CashCount Budget.zip"
+ditto -c -k --norsrc --keepParent "$app" "$build_root/CashCount Budget.zip"
 (
   cd "$build_root"
   find 'CashCount Budget.app' -type f -print | LC_ALL=C sort | while IFS= read -r file; do shasum -a 256 "$file"; done

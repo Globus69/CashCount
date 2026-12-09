@@ -253,3 +253,24 @@ test('sync error replaces earlier success status and failed config retains token
   assert.doesNotMatch(all(root, 'p').map(node => node.textContent).join(' '), /synthetic-secret/);
   cleanup(); assert.equal(root.children.length, 0);
 });
+
+test('sync status displays partial and interrupted journal descriptions instead of fallback', async () => {
+  globalThis.document = { createElement: tag => new Node(tag) };
+  const root = new Node();
+  const statuses = [
+    'Teilabschluss: Budgetdatei ausstehend; erneute Synchronisierung möglich.',
+    'Unterbrochene Synchronisierung: noch keine Datei bestätigt übertragen; erneute Synchronisierung möglich.',
+    'Synchronisierung läuft; Status danach erneut abfragen.',
+  ];
+  let index = 0;
+  const ctx = { getData: desktopSnapshot, updateData: async () => {}, today: () => '2026-03-15', notify() {},
+    nativeRequest: async () => ({ additionalAccounts: [] }),
+    getSyncStatus: async () => statuses[index++], subscribe: () => () => {} };
+  const cleanup = mount(root, ctx); await tick();
+  for (const expected of statuses) {
+    await button(root, 'Sync-Status abrufen').fire('click'); await tick();
+    const statusLine = all(root, 'p').map(node => node.textContent).find(text => text.startsWith('Sync-Status: '));
+    assert.equal(statusLine, `Sync-Status: ${expected}`);
+  }
+  cleanup();
+});

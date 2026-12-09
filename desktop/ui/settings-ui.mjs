@@ -34,6 +34,9 @@ function summary(data) {
 }
 const bridgeError = cause => cause?.code === 'USER_CANCELLED' ? 'Dateiauswahl abgebrochen.' : (cause?.message ?? String(cause));
 const syncDescriptions = new Set([
+  'Synchronisierung läuft; Status danach erneut abfragen.',
+  'Teilabschluss: Budgetdatei ausstehend; erneute Synchronisierung möglich.',
+  'Unterbrochene Synchronisierung: noch keine Datei bestätigt übertragen; erneute Synchronisierung möglich.',
   'Konflikt: lokale und entfernte Änderungen müssen ausdrücklich geprüft werden.',
   'Noch kein Remote-Ledger vorhanden.',
   'Lokale und entfernte Änderungen vorhanden.',

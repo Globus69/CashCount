@@ -204,7 +204,7 @@ try:
     shutil.copy2(report_path, stage / 'verify-report.json')
     shutil.copy2(after, stage / 'verified-sources.json')
     zip_path = stage / 'CashCount Budget.zip'
-    result = subprocess.run(['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(copied_app), str(zip_path)], capture_output=True, text=True)
+    result = subprocess.run(['ditto', '-c', '-k', '--norsrc', '--keepParent', str(copied_app), str(zip_path)], capture_output=True, text=True)
     if result.returncode:
         fail('ZIP_FAILED', (result.stderr or result.stdout).strip())
     with ZipFile(zip_path) as archive:

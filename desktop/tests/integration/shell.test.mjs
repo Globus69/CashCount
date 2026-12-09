@@ -38,6 +38,11 @@ function enableJournalBridge() {
       return { saved: true };
     }
     if (operation === 'clearSyncJournal') { journal = null; return { saved: true }; }
+    if (operation === 'discardSyncJournal') {
+      if (!journal || journal.confirmedLedgerSha || journal.confirmedBudgetSha) throw new Error('Sync-Journal kann nicht verworfen werden');
+      journal = null;
+      return { saved: true };
+    }
     return original(operation, payload);
   };
 }

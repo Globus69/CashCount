@@ -21,12 +21,12 @@
 - [x] **QS-01 Fachfunktionen** · 118 synthetische Node-Tests für Modell, Budget, Ziele, Planung, Prognose, Umschläge, Erstattungen, Konten und Finanzintegration bestanden (09.12.2026; Befehl und Grenze im [Fortschritt](desktop/release/PROJEKT-FORTSCHRITT.md)).
 - [x] **QS-02 Persistenz/Sync-Core** · 55 synthetische Node-Tests für Backup, mobile-v2-Importe, getrennte Dateien, Konflikte, Teil-Upload und Settings-UI bestanden (09.12.2026).
 - [x] **QS-05 F05/F10-Integration und UI** · 35 gezielte Core-/Integrations-/Finanztests und 46 UI-Tests bestanden (09.12.2026; Befehle und Grenze im [Fortschritt](desktop/release/PROJEKT-FORTSCHRITT.md)).
-- [ ] **QS-03 Gesamtsuite** · Nach Abschluss aller Quellautoren `cd desktop && npm test` vollständig grün; Fehler beheben und erneut ausführen.
-- [ ] **QS-04 Native Headless-Prüfung** · Host, Bridge, Speicher und GitHub-Transport mit temporären synthetischen Daten vollständig grün.
+- [x] **QS-03 Gesamtsuite** · `cd desktop && npm test` vollständig grün (**227/227**, Exit 0, 09.12.2026).
+- [x] **QS-04 Native Headless-Prüfung** · Host, Bridge, Speicher, `JournalStorage` (**38/38 PASS**) und GitHub-Transport mit temporären synthetischen Daten vollständig grün (`desktop/build/verify/run.hxo9O59i/report.json`: `STATUS=PASS`, Node **227/227**, Native **197** Assertions + beide Abschlussmarker, mobile Baseline **17/17**).
 
 ## Volle End-to-End-Abnahme noch offen
 
-- [ ] **BUILD-01** · Regulärer Headless-App-Build nach T8-Freigabe; Bundle-Ressourcen, Signatur und Quellpaket nach [Release-Checkliste](desktop/release/RELEASE-CHECKLIST.md) prüfen.
+- [x] **BUILD-01** · Regulärer Headless-App-Build (`desktop/scripts/build-mac.sh`), deterministisches Quellpaket (`desktop/build/CashCount-Budget-v1-source-20261209T100902Z.zip`, 91 Quellen) und unveränderlicher Freeze (`desktop/build/releases/20261209T100902Z-413c189f8b29`) auf dem verifizierten Stand erzeugt und geprüft.
 - [ ] **SYNC-01** · Desktop-Root getrennt speichern; mobiles `cashcount-data.json` bleibt Ledger-v2, Budget ausschließlich `cashcount-budget-desktop.json`. Echte Zwei-Geräte-Freigabe bleibt persönlich.
 - [ ] **SYNC-02** · Konflikt, Abbruch, Repository-Wechsel und `partial`-Retry über Neustart in der fertigen App prüfen; kein Teilabschluss als Erfolg.
 - [ ] **PERS-01** · Stefan prüft App-Fenster, Importvorschau, Abbruch, Export und Neustart anhand [Selbsttest](desktop/SELBSTTEST.md).

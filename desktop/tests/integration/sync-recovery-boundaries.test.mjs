@@ -42,6 +42,8 @@ function fixture({ local, remote = null, checkpoint = null }) {
     if (operation === 'loadSyncJournal') return copy(disk.journal);
     if (operation === 'beginSyncJournal') { disk.journal = copy(payload.journal); return { saved: true }; }
     if (operation === 'confirmSyncJournal') {
+      if (payload.file === 'ledger' && disk.journal?.writesLedger !== true)
+        throw new Error('Ungültiges Sync-Journal');
       disk.journal[payload.file === 'ledger' ? 'confirmedLedgerSha' : 'confirmedBudgetSha'] = payload.sha;
       return { saved: true };
     }
@@ -54,6 +56,12 @@ function fixture({ local, remote = null, checkpoint = null }) {
           point.ledgerSha !== (journal.confirmedLedgerSha ?? journal.base.ledgerSha) ||
           point.budgetRevision !== journal.base.budgetRevision + 1)
         throw new Error('Finaler Sync-Checkpoint für Journalabschluss fehlt');
+      disk.journal = null;
+      return { saved: true };
+    }
+    if (operation === 'discardSyncJournal') {
+      if (!disk.journal || disk.journal.confirmedLedgerSha !== undefined || disk.journal.confirmedBudgetSha !== undefined)
+        throw new Error('Sync-Journal kann nicht verworfen werden');
       disk.journal = null;
       return { saved: true };
     }
@@ -394,7 +402,97 @@ test('crash gap after remote ledger write but before journal confirmation grants
     assert.equal(bridge.disk.journal.confirmedLedgerSha, undefined);
     const count = bridge.writes().length;
     const restarted = await mounted(bridge);
-    await assert.rejects(restarted.app.syncNow(), /Remote-SHA.*Konflikt/);
+    const retry = restarted.app.syncNow(); retry.catch(() => {});
+    for (let attempt = 0; attempt < 30 && !button(restarted.ids.get('sync-decision'), 'Abbrechen'); attempt++) await later();
+    assert.ok(button(restarted.ids.get('sync-decision'), 'Abbrechen'), 'unconfirmed crash gap requires explicit decision');
+    assert.equal(bridge.disk.journal, null);
     assert.equal(bridge.writes().length, count);
+    await choose(restarted.ids, 'Abbrechen');
+    await assert.rejects(retry, /abgebrochen/);
+    assert.equal(bridge.writes().length, count);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('local conflict resolution with unchanged local ledger sets writesLedger against remote and syncs', async () => {
+  const base = synthetic('Basis', 100);
+  const bridge = fixture({ local: base, remote: base });
+  bridge.putRemote(base, BUDGET_FILE);
+  try {
+    const first = await mounted(bridge);
+    assert.equal((await first.app.syncNow()).status, 'synced');
+    // Remote ledger advances while desktop only edits its budget.
+    bridge.putRemote(synthetic('Handy-Änderung', 250), LEDGER_FILE);
+    const updated = first.app.store.getData();
+    updated.budget.months.push({ month: '2026-04', limitCents: 30000, categoryLimits: [] });
+    await first.app.store.updateData(updated);
+    const resolveRun = first.app.syncNow(); resolveRun.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await resolveRun).status, 'synced');
+    assert.equal(bridge.disk.journal, null);
+    assert.equal(JSON.parse(bridge.files.get(LEDGER_FILE).content).accounts[0].startBalanceCents, 100);
+    assert.equal(JSON.parse(bridge.files.get(BUDGET_FILE).content).budget.months[0].limitCents, 30000);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('unconfirmed offline outage followed by local edit discards stale intent and syncs latest data', async () => {
+  const bridge = fixture({ local: synthetic('Erststand', 100) });
+  let outage = true;
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (outage && operation === 'github' && payload.action === 'write') {
+      outage = false;
+      throw Object.assign(new Error('synthetic offline'), { code: 'GITHUB_NETWORK' });
+    }
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /offline/);
+    assert.ok(bridge.disk.journal);
+    assert.equal(bridge.disk.journal.confirmedLedgerSha, undefined);
+    const edited = first.app.store.getData();
+    edited.ledger.accounts[0].startBalanceCents = 420;
+    await first.app.store.updateData(edited);
+    const restarted = await mounted(bridge);
+    const retry = restarted.app.syncNow(); retry.catch(() => {});
+    await choose(restarted.ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await retry).status, 'synced');
+    assert.equal(bridge.disk.journal, null);
+    assert.equal(JSON.parse(bridge.files.get(LEDGER_FILE).content).accounts[0].startBalanceCents, 420);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('conflict resolved locally against identical remote content discards unconfirmed journal cleanly', async () => {
+  const same = synthetic('Gleich', 500);
+  const bridge = fixture({ local: same, remote: same });
+  bridge.putRemote(same, BUDGET_FILE);
+  try {
+    const first = await mounted(bridge);
+    assert.equal((await first.app.syncNow()).status, 'synced');
+    bridge.putRemote(same, LEDGER_FILE);
+    const before = bridge.writes().length;
+    // Force conflict state with identical content via checkpoint hash mismatch.
+    bridge.disk.checkpoint.ledgerHash = '0'.repeat(64);
+    const resolveRun = first.app.syncNow(); resolveRun.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await resolveRun).status, 'synced');
+    assert.equal(bridge.writes().length, before);
+    assert.equal(bridge.disk.journal, null);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('concurrent getSyncStatus during syncNow reports running without resetting journal', async () => {
+  const bridge = fixture({ local: synthetic('Lokal', 100) });
+  try {
+    const { app, ids } = await mounted(bridge);
+    const run = app.syncNow(); run.catch(() => {});
+    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    const statusDuringSync = await app.getSyncStatus();
+    assert.equal(statusDuringSync, 'Synchronisierung läuft; Status danach erneut abfragen.');
+    await choose(ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await run).status, 'synced');
+    assert.equal(bridge.disk.journal, null);
   } finally { delete globalThis.cashCountNative; }
 });
