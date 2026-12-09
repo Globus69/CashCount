@@ -111,27 +111,49 @@ try store.saveSyncState(checkpoint, repo: "owner/repo")
 check(try store.loadSyncState(repo: "owner/repo")?["ledgerHash"] as? String == "hash-a", "Checkpoint Rundlauf")
 check(try store.loadSyncState(repo: "owner/repo")?["version"] as? Int == 1, "Core-Checkpoint-Version 1 nach Neustart")
 let persistedCheckpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: store.syncURL)) as! [String: Any]
-check(persistedCheckpoint["version"] as? Int == 1 && persistedCheckpoint["repo"] as? String == "owner/repo", "Version und Repository privat persistiert")
+check(persistedCheckpoint["version"] as? Int == 1 && (persistedCheckpoint["repos"] as? [String: Any])?["owner/repo"] != nil, "versioniertes Repository-Mapping privat persistiert")
 check(((try FileManager.default.attributesOfItem(atPath: store.syncURL.path)[.posixPermissions]) as? NSNumber)?.intValue == 0o600, "Checkpoint 0600")
 check(try store.loadSyncState(repo: "other/repo") == nil, "fremdes Repository kein Checkpoint")
+var pending = checkpoint
+pending["pendingBudget"] = true
+pending["ledgerSha"] = String(repeating: "a", count: 40)
+pending["budgetSha"] = String(repeating: "b", count: 40)
+try store.saveSyncState(pending, repo: "owner/repo")
+var otherCheckpoint = checkpoint
+otherCheckpoint["ledgerSha"] = String(repeating: "c", count: 40)
+otherCheckpoint["budgetSha"] = String(repeating: "d", count: 40)
+try store.saveSyncState(otherCheckpoint, repo: "other/repo")
+let restarted = NativeStore(directory: store.directory)
+check(try restarted.loadSyncState(repo: "owner/repo")?["pendingBudget"] as? Bool == true, "A-Pending nach B und Neustart erhalten")
+check(try restarted.loadSyncState(repo: "owner/repo")?["ledgerSha"] as? String == String(repeating: "a", count: 40), "A-SHA nach B erhalten")
+check(try restarted.loadSyncState(repo: "other/repo")?["budgetSha"] as? String == String(repeating: "d", count: 40), "B-SHA nach Neustart erhalten")
+check(try restarted.loadSyncState(repo: "third/repo") == nil, "unbekanntes Repository ohne fremden Checkpoint")
+rejects("ungültiger Repository-Pfad abgewiesen") { try store.saveSyncState(checkpoint, repo: "../repo") }
+let beforeInvalidMap = try Data(contentsOf: store.syncURL)
+var wrongCheckpoint = checkpoint
+wrongCheckpoint["version"] = 2
+rejects("fremde Checkpoint-Version abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
+check(try Data(contentsOf: store.syncURL) == beforeInvalidMap, "Fehlschreiben erhält alle Repository-Einträge bytegenau")
+var invalidMap = persistedCheckpoint
+invalidMap["version"] = 2
+try NativeStore.atomicWrite(JSONSerialization.data(withJSONObject: invalidMap), to: store.syncURL)
+rejects("persistierte fremde Mapping-Version beim Lesen abgewiesen") { _ = try store.loadSyncState(repo: "owner/repo") }
+rejects("persistierte fremde Mapping-Version beim Schreiben abgewiesen") { try store.saveSyncState(checkpoint, repo: "other/repo") }
+try NativeStore.atomicWrite(beforeInvalidMap, to: store.syncURL)
+check(try store.loadSyncState(repo: "owner/repo")?["pendingBudget"] as? Bool == true, "ungültige Version zerstört A nicht")
 var oldCheckpoint = checkpoint
 oldCheckpoint.removeValue(forKey: "version")
 try NativeStore.atomicWrite(JSONSerialization.data(withJSONObject: oldCheckpoint.merging(["repo": "owner/repo"]) { _, new in new }), to: store.syncURL)
 check(try store.loadSyncState(repo: "owner/repo")?["version"] as? Int == 1, "Altmetadaten ohne Version als v1 gelesen")
-try store.saveSyncState(oldCheckpoint, repo: "owner/repo")
-check((try JSONSerialization.jsonObject(with: Data(contentsOf: store.syncURL)) as! [String: Any])["version"] as? Int == 1, "neue Writes enthalten v1 auch bei altem Eingang")
-var wrongCheckpoint = checkpoint
-wrongCheckpoint["version"] = 2
-rejects("fremde Checkpoint-Version abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
-try NativeStore.atomicWrite(JSONSerialization.data(withJSONObject: wrongCheckpoint.merging(["repo": "owner/repo"]) { _, new in new }), to: store.syncURL)
-rejects("persistierte fremde Version beim Lesen abgewiesen") { _ = try store.loadSyncState(repo: "owner/repo") }
-try store.saveSyncState(checkpoint, repo: "owner/repo")
+try store.saveSyncState(otherCheckpoint, repo: "other/repo")
+check(try store.loadSyncState(repo: "owner/repo")?["ledgerHash"] as? String == "hash-a", "Legacy-A beim ersten B-Save migriert")
+check((try JSONSerialization.jsonObject(with: Data(contentsOf: store.syncURL)) as! [String: Any])["repos"] is [String: Any], "Legacy-Datei zum Mapping migriert")
+wrongCheckpoint = checkpoint
 wrongCheckpoint["version"] = true
 rejects("boolesche Checkpoint-Version abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
 wrongCheckpoint = checkpoint
 wrongCheckpoint["unexpected"] = "value"
 rejects("unbekannter Checkpoint-Key abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
-var pending = checkpoint
 pending["pendingBudget"] = true
 try store.saveSyncState(pending, repo: "owner/repo")
 check(try store.loadSyncState(repo: "owner/repo")?["pendingBudget"] as? Bool == true, "Pending-Budget nach Neustart erhalten")

@@ -21,13 +21,14 @@ function fixture() {
   let state = data;
   const listeners = new Set();
   let saves = 0;
+  const notifications = [];
   const ctx = {
     getData: () => state,
     updateData: async next => { state = structuredClone(next); saves++; for (const listener of listeners) listener(state); return state; },
-    today: () => '2026-12-09', notify: () => {}, nativeRequest: async () => ({}),
+    today: () => '2026-12-09', notify: message => notifications.push(message), nativeRequest: async () => ({}),
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
   };
-  return { ctx, get state() { return state; }, get saves() { return saves; }, listeners };
+  return { ctx, get state() { return state; }, get saves() { return saves; }, notifications, listeners };
 }
 
 const expense = { type: 'expense', date: '2026-12-10', amount: '12,50', accountId: 'cash', categoryId: 'food',
@@ -151,6 +152,7 @@ test('DOM mounts inside its container, exposes calendar/link/scenario controls a
     assert.ok(byText(container, 'h2', 'Fälligkeitskalender · 30 Tage'));
     const actualChoice = descendants(container).find(n => n.tagName === 'SELECT' && n.attributes['aria-label']?.startsWith('Ist-Buchung'));
     actualChoice.value = 'paid';
+    descendants(container).find(n => n.tagName === 'INPUT' && n.attributes['aria-label']?.startsWith('Teilbetrag in Euro')).value = '4,00';
     byText(container, 'button', 'Mit Ist abgleichen').dispatch('click');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(f.state.plans.links.length, 1);
@@ -178,6 +180,86 @@ test('DOM mounts inside its container, exposes calendar/link/scenario controls a
     cleanup();
     assert.equal(container.children.length, 0);
     assert.equal(f.listeners.size, 0);
+  } finally { globalThis.document = oldDocument; }
+});
+
+test('explicit partial link leaves the remaining plan visible and preserves references and ledger', async () => {
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElement: tag => new FakeNode(tag) };
+  try {
+    const f = fixture();
+    f.state.ledger.transactions[0].amountCents = 1000;
+    const c = createPlanningController(f.ctx);
+    const eventId = await c.saveEvent({ ...expense, amount: '30,00' });
+    const originalLedger = structuredClone(f.state.ledger);
+    const originalEvent = structuredClone(f.state.plans.events[0]);
+    const container = new FakeNode(); const cleanup = mount(container, f.ctx);
+    const choice = () => descendants(container).find(n => n.tagName === 'SELECT' && n.attributes['aria-label']?.startsWith('Ist-Buchung'));
+    const partial = () => descendants(container).find(n => n.tagName === 'INPUT' && n.attributes['aria-label']?.startsWith('Teilbetrag in Euro'));
+    choice().value = 'paid'; choice().dispatch('change');
+    partial().value = '5,00'; partial().dispatch('input');
+    byText(container, 'button', 'Mit Ist abgleichen').dispatch('click');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.state.plans.links[0].amountCents, 500);
+    assert.equal(f.state.plans.links[0].eventId, eventId);
+    assert.equal(f.state.plans.links[0].transactionId, 'paid');
+    assert.ok(container.textContent.includes('offen 25,00 €'));
+    assert.equal(c.base().openEvents.find(e => e.id === eventId).openCents, 2500);
+    assert.deepEqual(f.state.plans.events[0], originalEvent);
+    assert.deepEqual(f.state.ledger, originalLedger);
+    cleanup();
+  } finally { globalThis.document = oldDocument; }
+});
+
+test('booked amount caps an explicit link and legacy links still show their full match', async () => {
+  const f = fixture(); const c = createPlanningController(f.ctx);
+  const eventId = await c.saveEvent({ ...expense, amount: '30,00' });
+  const before = f.saves;
+  await assert.rejects(() => c.linkActual(eventId, 'paid', '4,01'), /verfügbare Buchung/);
+  assert.equal(f.saves, before);
+  await c.linkActual(eventId, 'paid');
+  assert.equal(Object.hasOwn(f.state.plans.links[0], 'amountCents'), false);
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElement: tag => new FakeNode(tag) };
+  try {
+    const container = new FakeNode(); const cleanup = mount(container, f.ctx);
+    assert.ok(container.textContent.includes('zugeordnet 4,00 € · offen 26,00 €'));
+    cleanup();
+  } finally { globalThis.document = oldDocument; }
+});
+
+test('invalid partial amount, cancellation and save failure retain an honest UI state', async () => {
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElement: tag => new FakeNode(tag) };
+  try {
+    const f = fixture(); const c = createPlanningController(f.ctx);
+    await c.saveEvent({ ...expense, amount: '3,00' });
+    const container = new FakeNode(); const cleanup = mount(container, f.ctx);
+    const choice = () => descendants(container).find(n => n.tagName === 'SELECT' && n.attributes['aria-label']?.startsWith('Ist-Buchung'));
+    const partial = () => descendants(container).find(n => n.tagName === 'INPUT' && n.attributes['aria-label']?.startsWith('Teilbetrag in Euro'));
+    const attempt = async raw => {
+      choice().value = 'paid'; choice().dispatch('change');
+      partial().value = raw; partial().dispatch('input');
+      byText(container, 'button', 'Mit Ist abgleichen').dispatch('click');
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(partial().value, raw);
+      assert.equal(choice().value, 'paid');
+      assert.equal(f.state.plans.links.length, 0);
+      assert.ok(!container.textContent.includes('Ist-Abgleich: paid'));
+    };
+    for (const raw of ['', '0', 'abc', '3,01', '4,00']) await attempt(raw);
+    assert.equal(f.saves, 1);
+    assert.deepEqual(f.notifications, []);
+    byText(container, 'button', 'Abgleich abbrechen').dispatch('click');
+    assert.equal(partial().value, '');
+    assert.equal(choice().value, '');
+    const originalLedger = structuredClone(f.state.ledger);
+    f.ctx.updateData = async () => { throw new Error('Speichern fehlgeschlagen'); };
+    await attempt('2,00');
+    assert.match(container.textContent, /Speichern fehlgeschlagen/);
+    assert.deepEqual(f.notifications, []);
+    assert.deepEqual(f.state.ledger, originalLedger);
+    cleanup();
   } finally { globalThis.document = oldDocument; }
 });
 

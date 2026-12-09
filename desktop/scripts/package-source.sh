@@ -38,7 +38,8 @@ required = [
     'desktop/native/Host.swift', 'desktop/native/GitHubTransport.swift',
     'desktop/native/test-headless.sh',
     'desktop/scripts/package-source.sh', 'desktop/scripts/build-mac.sh',
-    'desktop/scripts/make-icon.sh', 'src/icons/icon-512.png',
+    'desktop/scripts/make-icon.sh', 'desktop/scripts/verify-release.sh',
+    'desktop/scripts/freeze-release.sh', 'src/icons/icon-512.png',
 ]
 patterns = [
     ('desktop', '*.md'), ('desktop/core', '*.mjs'),

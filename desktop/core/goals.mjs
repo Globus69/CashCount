@@ -81,7 +81,7 @@ export function annualCostSchedule(annualCents, startMonth) {
  * progress. Only expense transactions with this purpose reduce the open obligation.
  * No assignment is called funded unless a separate envelope-financing result is supplied.
  */
-export function summarizeGoal({ goal, asOfMonth, assignments = [], transactions = [], categoryPlans = [], plannedEvents = [], links = [] }) {
+export function summarizeGoal({ goal, asOfMonth, asOfDate, assignments = [], transactions = [], categoryPlans = [], plannedEvents = [], links = [] }) {
   if (!goal || typeof goal !== 'object') throw new TypeError('goal is required');
   id(goal.id, 'goal.id');
   const purposeId = id(goal.purposeId ?? goal.id, 'goal.purposeId');
@@ -91,6 +91,7 @@ export function summarizeGoal({ goal, asOfMonth, assignments = [], transactions 
   const targetDate = goal.dueDate ?? goal.targetDate ?? null;
   if (targetDate !== null) date(targetDate);
   month(asOfMonth);
+  if (asOfDate !== undefined) date(asOfDate);
   for (const [label, rows] of Object.entries({ assignments, transactions, categoryPlans, plannedEvents, links })) {
     if (!Array.isArray(rows)) throw new TypeError(`${label} must be an array`);
   }
@@ -127,7 +128,8 @@ export function summarizeGoal({ goal, asOfMonth, assignments = [], transactions 
     if (amountCents === 0 || !['expense', 'income'].includes(row.type)) {
       throw new TypeError('linked transaction must be a positive expense or income');
     }
-    if (row.type === 'expense' && bookedDate.slice(0, 7) <= asOfMonth) {
+    if (row.type === 'expense' && bookedDate.slice(0, 7) <= asOfMonth &&
+        (asOfDate === undefined || bookedDate <= asOfDate)) {
       paidCents = add(paidCents, amountCents);
     }
   }
@@ -194,7 +196,7 @@ export function summarizeGoals({ goals, ...shared }) {
 /** Adapt the validated desktop root to the goal calculator without creating an
  * additional expense. Actual payments require an explicit goal purpose or a
  * plan-event link; matching a category alone would misattribute spending. */
-export function summarizeDesktopGoals(data, { asOfMonth } = {}) {
+export function summarizeDesktopGoals(data, { asOfMonth, asOfDate } = {}) {
   if (!data || !Array.isArray(data.goals) || !data.ledger || !data.plans || !data.budget) {
     throw new TypeError('canonical desktop snapshot required');
   }
@@ -203,8 +205,10 @@ export function summarizeDesktopGoals(data, { asOfMonth } = {}) {
   const [year, monthNumber] = asOfMonth.split('-').map(Number);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const lastDay = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][monthNumber - 1];
-  const { coveredByGoalId } = summarizeFunding(data,
-    { asOfDate: `${asOfMonth}-${String(lastDay).padStart(2, '0')}` });
+  // A month-only caller keeps the historical month-end view. A day caller uses
+  // that local day for real money and payments, while plans stay monthly.
+  const fundingDate = asOfDate === undefined ? `${asOfMonth}-${String(lastDay).padStart(2, '0')}` : date(asOfDate);
+  const { coveredByGoalId } = summarizeFunding(data, { asOfDate: fundingDate });
   const goalById = new Map(data.goals.map(goal => [goal.id, goal]));
   const eventById = new Map(data.plans.events.map(event => [event.id, event]));
   const transactionsById = new Map(data.ledger.transactions.map(tx => [tx.id, tx]));
@@ -233,7 +237,7 @@ export function summarizeDesktopGoals(data, { asOfMonth } = {}) {
     const assignments = (goal.assignments ?? []).map(row => ({ ...row, goalId: goal.id }));
     const plannedEvents = data.plans.events.filter(event => event.goalId === goal.id || event.purposeId === purposeId)
       .map(event => ({ ...event, purposeId }));
-    const summary = summarizeGoal({ goal, asOfMonth, assignments, transactions, categoryPlans, plannedEvents });
+    const summary = summarizeGoal({ goal, asOfMonth, asOfDate: fundingDate, assignments, transactions, categoryPlans, plannedEvents });
     const financedCents = Math.min(summary.openCents, coveredByGoalId[goal.id] ?? 0);
     return { ...summary, financedCents,
       freeUseDeductionCents: summary.openCents - financedCents,

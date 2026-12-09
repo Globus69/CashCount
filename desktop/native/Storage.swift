@@ -286,26 +286,58 @@ final class NativeStore {
     }
 
     func loadSyncState(repo: String) throws -> [String: Any]? {
-        guard let bytes = try read(syncURL) else { return nil }
-        let object = try JSONSerialization.jsonObject(with: bytes)
-        guard let state = object as? [String: Any] else { throw NativeError.invalid("Ungültiger Sync-Checkpoint") }
-        try Self.validateSyncState(state)
-        guard state["repo"] as? String == repo else { return nil }
-        var result = state
-        result.removeValue(forKey: "repo")
-        // Checkpoints written before the explicit v1 field remain readable.
-        result["version"] = 1
-        return result
+        try Self.validateSyncRepo(repo)
+        return try readSyncRepos()[repo]
     }
 
     func saveSyncState(_ state: [String: Any], repo: String) throws {
-        var stored = state
-        stored["repo"] = repo
-        try Self.validateSyncState(stored)
-        stored["version"] = 1
-        let bytes = try JSONSerialization.data(withJSONObject: stored, options: [.sortedKeys])
-        try prepareDirectory()
+        try Self.validateSyncRepo(repo)
+        guard state["repo"] == nil else { throw NativeError.invalid("Ungültiger Sync-Checkpoint") }
+        try Self.validateSyncState(state.merging(["repo": repo]) { current, _ in current })
+        var repos = try readSyncRepos()
+        var entry = state
+        entry["version"] = 1
+        repos[repo] = entry
+        let bytes = try JSONSerialization.data(withJSONObject: ["version": 1, "repos": repos], options: [.sortedKeys])
+        guard bytes.count <= NativeJSON.maximumBytes else { throw NativeError.invalid("Sync-Checkpoints zu groß") }
         try Self.atomicWrite(bytes, to: syncURL)
+    }
+
+    private func readSyncRepos() throws -> [String: [String: Any]] {
+        guard let bytes = try read(syncURL) else { return [:] }
+        let object = try JSONSerialization.jsonObject(with: bytes)
+        guard let stored = object as? [String: Any] else { throw NativeError.invalid("Ungültiger Sync-Checkpoint") }
+        if stored.keys.contains("repos") {
+            guard Set(stored.keys) == ["version", "repos"],
+                  let version = stored["version"] as? NSNumber,
+                  CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
+                  let rawRepos = stored["repos"] as? [String: Any] else {
+                throw NativeError.invalid("Ungültige Sync-Checkpoint-Version")
+            }
+            var repos: [String: [String: Any]] = [:]
+            for (repo, rawEntry) in rawRepos {
+                try Self.validateSyncRepo(repo)
+                guard let entry = rawEntry as? [String: Any], entry["repo"] == nil,
+                      entry["version"] != nil else { throw NativeError.invalid("Ungültiger Sync-Checkpoint") }
+                try Self.validateSyncState(entry.merging(["repo": repo]) { current, _ in current })
+                repos[repo] = entry
+            }
+            return repos
+        }
+        // The native v1 file held one checkpoint with its repository inside the entry.
+        try Self.validateSyncState(stored)
+        let repo = stored["repo"] as! String
+        var entry = stored
+        entry.removeValue(forKey: "repo")
+        entry["version"] = 1
+        return [repo: entry]
+    }
+
+    private static func validateSyncRepo(_ repo: String) throws {
+        guard repo.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", options: .regularExpression) != nil,
+              !repo.split(separator: "/").contains("..") else {
+            throw NativeError.invalid("Ungültiges Sync-Repository")
+        }
     }
 
     private static func validateSyncState(_ state: [String: Any]) throws {
@@ -319,12 +351,11 @@ final class NativeStore {
               (state["pendingBudget"] == nil || (state["pendingBudget"] is NSNumber &&
                 CFGetTypeID(state["pendingBudget"] as! NSNumber) == CFBooleanGetTypeID())),
               let repo = state["repo"] as? String,
-              repo.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", options: .regularExpression) != nil,
-              !repo.split(separator: "/").contains(".."),
               let revision = state["budgetRevision"] as? NSNumber,
               CFGetTypeID(revision) != CFBooleanGetTypeID(), revision.int64Value >= 0,
               revision.doubleValue == Double(revision.int64Value),
               revision.doubleValue <= 9_007_199_254_740_991 else { throw NativeError.invalid("Ungültiger Sync-Checkpoint") }
+        try validateSyncRepo(repo)
         for key in ["ledgerSha", "budgetSha", "ledgerHash", "budgetHash"] {
             if state[key] is NSNull { continue }
             guard let value = state[key] as? String, !value.isEmpty, value.count <= 256 else {

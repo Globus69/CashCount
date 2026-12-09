@@ -1,5 +1,5 @@
 import { isCalendarDay, isCalendarMonth } from '../core/model.mjs';
-import { summarizeDesktopGoals } from '../core/goals.mjs';
+import { annualCostSchedule, summarizeDesktopGoals } from '../core/goals.mjs';
 
 const euro = cents => `${(cents / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const amountText = cents => `${Math.trunc(cents / 100)},${String(cents % 100).padStart(2, '0')}`;
@@ -60,10 +60,10 @@ export function mount(container, ctx) {
     const today = ctx.today();
     if (!isCalendarDay(today)) throw new Error('today() muss einen gültigen lokalen Kalendertag liefern.');
     const asOfMonth = today.slice(0, 7);
-    const report = summarizeDesktopGoals(data, { asOfMonth });
+    const report = summarizeDesktopGoals(data, { asOfMonth, asOfDate: today });
     const root = el('section', undefined, 'goals-screen');
     append(root, el('h1', 'Jahreskosten, Rücklagen und Ziele'),
-      el('p', 'Zielbeiträge und Monatszuweisungen sind Planung. Sie ändern weder Kontostände noch gebuchte Ausgaben. Deckung besteht nur durch ausdrücklich geprüfte Umschläge.'));
+      el('p', `Zielbeiträge und Monatszuweisungen sind Planung. Sie ändern weder Kontostände noch gebuchte Ausgaben. Reale Deckung und Zielzahlungen gelten zum ${today}; Deckung besteht nur durch ausdrücklich geprüfte Umschläge.`));
     if (error) { const message = el('p', error, 'form-error'); message.setAttribute('role', 'alert'); append(root, message); }
     const summary = el('dl');
     append(summary, el('dt', 'Offene Zielverpflichtungen'), el('dd', euro(report.openObligationsCents)),
@@ -79,7 +79,11 @@ export function mount(container, ctx) {
       const metric = (name, value) => append(metrics, el('dt', name), el('dd', value));
       metric('Jahreskosten / Zielbetrag', euro(goal.targetCents));
       metric('Fälligkeit', goal.dueDate ?? 'Keine Fälligkeit');
-      metric('Jahreskostenrate (1/12, nur Plan)', euro(goal.monthlyContributionCents));
+      const annualRates = annualCostSchedule(goal.targetCents, goal.startMonth ?? asOfMonth);
+      const regularRate = annualRates[0].plannedCents;
+      const finalRate = annualRates.at(-1).plannedCents;
+      metric('Jahreskostenrate (1/12, nur Plan)', euro(regularRate));
+      if (finalRate !== regularRate) metric('Centrest in der 12. Planrate', `${euro(finalRate - regularRate)} zusätzlich; 12. Rate ${euro(finalRate)}`);
       metric('Nötige Monatsrate bis Fälligkeit', result.monthlyRateCents === null ? 'Keine Rate' : euro(result.monthlyRateCents));
       metric('Virtuell zugewiesen', euro(result.assignedCents));
       metric('Einmalig gebuchte Zielzahlung', euro(result.paidCents));
@@ -149,11 +153,11 @@ export function mount(container, ctx) {
         const row = next.goals.find(item => item.id === selected.id);
         row.name = goalName; row.targetCents = targetCents; row.dueDate = due.input.value || null;
         row.categoryId = category.value || null;
-        row.monthlyContributionCents = Math.floor(targetCents / 12);
+        row.monthlyContributionCents = annualCostSchedule(targetCents, row.startMonth ?? asOfMonth)[0].plannedCents;
       } else {
         const id = crypto.randomUUID();
         next.goals.push({ id, purposeId: id, name: goalName, targetCents,
-          monthlyContributionCents: Math.floor(targetCents / 12), dueDate: due.input.value || null,
+          monthlyContributionCents: annualCostSchedule(targetCents, asOfMonth)[0].plannedCents, dueDate: due.input.value || null,
           categoryId: category.value || null, assignments: [] });
       }
     }, selected ? 'Ziel gespeichert.' : 'Ziel angelegt.', () => { editingId = null; })));

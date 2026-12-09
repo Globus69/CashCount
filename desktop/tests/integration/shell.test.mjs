@@ -177,7 +177,7 @@ test('empty first start pulls a synthetic mobile ledger through the native sync 
     assert.equal(result.status, 'synced');
     assert.equal(app.store.getData().ledger.accounts[0].name, 'Testkonto');
     assert.equal(calls.filter(([operation]) => operation === 'replaceState').length, 1);
-    assert.equal(calls.filter(([operation]) => operation === 'saveSyncState').length, 1);
+    assert.equal(calls.filter(([operation]) => operation === 'saveSyncState').length, 2);
     assert.equal(calls.filter(([operation, payload]) => operation === 'github' && payload.action === 'write').length, 0);
   } finally {
     delete globalThis.cashCountNative;
@@ -251,4 +251,265 @@ test('partial remote upload stores a separate retry checkpoint and never reports
   } finally {
     delete globalThis.cashCountNative;
   }
+});
+
+async function choose(ids, label) {
+  let actions;
+  for (let attempt = 0; attempt < 30 && !actions; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    actions = ids.get('sync-decision').children.find(child => child.className === 'state-actions');
+  }
+  assert.ok(actions, 'sync choice is visible');
+  const action = actions.children.find(child => child.textContent === label);
+  assert.ok(action, label);
+  action.listeners.click();
+}
+
+test('local conflict choice keeps the displayed remote SHAs when another commit arrives', async () => {
+  const local = createEmptyDesktopData();
+  local.ledger.accounts.push({ id: 'local', name: 'Lokal', startBalanceCents: 123 });
+  const remote = createEmptyDesktopData().ledger;
+  remote.accounts.push({ id: 'remote', name: 'Remote', startBalanceCents: 456 });
+  let ledger = { sha: 'shown-sha', content: JSON.stringify({ meta: { app: 'CashCount', version: 2 }, ...remote }) };
+  let writes = 0;
+  let state = null;
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    if (operation === 'loadState') return local;
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'loadSyncState') return state;
+    if (operation === 'saveSyncState') { state = payload.state; return { saved: true }; }
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: true, repo: 'synthetic/private' };
+    if (operation === 'github' && payload.action === 'read') return payload.file === 'cashcount-data.json' ? ledger : null;
+    if (operation === 'github' && payload.action === 'write') { writes++; throw new Error('unexpected write'); }
+    throw new Error(`Unexpected ${operation}`);
+  } };
+  try {
+    const ui = fakeRoot();
+    const app = mountApp(ui.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const run = app.syncNow(); run.catch(() => {});
+    for (let attempt = 0; attempt < 30 && !ui.ids.get('sync-decision').children.length; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    ledger = { ...ledger, sha: 'new-foreign-sha' };
+    await choose(ui.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /Synchronisierung nicht abgeschlossen/);
+    assert.equal(writes, 0);
+    assert.equal(state.ledgerSha, null);
+    assert.equal(app.store.getData().ledger.accounts[0].id, 'local');
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('cancelled conflict neither writes remote content nor changes the checkpoint', async () => {
+  const local = createEmptyDesktopData();
+  local.ledger.accounts.push({ id: 'local', name: 'Lokal', startBalanceCents: 123 });
+  const remote = createEmptyDesktopData().ledger;
+  remote.accounts.push({ id: 'remote', name: 'Remote', startBalanceCents: 456 });
+  let state = null;
+  let writes = 0;
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    if (operation === 'loadState') return local;
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'loadSyncState') return state;
+    if (operation === 'saveSyncState') { state = payload.state; return { saved: true }; }
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: true, repo: 'synthetic/private' };
+    if (operation === 'github' && payload.action === 'read') return payload.file === 'cashcount-data.json'
+      ? { sha: 'shown-sha', content: JSON.stringify({ meta: { app: 'CashCount', version: 2 }, ...remote }) } : null;
+    if (operation === 'github' && payload.action === 'write') { writes++; throw new Error('unexpected write'); }
+    throw new Error(`Unexpected ${operation}`);
+  } };
+  try {
+    const ui = fakeRoot();
+    const app = mountApp(ui.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const run = app.syncNow(); run.catch(() => {});
+    await choose(ui.ids, 'Abbrechen');
+    await assert.rejects(run, { code: 'USER_CANCELLED' });
+    assert.equal(writes, 0);
+    assert.equal(state, null);
+    assert.equal(app.store.getData().ledger.accounts[0].id, 'local');
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('a failed root/checkpoint pair leaves a durable marker and retries from inspection after restart', async () => {
+  let disk = null;
+  let state = null;
+  let failRoot = true;
+  let failFinalCheckpoint = false;
+  let checkpointWrites = 0;
+  let remoteWrites = 0;
+  let budgetFile = null;
+  const ledger = { meta: { app: 'CashCount', version: 2 }, ...createEmptyDesktopData().ledger };
+  ledger.accounts.push({ id: 'remote', name: 'Remote', startBalanceCents: 12345 });
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    if (operation === 'loadState') return disk;
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'replaceState') {
+      if (failRoot) throw new Error('Root-Speicherfehler');
+      disk = payload.data; return { saved: true };
+    }
+    if (operation === 'loadSyncState') return state;
+    if (operation === 'saveSyncState') {
+      checkpointWrites++;
+      if (failFinalCheckpoint && checkpointWrites === 2) throw new Error('Checkpoint-Speicherfehler');
+      state = payload.state; return { saved: true };
+    }
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: true, repo: 'synthetic/private' };
+    if (operation === 'github' && payload.action === 'read') return payload.file === 'cashcount-data.json' ? { sha: 'remote-sha', content: JSON.stringify(ledger) } : budgetFile;
+    if (operation === 'github' && payload.action === 'write') {
+      assert.equal(payload.file, 'cashcount-budget-desktop.json');
+      remoteWrites++;
+      budgetFile = { sha: 'budget-sha', content: payload.content };
+      return { sha: 'budget-sha' };
+    }
+    throw new Error(`Unexpected ${operation}`);
+  } };
+  try {
+    const first = mountApp(fakeRoot().root);
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(first.syncNow(), /Root-Speicherfehler/);
+    assert.equal(disk, null);
+    assert.equal(state.ledgerSha, null);
+    failRoot = false;
+    failFinalCheckpoint = true;
+    checkpointWrites = 0;
+    const second = mountApp(fakeRoot().root);
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(second.syncNow(), /Checkpoint-Speicherfehler/);
+    assert.equal(disk.ledger.accounts[0].id, 'remote');
+    assert.equal(state.ledgerSha, null);
+    failFinalCheckpoint = false;
+    const restartedUi = fakeRoot();
+    const restarted = mountApp(restartedUi.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const retried = restarted.syncNow(); retried.catch(() => {});
+    await choose(restartedUi.ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await retried).status, 'synced');
+    assert.equal(state.ledgerSha, 'remote-sha');
+    assert.equal(remoteWrites, 1);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('push checkpoint failure after remote success requires fresh inspection on restart', async () => {
+  const disk = createEmptyDesktopData();
+  disk.ledger.accounts.push({ id: 'local', name: 'Lokal', startBalanceCents: 987 });
+  let state = null;
+  let ledger = null;
+  let budget = null;
+  let checkpointWrites = 0;
+  let failFinalCheckpoint = true;
+  let writes = 0;
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    if (operation === 'loadState') return disk;
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'loadSyncState') return state;
+    if (operation === 'saveSyncState') {
+      checkpointWrites++;
+      if (failFinalCheckpoint && checkpointWrites === 2) throw new Error('Checkpoint-Speicherfehler');
+      state = payload.state; return { saved: true };
+    }
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: true, repo: 'synthetic/private' };
+    if (operation === 'github' && payload.action === 'read') return payload.file === 'cashcount-data.json' ? ledger : budget;
+    if (operation === 'github' && payload.action === 'write') {
+      writes++;
+      const saved = { sha: `synthetic-sha-${writes}`, content: payload.content };
+      if (payload.file === 'cashcount-data.json') ledger = saved;
+      else budget = saved;
+      return { sha: saved.sha };
+    }
+    throw new Error(`Unexpected ${operation}`);
+  } };
+  try {
+    const ui = fakeRoot();
+    const first = mountApp(ui.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const run = first.syncNow(); run.catch(() => {});
+    await choose(ui.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /Checkpoint-Speicherfehler/);
+    assert.equal(writes, 2);
+    assert.equal(state.ledgerSha, null);
+    assert.equal(JSON.parse(ledger.content).accounts[0].id, 'local');
+    failFinalCheckpoint = false;
+    const restarted = mountApp(fakeRoot().root);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await restarted.syncNow()).status, 'synced');
+    assert.equal(writes, 2);
+    assert.equal(state.ledgerSha, ledger.sha);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('failed recovery-marker save blocks remote write before push', async () => {
+  const disk = createEmptyDesktopData();
+  disk.ledger.accounts.push({ id: 'local', name: 'Lokal', startBalanceCents: 100 });
+  let writes = 0;
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    if (operation === 'loadState') return disk;
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'loadSyncState') return null;
+    if (operation === 'saveSyncState') throw new Error('Marker-Speicherfehler');
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: true, repo: 'synthetic/private' };
+    if (operation === 'github' && payload.action === 'read') return null;
+    if (operation === 'github' && payload.action === 'write') { writes++; throw new Error('unexpected write'); }
+    throw new Error(`Unexpected ${operation}`);
+  } };
+  try {
+    const ui = fakeRoot();
+    const app = mountApp(ui.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const run = app.syncNow(); run.catch(() => {});
+    await choose(ui.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /Marker-Speicherfehler/);
+    assert.equal(writes, 0);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('partial push with failed checkpoint save repairs the missing budget file after restart', async () => {
+  const disk = createEmptyDesktopData();
+  disk.ledger.accounts.push({ id: 'local', name: 'Lokal', startBalanceCents: 500 });
+  let state = null;
+  let ledger = null;
+  let budget = null;
+  let checkpointWrites = 0;
+  let failBudget = true;
+  let writes = 0;
+  globalThis.cashCountNative = { request: async (operation, payload) => {
+    if (operation === 'loadState') return disk;
+    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'loadSyncState') return state;
+    if (operation === 'saveSyncState') {
+      checkpointWrites++;
+      if (checkpointWrites === 2) throw new Error('Checkpoint-Speicherfehler');
+      state = payload.state; return { saved: true };
+    }
+    if (operation === 'github' && payload.action === 'getConfig') return { configured: true, repo: 'synthetic/private' };
+    if (operation === 'github' && payload.action === 'read') return payload.file === 'cashcount-data.json' ? ledger : budget;
+    if (operation === 'github' && payload.action === 'write') {
+      if (payload.file === 'cashcount-budget-desktop.json' && failBudget) throw new Error('Budget-Netzfehler');
+      writes++;
+      const saved = { sha: `synthetic-sha-${writes}`, content: payload.content };
+      if (payload.file === 'cashcount-data.json') ledger = saved;
+      else budget = saved;
+      return { sha: saved.sha };
+    }
+    throw new Error(`Unexpected ${operation}`);
+  } };
+  try {
+    const ui = fakeRoot();
+    const first = mountApp(ui.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const run = first.syncNow(); run.catch(() => {});
+    await choose(ui.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /Checkpoint-Speicherfehler/);
+    assert.equal(writes, 1);
+    assert.equal(budget, null);
+    assert.equal(state.ledgerSha, null);
+    failBudget = false;
+    const retryUi = fakeRoot();
+    const retry = mountApp(retryUi.root);
+    await new Promise(resolve => setImmediate(resolve));
+    const retryRun = retry.syncNow(); retryRun.catch(() => {});
+    await choose(retryUi.ids, 'Lokale Daten veröffentlichen');
+    assert.equal((await retryRun).status, 'synced');
+    assert.equal(writes, 2);
+    assert.ok(budget);
+    assert.equal(state.pendingBudget, undefined);
+  } finally { delete globalThis.cashCountNative; }
 });

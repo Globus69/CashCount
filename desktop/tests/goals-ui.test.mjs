@@ -41,6 +41,29 @@ test('Euro parser keeps exact cents and rejects unsafe values', () => {
   for (const value of ['1.20', '-1', '1,234', '90071992547410']) assert.throws(() => parseGoalEuro(value));
 });
 
+test('one euro annual plan shows the cent remainder and today excludes future funding', () => {
+  const originalDocument = globalThis.document;
+  globalThis.document = { createElement: tag => new Node(tag) };
+  try {
+    const app = fixture();
+    const next = structuredClone(app.data);
+    next.ledger.accounts[0].startBalanceCents = 0;
+    next.ledger.categories.push({ id: 'income', name: 'Einnahme', type: 'income' });
+    next.ledger.transactions.push({ id: 'future', date: '2026-12-20', type: 'income',
+      amountCents: 10_000, accountId: 'bank', categoryId: 'income' });
+    next.goals.push({ id: 'goal', name: 'Jahresziel', targetCents: 100,
+      monthlyContributionCents: 8, assignments: [] });
+    next.envelopes.settings = { fundingAccountIds: ['bank'], overdraft: 'reject' };
+    next.envelopes.buckets.push({ id: 'bucket', name: 'Rücklage', categoryIds: ['insurance'], goalId: 'goal' });
+    next.envelopes.allocations.push({ id: 'allocation', month: '2026-12', bucketId: 'bucket', amountCents: 100 });
+    const ctx = { ...app.ctx, today: () => '2026-12-09', getData: () => structuredClone(next) };
+    mount(app.container, ctx);
+    assert.match(app.container.textContent, /Centrest in der 12\. Planrate0,04 € zusätzlich; 12\. Rate 0,12 €/);
+    assert.match(app.container.textContent, /zum 2026-12-09/);
+    assert.match(app.container.textContent, /Durch Umschlag für dieses Ziel nachgewiesen0,00 €/);
+  } finally { globalThis.document = originalDocument; }
+});
+
 test('goal CRUD, virtual correction, archive and cleanup preserve ledger', async () => {
   const originalDocument = globalThis.document;
   globalThis.document = { createElement: tag => new Node(tag) };

@@ -16,10 +16,12 @@ let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let writer = NativeStore(directory: folder)
 try writer.save(payload["data"] as! [String: Any])
 try writer.saveSyncState(payload["checkpoint"] as! [String: Any], repo: "synthetic/repo")
+try writer.saveSyncState(payload["secondCheckpoint"] as! [String: Any], repo: "second/repo")
 let reader = NativeStore(directory: folder)
 let loaded: [String: Any] = [
     "data": (try reader.load()).map { $0 as Any } ?? NSNull(),
     "checkpoint": (try reader.loadSyncState(repo: "synthetic/repo")).map { $0 as Any } ?? NSNull(),
+    "secondRepo": (try reader.loadSyncState(repo: "second/repo")).map { $0 as Any } ?? NSNull(),
     "otherRepo": (try reader.loadSyncState(repo: "other/repo")).map { $0 as Any } ?? NSNull()
 ]
 let result = try JSONSerialization.data(withJSONObject: loaded, options: [.sortedKeys])
@@ -73,6 +75,8 @@ test('native Save/Load keeps the real pendingBudget boolean for a Core retry aft
     assert.equal(partial.error.code, 'GITHUB_NETWORK');
     assert.equal(partial.checkpoint.pendingBudget, true);
     assert.equal(t.files.has(BUDGET_FILE), false);
+    const secondCheckpoint = { ...partial.checkpoint, ledgerSha: 'b'.repeat(40), budgetSha: 'c'.repeat(40) };
+    delete secondCheckpoint.pendingBudget;
 
     const source = join(temporary, 'main.swift');
     const binary = join(temporary, 'native-checkpoint');
@@ -80,17 +84,18 @@ test('native Save/Load keeps the real pendingBudget boolean for a Core retry aft
     const compiled = spawnSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(temporary, 'ModuleCache'), resolve('desktop/native/Storage.swift'), source, '-o', binary], { encoding: 'utf8' });
     assert.equal(compiled.status, 0, compiled.stderr || compiled.error?.message);
     const saved = spawnSync(binary, [join(temporary, 'state')], {
-      input: JSON.stringify({ data: local, checkpoint: partial.checkpoint }), encoding: 'utf8',
+      input: JSON.stringify({ data: local, checkpoint: partial.checkpoint, secondCheckpoint }), encoding: 'utf8',
     });
     assert.equal(saved.status, 0, saved.stderr || saved.error?.message);
     const persisted = JSON.parse(await readFile(join(temporary, 'state', 'sync-state.json'), 'utf8'));
     assert.equal(persisted.version, 1);
-    assert.equal(persisted.repo, 'synthetic/repo');
-    assert.equal(persisted.pendingBudget, true);
-    assert.equal(persisted.budgetHash, partial.checkpoint.budgetHash);
+    assert.deepEqual(persisted.repos['synthetic/repo'], partial.checkpoint);
+    assert.deepEqual(persisted.repos['second/repo'], secondCheckpoint);
+    assert.equal(persisted.repos['synthetic/repo'].pendingBudget, true);
     const loaded = JSON.parse(saved.stdout);
     assert.deepEqual(loaded.data, local);
     assert.equal(loaded.otherRepo, null);
+    assert.deepEqual(loaded.secondRepo, secondCheckpoint);
     assert.equal(loaded.checkpoint.pendingBudget, true);
     assert.equal(typeof loaded.checkpoint.pendingBudget, 'boolean');
     assert.deepEqual(loaded.checkpoint, partial.checkpoint);

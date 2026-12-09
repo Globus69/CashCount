@@ -114,6 +114,11 @@ export function mountApp(root = document) {
   let renderId = 0;
   let checkpoint = null;
   let checkpointRepo = null;
+  // A durable marker is written before an operation can change either side.
+  // After a crash it forces a fresh remote inspection instead of reusing an
+  // old root/checkpoint pair as a write base.
+  const recoveryMarker = { ledgerSha: null, budgetSha: null, ledgerHash: null, budgetHash: null, budgetRevision: 0 };
+  const isRecoveryMarker = state => state && Object.keys(recoveryMarker).every(key => state[key] === recoveryMarker[key]);
   const syncClient = createSyncClient({
     readFile: file => nativeRequest('github', { action: 'read', file }),
     writeFile: (file, content, expectedSha) => nativeRequest('github', { action: 'write', file, content, expectedSha }),
@@ -123,7 +128,7 @@ export function mountApp(root = document) {
     if (!config?.configured || typeof config.repo !== 'string') throw new Error('Bitte zuerst die private GitHub-Verbindung konfigurieren.');
     if (config.repo === checkpointRepo) return;
     const loaded = await nativeRequest('loadSyncState', null);
-    checkpoint = loaded === null ? null : { version: 1, ...loaded };
+    checkpoint = loaded === null || isRecoveryMarker(loaded) ? null : { version: 1, ...loaded };
     checkpointRepo = config.repo;
   }
   async function persistCheckpoint(next) {
@@ -138,6 +143,10 @@ export function mountApp(root = document) {
     const result = await nativeRequest('saveSyncState', { state });
     if (result?.saved !== true) throw new Error('Sync-Checkpoint wurde nicht gespeichert. Bitte erneut prüfen.');
     checkpoint = { version: 1, ...state };
+  }
+  async function markRecoveryRequired() {
+    await persistCheckpoint(recoveryMarker);
+    checkpoint = null;
   }
 
   function setStatus(message, kind = 'ready') {
@@ -226,7 +235,7 @@ export function mountApp(root = document) {
     const inspected = await syncClient.inspect(local, checkpoint);
     if (inspected.status === 'invalid') throw new Error(inspected.error?.message || 'Remote-Daten sind ungültig.');
     if (emptyLocal && !inspected.remote) throw new Error('Weder lokale Daten noch ein Remote-Ledger vorhanden. Bitte zuerst ein Backup importieren.');
-    if (inspected.status === 'ready' && !inspected.localChanged && !inspected.remoteChanged) {
+    if (inspected.status === 'ready' && !inspected.localChanged && !inspected.remoteChanged && inspected.checkpoint.budgetSha !== null) {
       await persistCheckpoint(inspected.checkpoint);
       return { status: 'synced', message: 'Bereits synchron.' };
     }
@@ -248,16 +257,14 @@ export function mountApp(root = document) {
     if (choice === 'remote') {
       const pulled = await syncClient.pull(local, checkpoint, { resolution: 'useRemote' });
       if (pulled.status !== 'pulled') throw new Error(pulled.error?.message || 'Remote-Daten konnten nicht übernommen werden.');
+      await markRecoveryRequired();
       await save(pulled.data, { reason: 'import', createBackup: true, allowReplace: true });
       await persistCheckpoint(pulled.checkpoint);
       return { status: 'synced', message: 'Remote-Daten übernommen und lokal gespeichert.' };
     }
-    let pushCheckpoint = inspected.checkpoint;
-    if (inspected.status === 'conflict') {
-      const rebased = await syncClient.inspect(local, null);
-      if (rebased.status === 'invalid') throw new Error(rebased.error?.message || 'Remote-Daten sind ungültig.');
-      pushCheckpoint = rebased.checkpoint;
-    }
+    await markRecoveryRequired();
+    const pushCheckpoint = inspected.checkpoint.budgetSha === null
+      ? { ...inspected.checkpoint, budgetHash: null } : inspected.checkpoint;
     const pushed = await syncClient.push(local, pushCheckpoint, { confirmed: true, resolution: 'useLocal' });
     if (pushed.status === 'partial') {
       await persistCheckpoint(pushed.checkpoint);

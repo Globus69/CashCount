@@ -15,6 +15,66 @@ test('annual cost is exactly twelve planned cent installments', () => {
   const odd = annualCostSchedule(10_001, '2027-01');
   assert.equal(odd.reduce((sum, row) => sum + row.plannedCents, 0), 10_001);
   assert.equal(odd.at(-1).plannedCents, 838);
+  assert.deepEqual(annualCostSchedule(100, '2026-12').map(row => row.plannedCents),
+    [...Array(11).fill(8), 12]);
+});
+
+test('explicit local day separates real coverage and payments from the monthly plan', () => {
+  const raw = createEmptyDesktopData();
+  raw.ledger.accounts.push({ id: 'bank', name: 'Synthetische Bank', startBalanceCents: 0 });
+  raw.ledger.categories.push({ id: 'income', name: 'Einnahme', type: 'income' },
+    { id: 'cost', name: 'Kosten', type: 'expense' });
+  raw.goals.push({ id: 'goal', name: 'Jahresziel', targetCents: 8_000,
+    monthlyContributionCents: 666, dueDate: '2027-01-31' });
+  raw.envelopes.settings = { fundingAccountIds: ['bank'], overdraft: 'reject' };
+  raw.envelopes.buckets.push({ id: 'bucket', name: 'Rücklage', categoryIds: ['cost'], goalId: 'goal' });
+  raw.envelopes.allocations.push({ id: 'allocation', month: '2026-12', bucketId: 'bucket', amountCents: 8_000 });
+  raw.ledger.transactions.push({ id: 'future-income', date: '2026-12-20', type: 'income',
+    amountCents: 10_000, accountId: 'bank', categoryId: 'income' });
+  const snapshot = normalizeDesktopData(raw);
+  const before = structuredClone(snapshot);
+  const today = summarizeDesktopGoals(snapshot, { asOfMonth: '2026-12', asOfDate: '2026-12-09' });
+  const monthEnd = summarizeDesktopGoals(snapshot, { asOfMonth: '2026-12' });
+  assert.equal(today.items[0].financedCents, 0);
+  assert.equal(today.items[0].fundingStatus, 'ungedeckt');
+  assert.equal(monthEnd.items[0].financedCents, 8_000);
+  assert.equal(monthEnd.items[0].fundingStatus, 'gedeckt');
+  assert.equal(today.items[0].monthlyRateCents, monthEnd.items[0].monthlyRateCents);
+  assert.deepEqual(snapshot, before);
+
+  raw.ledger.accounts[0].startBalanceCents = 10_000;
+  raw.ledger.transactions = [{ id: 'future-expense', date: '2026-12-20', type: 'expense',
+    amountCents: 9_000, accountId: 'bank', categoryId: 'cost', purposeId: 'goal' }];
+  const expenseSnapshot = normalizeDesktopData(raw);
+  const beforeExpense = summarizeDesktopGoals(expenseSnapshot, { asOfMonth: '2026-12', asOfDate: '2026-12-09' });
+  const onExpense = summarizeDesktopGoals(expenseSnapshot, { asOfMonth: '2026-12', asOfDate: '2026-12-20' });
+  assert.equal(beforeExpense.items[0].paidCents, 0);
+  assert.equal(beforeExpense.items[0].financedCents, 8_000);
+  assert.equal(onExpense.items[0].paidCents, 9_000);
+  assert.equal(onExpense.items[0].financedCents, 0);
+  assert.throws(() => summarizeDesktopGoals(expenseSnapshot,
+    { asOfMonth: '2026-12', asOfDate: '2026-12-32' }), /real calendar day/);
+});
+
+test('local day cutoff includes the day itself across month and leap-day boundaries', () => {
+  const raw = createEmptyDesktopData();
+  raw.ledger.accounts.push({ id: 'bank', name: 'Synthetische Bank', startBalanceCents: 2_000 });
+  raw.ledger.categories.push({ id: 'cost', name: 'Kosten', type: 'expense' });
+  raw.goals.push({ id: 'goal', name: 'Jahresziel', targetCents: 1_000,
+    monthlyContributionCents: 83, assignments: [] });
+  raw.ledger.transactions.push(
+    { id: 'leap', date: '2024-02-29', type: 'expense', amountCents: 200,
+      accountId: 'bank', categoryId: 'cost', purposeId: 'goal' },
+    { id: 'march', date: '2024-03-01', type: 'expense', amountCents: 300,
+      accountId: 'bank', categoryId: 'cost', purposeId: 'goal' });
+  const snapshot = normalizeDesktopData(raw);
+  const paid = (asOfMonth, asOfDate) => summarizeDesktopGoals(snapshot, { asOfMonth, asOfDate }).items[0].paidCents;
+  assert.equal(paid('2024-02', '2024-02-28'), 0);
+  assert.equal(paid('2024-02', '2024-02-29'), 200);
+  assert.equal(paid('2024-03', '2024-03-01'), 500);
+  assert.equal(paid('2024-02', '2024-03-01'), 200);
+  assert.equal(summarizeDesktopGoals(snapshot, { asOfMonth: '2024-02' }).items[0].paidCents, 200);
+  assert.throws(() => paid('2024-02', '2024-02-30'), /real calendar day/);
 });
 
 test('six months to due date and cent remainder in last month', () => {

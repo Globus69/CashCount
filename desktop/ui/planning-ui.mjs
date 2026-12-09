@@ -122,15 +122,22 @@ export function createPlanningController(ctx) {
       });
       scenario = null;
     },
-    async linkActual(eventId, actualId) {
+    async linkActual(eventId, actualId, amountRaw) {
       const current = data();
       const event = current.plans.events.find(e => e.id === eventId);
       if (!event) throw new Error('Planposten nicht gefunden.');
       if (current.plans.links.some(link => link.eventId === eventId)) throw new Error('Planposten bereits abgeglichen. Zuerst Zuordnung entfernen.');
       if (current.plans.links.some(link => targetId(link) === actualId)) throw new Error('Buchung oder Transfer bereits zugeordnet.');
-      if (!actuals(current, event).some(row => row.id === actualId)) throw new Error('Buchung oder Transfer passt nicht zu Art und Konten.');
+      const actual = actuals(current, event).find(row => row.id === actualId);
+      if (!actual) throw new Error('Buchung oder Transfer passt nicht zu Art und Konten.');
+      const amountCents = amountRaw === undefined ? undefined : parseEuroCents(amountRaw);
+      if (amountCents !== undefined && amountCents > event.amountCents)
+        throw new Error(`Teilbetrag übersteigt den offenen Planbetrag von ${euro(event.amountCents)}.`);
+      if (amountCents !== undefined && amountCents > actual.amountCents)
+        throw new Error(`Teilbetrag übersteigt die verfügbare Buchung von ${euro(actual.amountCents)}.`);
       await write(next => next.plans.links.push({ id: newId(), eventId,
-        ...(event.type === 'transfer' ? { transferId: actualId } : { transactionId: actualId }) }));
+        ...(event.type === 'transfer' ? { transferId: actualId } : { transactionId: actualId }),
+        ...(amountCents === undefined ? {} : { amountCents }) }));
     },
     async unlinkActual(eventId) {
       await write(next => { next.plans.links = next.plans.links.filter(link => link.eventId !== eventId); });
@@ -169,6 +176,7 @@ export function mount(container, ctx) {
   let scenarioAmount = '';
   let scenarioDate = '';
   let draft = null;
+  const linkDrafts = new Map();
   let alive = true;
   const run = async action => {
     try { await action(); formError = ''; ctx.notify('Planung gespeichert.'); render(); }
@@ -268,7 +276,9 @@ export function mount(container, ctx) {
       remove.setAttribute('aria-label', `Planposten entfernen: ${actionName}`); item.append(remove);
       const link = data.plans.links.find(l => l.eventId === event.id);
       if (link) {
-        item.append(el('span', ` Ist-Abgleich: ${targetId(link)}`));
+        const booked = [...data.ledger.transactions, ...data.ledger.transfers].find(row => row.id === targetId(link));
+        const matched = link.amountCents ?? booked?.amountCents ?? 0;
+        item.append(el('span', ` Ist-Abgleich: ${targetId(link)} · zugeordnet ${euro(matched)} · offen ${euro(Math.max(0, event.amountCents - matched))}`));
         const issue = linkIssue(data, event, link); if (issue) item.append(el('strong', issue, 'form-error'));
         const unlink = button('Abgleich entfernen', () => run(() => controller.unlinkActual(event.id)));
         unlink.setAttribute('aria-label', `Ist-Abgleich entfernen: ${actionName}`); item.append(unlink);
@@ -276,11 +286,26 @@ export function mount(container, ctx) {
         const used = new Set(data.plans.links.map(targetId));
         const options = [['', 'Gebuchte Buchung / Transfer wählen'], ...actuals(data, event).filter(a => !used.has(a.id))
           .map(a => [a.id, `${a.date} · ${euro(a.amountCents)} · ${a.id}`])];
-        const choice = select(options);
+        const saved = linkDrafts.get(event.id) ?? { actualId: '', amount: '' };
+        const choice = select(options, saved.actualId);
         choice.setAttribute('aria-label', `Ist-Buchung für ${event.date} ${event.note ?? ''}`);
-        const linkButton = button('Mit Ist abgleichen', () => run(() => controller.linkActual(event.id, choice.value)));
+        const partial = field(item, 'Teilbetrag in Euro', input('text', saved.amount));
+        partial.inputMode = 'decimal';
+        partial.setAttribute('aria-label', `Teilbetrag in Euro für ${actionName}`);
+        const rememberLink = () => linkDrafts.set(event.id, { actualId: choice.value, amount: partial.value });
+        for (const control of [choice, partial]) {
+          control.addEventListener('input', rememberLink);
+          control.addEventListener('change', rememberLink);
+        }
+        const linkButton = button('Mit Ist abgleichen', () => run(async () => {
+          rememberLink();
+          await controller.linkActual(event.id, choice.value, partial.value);
+          linkDrafts.delete(event.id);
+        }));
         linkButton.setAttribute('aria-label', `Mit Ist abgleichen: ${actionName}`);
-        item.append(choice, linkButton);
+        const cancel = button('Abgleich abbrechen', () => { linkDrafts.delete(event.id); formError = ''; render(); });
+        cancel.setAttribute('aria-label', `Ist-Abgleich abbrechen: ${actionName}`);
+        item.append(choice, linkButton, cancel);
       }
       planList.append(item);
     }
