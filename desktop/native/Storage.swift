@@ -426,6 +426,7 @@ final class NativeStore {
 
     private static func validateJournal(_ journal: [String: Any]) throws {
         let required: Set<String> = ["version", "base", "ledgerHash", "budgetHash", "candidate", "writesLedger"]
+        let candidateRequired: Set<String> = ["budget", "plans", "goals", "envelopes", "refunds"]
         guard required.isSubset(of: Set(journal.keys)),
               Set(journal.keys).subtracting(required).isSubset(of: ["confirmedLedgerSha", "confirmedBudgetSha"]),
               let version = journal["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
@@ -434,9 +435,11 @@ final class NativeStore {
               let ledgerHash = journal["ledgerHash"] as? String, validHash(ledgerHash),
               let budgetHash = journal["budgetHash"] as? String, validHash(budgetHash),
               let writesLedger = journal["writesLedger"] as? NSNumber, CFGetTypeID(writesLedger) == CFBooleanGetTypeID(),
-              Set(candidate.keys) == ["budget", "plans", "goals", "envelopes", "refunds"],
+              candidateRequired.isSubset(of: Set(candidate.keys)),
+              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations"]),
               candidate["budget"] is [String: Any], candidate["plans"] is [String: Any],
-              candidate["goals"] is [Any], candidate["envelopes"] is [String: Any], candidate["refunds"] is [Any] else {
+              candidate["goals"] is [Any], candidate["envelopes"] is [String: Any], candidate["refunds"] is [Any],
+              (candidate["annotations"] == nil || candidate["annotations"] is [Any]) else {
             throw NativeError.invalid("Ungültiges Sync-Journal")
         }
         try validateSyncState(base.merging(["repo": "journal/validation"]) { current, _ in current })
@@ -512,6 +515,14 @@ final class NativeStore {
             guard let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw bad() }
             return text
         }
+        func trimmed(_ value: Any?, max: Int? = nil) throws -> String {
+            guard let text = value as? String,
+                  !text.isEmpty,
+                  text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.hasPrefix("\u{FEFF}"), !text.hasSuffix("\u{FEFF}") else { throw bad() }
+            if let max, text.utf16.count > max { throw bad() }
+            return text
+        }
         func optional(_ value: Any?, _ check: (Any?) throws -> Void) throws {
             if value != nil && !(value is NSNull) { try check(value) }
         }
@@ -576,6 +587,33 @@ final class NativeStore {
         if !(envelopes["settings"] is NSNull) { let r = try object(envelopes["settings"],["fundingAccountIds","overdraft"]); let ids = try array(r["fundingAccountIds"]).map { try string($0) }; guard !ids.isEmpty, Set(ids).count == ids.count, let overdraft = r["overdraft"] as? String, ["reject","allowNegative"].contains(overdraft) else { throw bad() } }
         for raw in allocations { let r = try object(raw,["id","month","bucketId","amountCents"]); _ = try string(r["id"]); try calendar(r["month"],monthOnly:true); _ = try string(r["bucketId"]); try cents(r["amountCents"]) }
         for raw in refunds { let r = try object(raw,["id","expenseTransactionId","refundTransactionId","amountCents"]); _ = try string(r["id"]); _ = try string(r["expenseTransactionId"]); _ = try string(r["refundTransactionId"]); try cents(r["amountCents"],positive:true) }
+        if let rawAnnotations = root["annotations"] {
+            let annotations = try array(rawAnnotations)
+            var seenTransactions = Set<String>()
+            for raw in annotations {
+                let r = try object(raw, ["transactionId", "costType", "scope", "merchant", "location", "tags", "note"])
+                let transactionId = try trimmed(r["transactionId"])
+                guard seenTransactions.insert(transactionId).inserted else { throw bad() }
+                try optional(r["costType"]) {
+                    guard let value = $0 as? String, ["fixed", "variable", "one_off"].contains(value) else { throw bad() }
+                }
+                try optional(r["scope"]) {
+                    guard let value = $0 as? String, ["private", "business"].contains(value) else { throw bad() }
+                }
+                try optional(r["merchant"]) { _ = try trimmed($0, max: 120) }
+                try optional(r["location"]) { _ = try trimmed($0, max: 120) }
+                try optional(r["note"]) { _ = try trimmed($0, max: 500) }
+                if let rawTags = r["tags"] {
+                    let tags = try array(rawTags)
+                    guard tags.count <= 20 else { throw bad() }
+                    var seenTags = Set<String>()
+                    for rawTag in tags {
+                        let tag = try trimmed(rawTag, max: 40)
+                        guard seenTags.insert(tag.lowercased()).inserted else { throw bad() }
+                    }
+                }
+            }
+        }
     }
 
     private func readSyncRepos() throws -> [String: [String: Any]] {
