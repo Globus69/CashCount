@@ -131,9 +131,14 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.match(f.view.textContent, /Gesamt: 677,50/);
     const actualChoice = find(f.view, 'select', node => node.attributes['aria-label']?.startsWith('Ist-Buchung'));
     assert.ok(actualChoice); actualChoice.value = IDs.expense;
+    const matchedAmount = requireField(f.view, 'Teilbetrag in Euro');
+    matchedAmount.value = '5,00';
+    await matchedAmount.fire('input');
     await click(f.view, 'Mit Ist abgleichen');
     assert.equal(f.app.store.getData().plans.links[0].transactionId, IDs.expense);
-    assert.match(f.view.textContent, /Gesamt: 690,00/);
+    assert.equal(f.app.store.getData().plans.links[0].amountCents, 500);
+    assert.match(f.view.textContent, /Ist-Abgleich: synthetic-expense · zugeordnet 5,00 € · offen 7,50 €/);
+    assert.match(f.view.textContent, /Gesamt: 682,50/);
     const beforeScenario = f.app.store.getData();
     const saves = f.calls.filter(call => call.operation === 'saveState').length;
     requireField(f.view, 'Plan- oder Regeltermin').value = beforeScenario.plans.events[0].id;
@@ -147,7 +152,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.doesNotMatch(f.view.textContent, /Nur Vorschau:/);
     await click(f.view, '90 Tage');
     assert.match(f.view.textContent, /Fälligkeitskalender · 90 Tage/);
-    assert.match(f.view.textContent, /Gesamt: 690,00/);
+    assert.match(f.view.textContent, /Gesamt: 682,50/);
 
     await f.navigate('Umschläge');
     requireField(f.view, 'Synthetische Bank').checked = true;

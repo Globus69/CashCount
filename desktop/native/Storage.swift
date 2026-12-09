@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 enum NativeError: Error {
     case invalid(String)
@@ -183,6 +184,7 @@ final class NativeStore {
     var stateURL: URL { directory.appendingPathComponent("desktop-state.json") }
     var configURL: URL { directory.appendingPathComponent("account-config.json") }
     var syncURL: URL { directory.appendingPathComponent("sync-state.json") }
+    var syncJournalURL: URL { directory.appendingPathComponent("sync-journal.json") }
 
     init(directory: URL? = nil) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -301,6 +303,265 @@ final class NativeStore {
         let bytes = try JSONSerialization.data(withJSONObject: ["version": 1, "repos": repos], options: [.sortedKeys])
         guard bytes.count <= NativeJSON.maximumBytes else { throw NativeError.invalid("Sync-Checkpoints zu groß") }
         try Self.atomicWrite(bytes, to: syncURL)
+    }
+
+    func loadSyncJournal(repo: String) throws -> [String: Any]? {
+        try Self.validateSyncRepo(repo)
+        return try readSyncJournals()[repo]
+    }
+
+    func beginSyncJournal(_ journal: [String: Any], repo: String) throws {
+        try Self.validateSyncRepo(repo)
+        try Self.validateJournal(journal)
+        var journals = try readSyncJournals()
+        guard journals[repo] == nil else { throw NativeError.invalid("Offenes Sync-Journal vorhanden") }
+        journals[repo] = journal
+        try writeSyncJournals(journals)
+    }
+
+    func confirmSyncJournal(file: String, sha: String, repo: String) throws {
+        try Self.validateSyncRepo(repo)
+        guard ["ledger", "budget"].contains(file), Self.validGitSha(sha) else { throw NativeError.invalid("Ungültige Journal-Bestätigung") }
+        var journals = try readSyncJournals()
+        guard var entry = journals[repo] else { throw NativeError.invalid("Sync-Journal fehlt") }
+        let key = file == "ledger" ? "confirmedLedgerSha" : "confirmedBudgetSha"
+        guard entry[key] == nil else { throw NativeError.invalid("Journal-Schreibvorgang bereits bestätigt") }
+        if file == "budget" && entry["confirmedLedgerSha"] == nil && (entry["writesLedger"] as? Bool == true) {
+            throw NativeError.invalid("Ledger-Bestätigung fehlt")
+        }
+        entry[key] = sha
+        try Self.validateJournal(entry)
+        journals[repo] = entry
+        try writeSyncJournals(journals)
+    }
+
+    func clearSyncJournal(repo: String) throws {
+        try Self.validateSyncRepo(repo)
+        var journals = try readSyncJournals()
+        guard let journal = journals[repo], let checkpoint = try readSyncRepos()[repo],
+              checkpoint["pendingBudget"] as? Bool != true,
+              let confirmedBudget = journal["confirmedBudgetSha"] as? String,
+              checkpoint["budgetSha"] as? String == confirmedBudget,
+              checkpoint["budgetHash"] as? String == journal["budgetHash"] as? String,
+              checkpoint["ledgerHash"] as? String == journal["ledgerHash"] as? String,
+              let base = journal["base"] as? [String: Any],
+              let baseRevision = base["budgetRevision"] as? Int,
+              checkpoint["budgetRevision"] as? Int == baseRevision + 1 else {
+            throw NativeError.invalid("Finaler Sync-Checkpoint für Journalabschluss fehlt")
+        }
+        let expectedLedger = journal["confirmedLedgerSha"] ?? base["ledgerSha"] ?? NSNull()
+        guard Self.sameNullableString(checkpoint["ledgerSha"], expectedLedger),
+              (journal["writesLedger"] as? Bool != true || journal["confirmedLedgerSha"] != nil) else {
+            throw NativeError.invalid("Ledger-Bestätigung passt nicht zum finalen Checkpoint")
+        }
+        journals.removeValue(forKey: repo)
+        try writeSyncJournals(journals)
+    }
+
+    /// Verwirft ein Journal ohne bestätigten Remote-Write. Lokale Buchungen und Checkpoints bleiben unberührt.
+    func discardSyncJournal(repo: String) throws {
+        try Self.validateSyncRepo(repo)
+        var journals = try readSyncJournals()
+        guard let journal = journals[repo] else { throw NativeError.invalid("Sync-Journal fehlt") }
+        guard journal["confirmedLedgerSha"] == nil, journal["confirmedBudgetSha"] == nil else {
+            throw NativeError.invalid("Sync-Journal mit bestätigtem Remote-Write darf nicht verworfen werden")
+        }
+        journals.removeValue(forKey: repo)
+        try writeSyncJournals(journals)
+    }
+
+    private static func sameNullableString(_ left: Any?, _ right: Any?) -> Bool {
+        if left is NSNull && right is NSNull { return true }
+        return (left as? String) != nil && (left as? String) == (right as? String)
+    }
+
+    private func readSyncJournals() throws -> [String: [String: Any]] {
+        var metadata = stat()
+        if lstat(syncJournalURL.path, &metadata) == 0 && (metadata.st_mode & 0o077) != 0 {
+            throw NativeError.io("Unsichere Sync-Journal-Rechte")
+        }
+        guard let bytes = try read(syncJournalURL) else { return [:] }
+        let object = try JSONSerialization.jsonObject(with: bytes)
+        guard let root = object as? [String: Any], Set(root.keys) == ["version", "repos"],
+              let version = root["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
+              let raw = root["repos"] as? [String: Any] else { throw NativeError.invalid("Ungültige Sync-Journal-Version") }
+        var result: [String: [String: Any]] = [:]
+        for (repo, value) in raw {
+            try Self.validateSyncRepo(repo)
+            guard let entry = value as? [String: Any] else { throw NativeError.invalid("Ungültiges Sync-Journal") }
+            try Self.validateJournal(entry)
+            result[repo] = entry
+        }
+        return result
+    }
+
+    private func writeSyncJournals(_ journals: [String: [String: Any]]) throws {
+        let bytes = try JSONSerialization.data(withJSONObject: ["version": 1, "repos": journals], options: [.sortedKeys])
+        guard bytes.count <= NativeJSON.maximumBytes else { throw NativeError.invalid("Sync-Journal zu groß") }
+        try prepareDirectory()
+        try Self.atomicWrite(bytes, to: syncJournalURL)
+    }
+
+    private static func validGitSha(_ value: String) -> Bool {
+        value.range(of: "^[a-fA-F0-9]{40}$", options: .regularExpression) != nil
+    }
+
+    private static func validHash(_ value: String) -> Bool {
+        value.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil
+    }
+
+    private static func validateJournal(_ journal: [String: Any]) throws {
+        let required: Set<String> = ["version", "base", "ledgerHash", "budgetHash", "candidate", "writesLedger"]
+        guard required.isSubset(of: Set(journal.keys)),
+              Set(journal.keys).subtracting(required).isSubset(of: ["confirmedLedgerSha", "confirmedBudgetSha"]),
+              let version = journal["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
+              let base = journal["base"] as? [String: Any],
+              let candidate = journal["candidate"] as? [String: Any],
+              let ledgerHash = journal["ledgerHash"] as? String, validHash(ledgerHash),
+              let budgetHash = journal["budgetHash"] as? String, validHash(budgetHash),
+              let writesLedger = journal["writesLedger"] as? NSNumber, CFGetTypeID(writesLedger) == CFBooleanGetTypeID(),
+              Set(candidate.keys) == ["budget", "plans", "goals", "envelopes", "refunds"],
+              candidate["budget"] is [String: Any], candidate["plans"] is [String: Any],
+              candidate["goals"] is [Any], candidate["envelopes"] is [String: Any], candidate["refunds"] is [Any] else {
+            throw NativeError.invalid("Ungültiges Sync-Journal")
+        }
+        try validateSyncState(base.merging(["repo": "journal/validation"]) { current, _ in current })
+        guard base["version"] != nil, base["repo"] == nil, base["pendingBudget"] == nil,
+              (base["ledgerSha"] is NSNull || (base["ledgerSha"] as? String).map(validGitSha) == true),
+              (base["budgetSha"] is NSNull || (base["budgetSha"] as? String).map(validGitSha) == true),
+              (base["ledgerHash"] is NSNull || (base["ledgerHash"] as? String).map(validHash) == true),
+              (base["budgetHash"] is NSNull || (base["budgetHash"] as? String).map(validHash) == true),
+              (journal["confirmedLedgerSha"] == nil || (journal["confirmedLedgerSha"] as? String).map(validGitSha) == true),
+              (journal["confirmedBudgetSha"] == nil || (journal["confirmedBudgetSha"] as? String).map(validGitSha) == true),
+              (writesLedger.boolValue || journal["confirmedLedgerSha"] == nil),
+              (!writesLedger.boolValue || journal["confirmedBudgetSha"] == nil || journal["confirmedLedgerSha"] != nil) else {
+            throw NativeError.invalid("Ungültiges Sync-Journal")
+        }
+        try validateJournalSecrets(candidate)
+        try validateBudgetCandidate(candidate)
+        guard try canonicalHash(candidate) == budgetHash else {
+            throw NativeError.invalid("Budgethash passt nicht zum Journal-Kandidaten")
+        }
+    }
+
+    private static func validateJournalSecrets(_ value: Any, depth: Int = 0) throws {
+        guard depth <= 40 else { throw NativeError.invalid("Sync-Journal zu tief verschachtelt") }
+        if let object = value as? [String: Any] {
+            for (key, child) in object {
+                let name = key.lowercased().filter { $0.isLetter || $0.isNumber }
+                guard !["token", "password", "passwd", "secret", "credential", "apikey", "accesskey", "authorization", "privatekey"].contains(where: name.contains),
+                      !["__proto__", "constructor", "prototype"].contains(key) else {
+                    throw NativeError.invalid("Geheimfeld im Sync-Journal")
+                }
+                try validateJournalSecrets(child, depth: depth + 1)
+            }
+        } else if let list = value as? [Any] {
+            for item in list { try validateJournalSecrets(item, depth: depth + 1) }
+        }
+    }
+
+    // Matches core/sync.mjs stable(): recursive UTF-16 key ordering and JSON.stringify
+    // scalar spelling. Budget amounts and revisions are safe integers by schema.
+    private static func canonicalHash(_ value: Any) throws -> String {
+        func quote(_ string: String) throws -> String {
+            let bytes = try JSONSerialization.data(withJSONObject: string, options: [.fragmentsAllowed, .withoutEscapingSlashes])
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        func stable(_ value: Any) throws -> String {
+            if value is NSNull { return "null" }
+            if let object = value as? [String: Any] {
+                let keys = object.keys.sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
+                return "{" + (try keys.map { try quote($0) + ":" + stable(object[$0]!) }).joined(separator: ",") + "}"
+            }
+            if let list = value as? [Any] { return "[" + (try list.map(stable)).joined(separator: ",") + "]" }
+            if let string = value as? String { return try quote(string) }
+            if let number = value as? NSNumber {
+                if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+                guard number.doubleValue.isFinite, floor(number.doubleValue) == number.doubleValue,
+                      abs(number.doubleValue) <= 9_007_199_254_740_991 else { throw NativeError.invalid("Ungültige Zahl im Journal") }
+                return String(number.int64Value)
+            }
+            throw NativeError.invalid("Ungültiger JSON-Wert im Journal")
+        }
+        let bytes = Data(try stable(value).utf8)
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func validateBudgetCandidate(_ root: [String: Any]) throws {
+        func bad() -> NativeError { .invalid("Ungültige Desktop-Budgetstruktur") }
+        func object(_ value: Any?, _ allowed: Set<String>) throws -> [String: Any] {
+            guard let value = value as? [String: Any], Set(value.keys).isSubset(of: allowed) else { throw bad() }
+            return value
+        }
+        func array(_ value: Any?) throws -> [Any] { guard let rows = value as? [Any] else { throw bad() }; return rows }
+        func string(_ value: Any?) throws -> String {
+            guard let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw bad() }
+            return text
+        }
+        func optional(_ value: Any?, _ check: (Any?) throws -> Void) throws {
+            if value != nil && !(value is NSNull) { try check(value) }
+        }
+        func cents(_ value: Any?, positive: Bool = false) throws {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite,
+                  floor(n.doubleValue) == n.doubleValue, n.doubleValue >= (positive ? 1 : 0),
+                  n.doubleValue <= 9_007_199_254_740_991 else { throw bad() }
+        }
+        func bool(_ value: Any?) throws {
+            guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { throw bad() }
+        }
+        func calendar(_ value: Any?, monthOnly: Bool) throws {
+            let text = try string(value)
+            let pattern = monthOnly ? "^[0-9]{4}-(0[1-9]|1[0-2])$" : "^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])$"
+            guard text.range(of: pattern, options: .regularExpression) != nil else { throw bad() }
+            if !monthOnly {
+                let parts = text.split(separator: "-").compactMap { Int($0) }
+                guard parts.count == 3 else { throw bad() }
+                var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
+                let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+                guard let date, cal.component(.year, from: date) == parts[0], cal.component(.month, from: date) == parts[1], cal.component(.day, from: date) == parts[2] else { throw bad() }
+            }
+        }
+        func unique(_ rows: [Any], _ key: String) throws {
+            var seen = Set<String>()
+            for raw in rows { guard let row = raw as? [String: Any], let id = row[key] as? String, seen.insert(id).inserted else { throw bad() } }
+        }
+        func limits(_ value: Any?) throws {
+            let rows = try array(value); try unique(rows, "categoryId")
+            for raw in rows { let r = try object(raw, ["categoryId", "limitCents", "purposeId"]); _ = try string(r["categoryId"]); try cents(r["limitCents"]); try optional(r["purposeId"]) { _ = try string($0) } }
+        }
+        let budget = try object(root["budget"], ["months", "templates", "carryovers"])
+        let plans = try object(root["plans"], ["events", "links"])
+        let envelopes = try object(root["envelopes"], ["settings", "buckets", "allocations"])
+        let months = try array(budget["months"]), templates = try array(budget["templates"]), carryovers = try array(budget["carryovers"])
+        let goals = try array(root["goals"]), events = try array(plans["events"]), links = try array(plans["links"])
+        let buckets = try array(envelopes["buckets"]), allocations = try array(envelopes["allocations"]), refunds = try array(root["refunds"])
+        for (rows, key) in [(months,"month"),(templates,"id"),(carryovers,"month"),(goals,"id"),(events,"id"),(links,"id"),(buckets,"id"),(allocations,"id"),(refunds,"id")] { try unique(rows,key) }
+        for raw in months { let r = try object(raw,["month","limitCents","categoryLimits","templateId"]); try calendar(r["month"],monthOnly:true); try optional(r["limitCents"]) { try cents($0) }; try limits(r["categoryLimits"]); try optional(r["templateId"]) { _ = try string($0) } }
+        for raw in templates { let r = try object(raw,["id","name","limitCents","categoryLimits"]); _ = try string(r["id"]); _ = try string(r["name"]); try optional(r["limitCents"]) { try cents($0) }; try limits(r["categoryLimits"]) }
+        for raw in carryovers { let r = try object(raw,["month","mode"]); try calendar(r["month"],monthOnly:true); guard let mode = r["mode"] as? String, ["off","positive","signed"].contains(mode) else { throw bad() } }
+        for raw in goals {
+            let r = try object(raw,["id","name","targetCents","monthlyContributionCents","dueDate","startMonth","categoryId","archived","purposeId","assignments"])
+            _ = try string(r["id"]); _ = try string(r["name"]); try cents(r["targetCents"]); try cents(r["monthlyContributionCents"])
+            try optional(r["dueDate"]) { try calendar($0,monthOnly:false) }; try optional(r["startMonth"]) { try calendar($0,monthOnly:true) }
+            for key in ["categoryId","purposeId"] { try optional(r[key]) { _ = try string($0) } }
+            if let archived = r["archived"] { try bool(archived) }
+            if let assignments = r["assignments"] { let rows = try array(assignments); try unique(rows,"id"); for raw in rows { let a = try object(raw,["id","month","assignedCents"]); _ = try string(a["id"]); try calendar(a["month"],monthOnly:true); try cents(a["assignedCents"]) } }
+        }
+        for raw in events {
+            let r = try object(raw,["id","date","amountCents","type","accountId","fromAccountId","toAccountId","categoryId","goalId","purposeId","recurringId","occurrenceDate","note"])
+            _ = try string(r["id"]); try calendar(r["date"],monthOnly:false); try cents(r["amountCents"],positive:true)
+            guard let type = r["type"] as? String, ["expense","income","transfer"].contains(type) else { throw bad() }
+            if type == "transfer" { let from = try string(r["fromAccountId"]), to = try string(r["toAccountId"]); guard from != to, r["accountId"] == nil || r["accountId"] is NSNull, r["categoryId"] == nil || r["categoryId"] is NSNull else { throw bad() } }
+            else { _ = try string(r["accountId"]); _ = try string(r["categoryId"]); guard r["fromAccountId"] == nil || r["fromAccountId"] is NSNull, r["toAccountId"] == nil || r["toAccountId"] is NSNull else { throw bad() } }
+            for key in ["goalId","purposeId","recurringId"] { try optional(r[key]) { _ = try string($0) } }
+            try optional(r["occurrenceDate"]) { try calendar($0,monthOnly:false) }
+            if let note = r["note"], !(note is String) { throw bad() }
+        }
+        for raw in links { let r = try object(raw,["id","eventId","transactionId","transferId","amountCents","occurrenceDate"]); _ = try string(r["id"]); _ = try string(r["eventId"]); let transaction = r["transactionId"] != nil && !(r["transactionId"] is NSNull), transfer = r["transferId"] != nil && !(r["transferId"] is NSNull); guard transaction != transfer else { throw bad() }; try optional(r["transactionId"]) { _ = try string($0) }; try optional(r["transferId"]) { _ = try string($0) }; try optional(r["amountCents"]) { try cents($0,positive:true) }; try optional(r["occurrenceDate"]) { try calendar($0,monthOnly:false) } }
+        for raw in buckets { let r = try object(raw,["id","name","categoryIds","goalId","archived"]); _ = try string(r["id"]); _ = try string(r["name"]); let ids = try array(r["categoryIds"]).map { try string($0) }; guard Set(ids).count == ids.count else { throw bad() }; try optional(r["goalId"]) { _ = try string($0) }; if let archived = r["archived"] { try bool(archived) } }
+        if !(envelopes["settings"] is NSNull) { let r = try object(envelopes["settings"],["fundingAccountIds","overdraft"]); let ids = try array(r["fundingAccountIds"]).map { try string($0) }; guard !ids.isEmpty, Set(ids).count == ids.count, let overdraft = r["overdraft"] as? String, ["reject","allowNegative"].contains(overdraft) else { throw bad() } }
+        for raw in allocations { let r = try object(raw,["id","month","bucketId","amountCents"]); _ = try string(r["id"]); try calendar(r["month"],monthOnly:true); _ = try string(r["bucketId"]); try cents(r["amountCents"]) }
+        for raw in refunds { let r = try object(raw,["id","expenseTransactionId","refundTransactionId","amountCents"]); _ = try string(r["id"]); _ = try string(r["expenseTransactionId"]); _ = try string(r["refundTransactionId"]); try cents(r["amountCents"],positive:true) }
     }
 
     private func readSyncRepos() throws -> [String: [String: Any]] {

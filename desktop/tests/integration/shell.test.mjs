@@ -23,6 +23,25 @@ function fakeRoot() {
   return { ids, root: { getElementById: id => ids.get(id), createElement: tag => new Element(tag) } };
 }
 
+function enableJournalBridge() {
+  const original = globalThis.cashCountNative.request;
+  let journal = null;
+  globalThis.cashCountNative.request = async (operation, payload) => {
+    if (operation === 'loadSyncJournal') return structuredClone(journal);
+    if (operation === 'beginSyncJournal') {
+      if (journal) throw new Error('Journal bereits offen');
+      journal = structuredClone(payload.journal);
+      return { saved: true };
+    }
+    if (operation === 'confirmSyncJournal') {
+      journal[payload.file === 'ledger' ? 'confirmedLedgerSha' : 'confirmedBudgetSha'] = payload.sha;
+      return { saved: true };
+    }
+    if (operation === 'clearSyncJournal') { journal = null; return { saved: true }; }
+    return original(operation, payload);
+  };
+}
+
 test('native bridge is mandatory and the day uses the local calendar', async () => {
   assert.equal(hasNativeBridge({}), false);
   await assert.rejects(nativeRequest('loadState', null, {}), { code: 'NATIVE_UNAVAILABLE' });
@@ -168,6 +187,7 @@ test('empty first start pulls a synthetic mobile ledger through the native sync 
       ? { sha: 'synthetic-sha', content: JSON.stringify(ledger) } : null;
     throw new Error('Unbekannter Testaufruf');
   } };
+  enableJournalBridge();
   try {
     const app = mountApp(root);
     await new Promise(resolve => setImmediate(resolve));
@@ -212,6 +232,7 @@ test('partial remote upload stores a separate retry checkpoint and never reports
     }
     throw new Error('Unbekannter Testaufruf');
   } };
+  enableJournalBridge();
   try {
     const app = mountApp(root);
     await new Promise(resolve => setImmediate(resolve));
@@ -236,14 +257,6 @@ test('partial remote upload stores a separate retry checkpoint and never reports
     const retryApp = mountApp(restarted.root);
     await new Promise(resolve => setImmediate(resolve));
     const retry = retryApp.syncNow();
-    retry.catch(() => {});
-    let retryActions;
-    for (let attempt = 0; attempt < 20 && !retryActions; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 5));
-      retryActions = restarted.ids.get('sync-decision').children.find(child => child.className === 'state-actions');
-    }
-    assert.ok(retryActions);
-    retryActions.children.find(child => child.textContent === 'Lokale Daten veröffentlichen').listeners.click();
     assert.equal((await retry).status, 'synced');
     assert.equal(ledgerWrites, 1);
     assert.ok(budgetFile);
@@ -283,6 +296,7 @@ test('local conflict choice keeps the displayed remote SHAs when another commit 
     if (operation === 'github' && payload.action === 'write') { writes++; throw new Error('unexpected write'); }
     throw new Error(`Unexpected ${operation}`);
   } };
+  enableJournalBridge();
   try {
     const ui = fakeRoot();
     const app = mountApp(ui.root);
@@ -316,6 +330,7 @@ test('cancelled conflict neither writes remote content nor changes the checkpoin
     if (operation === 'github' && payload.action === 'write') { writes++; throw new Error('unexpected write'); }
     throw new Error(`Unexpected ${operation}`);
   } };
+  enableJournalBridge();
   try {
     const ui = fakeRoot();
     const app = mountApp(ui.root);
@@ -362,6 +377,7 @@ test('a failed root/checkpoint pair leaves a durable marker and retries from ins
     }
     throw new Error(`Unexpected ${operation}`);
   } };
+  enableJournalBridge();
   try {
     const first = mountApp(fakeRoot().root);
     await new Promise(resolve => setImmediate(resolve));
@@ -417,6 +433,7 @@ test('push checkpoint failure after remote success requires fresh inspection on 
     }
     throw new Error(`Unexpected ${operation}`);
   } };
+  enableJournalBridge();
   try {
     const ui = fakeRoot();
     const first = mountApp(ui.root);
@@ -450,6 +467,7 @@ test('failed recovery-marker save blocks remote write before push', async () => 
     if (operation === 'github' && payload.action === 'write') { writes++; throw new Error('unexpected write'); }
     throw new Error(`Unexpected ${operation}`);
   } };
+  enableJournalBridge();
   try {
     const ui = fakeRoot();
     const app = mountApp(ui.root);
@@ -491,6 +509,7 @@ test('partial push with failed checkpoint save repairs the missing budget file a
     }
     throw new Error(`Unexpected ${operation}`);
   } };
+  enableJournalBridge();
   try {
     const ui = fakeRoot();
     const first = mountApp(ui.root);
@@ -506,7 +525,6 @@ test('partial push with failed checkpoint save repairs the missing budget file a
     const retry = mountApp(retryUi.root);
     await new Promise(resolve => setImmediate(resolve));
     const retryRun = retry.syncNow(); retryRun.catch(() => {});
-    await choose(retryUi.ids, 'Lokale Daten veröffentlichen');
     assert.equal((await retryRun).status, 'synced');
     assert.equal(writes, 2);
     assert.ok(budget);

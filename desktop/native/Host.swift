@@ -171,6 +171,27 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             let state = (call.payload as! [String: Any])["state"] as! [String: Any]
             try store.saveSyncState(state, repo: configuredRepo)
             return ["saved": true]
+        case "loadSyncJournal":
+            guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
+            return try store.loadSyncJournal(repo: configuredRepo) ?? NSNull()
+        case "beginSyncJournal":
+            guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
+            let journal = (call.payload as! [String: Any])["journal"] as! [String: Any]
+            try store.beginSyncJournal(journal, repo: configuredRepo)
+            return ["saved": true]
+        case "confirmSyncJournal":
+            guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
+            let payload = call.payload as! [String: Any]
+            try store.confirmSyncJournal(file: payload["file"] as! String, sha: payload["sha"] as! String, repo: configuredRepo)
+            return ["saved": true]
+        case "clearSyncJournal":
+            guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
+            try store.clearSyncJournal(repo: configuredRepo)
+            return ["saved": true]
+        case "discardSyncJournal":
+            guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
+            try store.discardSyncJournal(repo: configuredRepo)
+            return ["saved": true]
         case "exportBackup":
             let data = (call.payload as! [String: Any])["data"] as! [String: Any]
             let bytes = try NativeJSON.exportBackup(data)

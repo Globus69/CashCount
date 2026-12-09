@@ -1,5 +1,5 @@
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
-import { createSyncClient } from '../core/sync.mjs';
+import { createSyncClient, fingerprint, budgetPart, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
 import { reconcileAdditionalAccounts } from '../core/accounts.mjs';
 import { hasNativeBridge, nativeRequest } from './native-bridge.mjs';
 
@@ -113,7 +113,7 @@ export function mountApp(root = document) {
   let initialEmpty = false;
   let renderId = 0;
   let checkpoint = null;
-  let checkpointRepo = null;
+  let activeJournal = null;
   // A durable marker is written before an operation can change either side.
   // After a crash it forces a fresh remote inspection instead of reusing an
   // old root/checkpoint pair as a write base.
@@ -121,15 +121,92 @@ export function mountApp(root = document) {
   const isRecoveryMarker = state => state && Object.keys(recoveryMarker).every(key => state[key] === recoveryMarker[key]);
   const syncClient = createSyncClient({
     readFile: file => nativeRequest('github', { action: 'read', file }),
-    writeFile: (file, content, expectedSha) => nativeRequest('github', { action: 'write', file, content, expectedSha }),
+    writeFile: async (file, content, expectedSha) => {
+      if (!activeJournal) throw new Error('Sync-Journal fehlt vor Remote-Write.');
+      if (file === BUDGET_FILE) {
+        const written = JSON.parse(content);
+        if (await fingerprint(activeJournal.candidate) !== activeJournal.budgetHash ||
+            await fingerprint(budgetPart(written)) !== activeJournal.budgetHash)
+          throw new Error('Budgetkandidat weicht vom Sync-Journal ab. Ursprünglichen Stand wiederherstellen und erneut synchronisieren.');
+      }
+      const saved = await nativeRequest('github', { action: 'write', file, content, expectedSha });
+      if (!activeJournal) throw new Error('Sync-Journal fehlt nach Remote-Write.');
+      const kind = file === LEDGER_FILE ? 'ledger' : file === BUDGET_FILE ? 'budget' : null;
+      if (!kind || typeof saved?.sha !== 'string') throw new Error('Ungültige Remote-Bestätigung.');
+      const confirmed = await nativeRequest('confirmSyncJournal', { file: kind, sha: saved.sha });
+      if (confirmed?.saved !== true) throw new Error('Remote-Bestätigung konnte nicht journalisiert werden.');
+      activeJournal[kind === 'ledger' ? 'confirmedLedgerSha' : 'confirmedBudgetSha'] = saved.sha;
+      return saved;
+    },
   });
+  // Contract (T1/T5/T7): a journal without any confirmed remote write proves no
+  // remote ownership and may be discarded via discardSyncJournal; local
+  // bookings are never discarded. Confirmed journals can only be finished.
+  const journalConfirmed = journal => !!(journal?.confirmedLedgerSha || journal?.confirmedBudgetSha);
+  async function localMatchesJournal(journal, local = store.getData()) {
+    return await fingerprint(journal.candidate) === journal.budgetHash &&
+      await fingerprint(budgetPart(local)) === journal.budgetHash &&
+      await fingerprint(local.ledger) === journal.ledgerHash;
+  }
+  async function discardJournal() {
+    const result = await nativeRequest('discardSyncJournal', null);
+    if (result?.saved !== true) throw new Error('Unbestätigtes Sync-Journal konnte nicht verworfen werden.');
+    activeJournal = null;
+  }
+  async function recoverJournal(journal) {
+    if (journal.version !== 1 || !journal.base || !journal.candidate || typeof journal.ledgerHash !== 'string' || typeof journal.budgetHash !== 'string')
+      throw new Error('Ungültige Sync-Journal-Version.');
+    const confirmed = journalConfirmed(journal);
+    if (!await localMatchesJournal(journal)) {
+      // (a) Unconfirmed intent and local data changed since begin: discard the
+      // intent and continue with a fresh inspection of the current local data.
+      if (!confirmed) return discardJournal();
+      throw new Error('Lokaler Stand weicht vom Sync-Journal ab. Bitte Konflikt prüfen.');
+    }
+    const [ledger, budget] = await Promise.all([
+      nativeRequest('github', { action: 'read', file: LEDGER_FILE }),
+      nativeRequest('github', { action: 'read', file: BUDGET_FILE }),
+    ]);
+    const ledgerSha = !ledger || ledger.missing ? null : ledger.sha;
+    const budgetSha = !budget || budget.missing ? null : budget.sha;
+    const expectedLedger = journal.confirmedLedgerSha ?? journal.base.ledgerSha;
+    const expectedBudget = journal.confirmedBudgetSha ?? journal.base.budgetSha;
+    if (ledgerSha !== expectedLedger || budgetSha !== expectedBudget) {
+      // (b) Remote moved and no own write is confirmed: discard the intent so
+      // inspect can offer the regular conflict choice (remote or local).
+      if (!confirmed) return discardJournal();
+      throw new Error('Remote-SHA weicht vom belegten Sync-Journal ab. Konflikt prüfen; kein automatischer Write.');
+    }
+    const revision = budgetSha === null ? 0 : JSON.parse(budget.content).revision;
+    const expectedRevision = journal.base.budgetRevision + (journal.confirmedBudgetSha ? 1 : 0);
+    if (revision !== expectedRevision) {
+      if (!confirmed) return discardJournal();
+      throw new Error('Remote-Budgetrevision weicht vom Sync-Journal ab.');
+    }
+    if (journal.confirmedBudgetSha) {
+      const complete = { ...journal.base, ledgerSha, budgetSha, ledgerHash: journal.ledgerHash,
+        budgetHash: journal.budgetHash, budgetRevision: revision };
+      await persistCheckpoint(complete);
+      await nativeRequest('clearSyncJournal', null);
+      activeJournal = null;
+    } else if (journal.confirmedLedgerSha) {
+      checkpoint = { ...journal.base, ledgerSha, ledgerHash: journal.ledgerHash, pendingBudget: true };
+      activeJournal = journal;
+    } else {
+      // No remote write was confirmed. Retain the durable intent and retry
+      // against its inspected base; native clear requires a final checkpoint.
+      checkpoint = journal.base;
+      activeJournal = journal;
+    }
+  }
   async function ensureCheckpoint() {
     const config = await nativeRequest('github', { action: 'getConfig' });
     if (!config?.configured || typeof config.repo !== 'string') throw new Error('Bitte zuerst die private GitHub-Verbindung konfigurieren.');
-    if (config.repo === checkpointRepo) return;
     const loaded = await nativeRequest('loadSyncState', null);
     checkpoint = loaded === null || isRecoveryMarker(loaded) ? null : { version: 1, ...loaded };
-    checkpointRepo = config.repo;
+    activeJournal = null;
+    const journal = await nativeRequest('loadSyncJournal', null);
+    if (journal !== null) await recoverJournal(journal);
   }
   async function persistCheckpoint(next) {
     const state = {
@@ -143,6 +220,16 @@ export function mountApp(root = document) {
     const result = await nativeRequest('saveSyncState', { state });
     if (result?.saved !== true) throw new Error('Sync-Checkpoint wurde nicht gespeichert. Bitte erneut prüfen.');
     checkpoint = { version: 1, ...state };
+  }
+  async function finishJournal() {
+    if (!activeJournal) return;
+    // synced without any write leaves an unconfirmed journal; native clear
+    // requires a confirmed budget write, so it is discarded instead.
+    if (journalConfirmed(activeJournal)) {
+      const result = await nativeRequest('clearSyncJournal', null);
+      if (result?.saved !== true) throw new Error('Sync-Journal konnte nicht abgeschlossen werden.');
+    } else await discardJournal();
+    activeJournal = null;
   }
   async function markRecoveryRequired() {
     await persistCheckpoint(recoveryMarker);
@@ -216,10 +303,31 @@ export function mountApp(root = document) {
       actions.querySelector('button')?.focus();
     });
   }
+  // One app-wide lock for all sync entry points: ensureCheckpoint resets
+  // activeJournal, so a status query must never run inside a running sync
+  // (independent of which settings view instance triggered it).
+  let syncTail = Promise.resolve();
+  let syncRunning = 0;
+  const exclusive = work => {
+    const run = syncTail.then(work);
+    syncTail = run.catch(() => {});
+    return run;
+  };
   async function getSyncStatus() {
+    if (syncRunning > 0) return 'Synchronisierung läuft; Status danach erneut abfragen.';
+    return exclusive(inspectSyncStatus);
+  }
+  async function syncNow() {
+    syncRunning++;
+    try { return await exclusive(runSync); }
+    finally { syncRunning--; }
+  }
+  async function inspectSyncStatus() {
     await ensureCheckpoint();
     const result = await syncClient.inspect(store.getData(), checkpoint);
     if (result.status === 'invalid') throw new Error(result.error?.message || 'Remote-Daten sind ungültig.');
+    if (activeJournal?.confirmedLedgerSha) return 'Teilabschluss: Budgetdatei ausstehend; erneute Synchronisierung möglich.';
+    if (activeJournal) return 'Unterbrochene Synchronisierung: noch keine Datei bestätigt übertragen; erneute Synchronisierung möglich.';
     if (result.status === 'conflict') return 'Konflikt: lokale und entfernte Änderungen müssen ausdrücklich geprüft werden.';
     if (!result.remote) return 'Noch kein Remote-Ledger vorhanden.';
     if (result.localChanged && result.remoteChanged) return 'Lokale und entfernte Änderungen vorhanden.';
@@ -227,20 +335,23 @@ export function mountApp(root = document) {
     if (result.remoteChanged) return 'Entfernte Änderungen warten auf Übernahme.';
     return 'Lokale und entfernte Daten stimmen überein.';
   }
-  async function syncNow() {
+  async function runSync() {
     await ensureCheckpoint();
     const local = store.getData();
+    if (activeJournal && !await localMatchesJournal(activeJournal, local))
+      throw new Error('Lokaler Stand weicht vom Sync-Journal ab. Ursprünglichen Stand wiederherstellen und erneut synchronisieren.');
     const emptyLocal = isEmptyRoot(local);
     const startingRevision = store.revision;
     const inspected = await syncClient.inspect(local, checkpoint);
     if (inspected.status === 'invalid') throw new Error(inspected.error?.message || 'Remote-Daten sind ungültig.');
     if (emptyLocal && !inspected.remote) throw new Error('Weder lokale Daten noch ein Remote-Ledger vorhanden. Bitte zuerst ein Backup importieren.');
-    if (inspected.status === 'ready' && !inspected.localChanged && !inspected.remoteChanged && inspected.checkpoint.budgetSha !== null) {
+    if (!activeJournal && inspected.status === 'ready' && !inspected.localChanged && !inspected.remoteChanged && inspected.checkpoint.budgetSha !== null) {
       await persistCheckpoint(inspected.checkpoint);
       return { status: 'synced', message: 'Bereits synchron.' };
     }
     let choice;
     if (emptyLocal && inspected.remote) choice = 'remote';
+    else if (activeJournal) choice = 'local';
     else if (inspected.status === 'ready' && inspected.remoteChanged && !inspected.localChanged) choice = 'remote';
     else choice = await decideSync(
       inspected.status === 'conflict'
@@ -265,13 +376,44 @@ export function mountApp(root = document) {
     await markRecoveryRequired();
     const pushCheckpoint = inspected.checkpoint.budgetSha === null
       ? { ...inspected.checkpoint, budgetHash: null } : inspected.checkpoint;
+    if (!activeJournal) {
+      const canonical = normalizeDesktopData(local);
+      const candidate = budgetPart(canonical);
+      const localLedgerHash = await fingerprint(canonical.ledger);
+      const localBudgetHash = await fingerprint(candidate);
+      const base = Object.fromEntries(['version', 'ledgerSha', 'budgetSha', 'ledgerHash', 'budgetHash', 'budgetRevision']
+        .map(key => [key, inspected.remoteCheckpoint[key]]));
+      // push() writes against baseCheckpoint(remote) for an explicit local
+      // conflict resolution; writesLedger must use that same base.
+      const writeBase = inspected.status === 'conflict' ? inspected.remoteCheckpoint : pushCheckpoint;
+      const journal = { version: 1, base, ledgerHash: localLedgerHash, budgetHash: localBudgetHash,
+        candidate, writesLedger: writeBase.ledgerHash !== localLedgerHash || !inspected.remote };
+      const begun = await nativeRequest('beginSyncJournal', { journal });
+      if (begun?.saved !== true) throw new Error('Sync-Journal wurde nicht gespeichert.');
+      activeJournal = journal;
+    }
+    if (!await localMatchesJournal(activeJournal, local))
+      throw new Error('Lokaler Stand weicht vom Sync-Journal ab. Ursprünglichen Stand wiederherstellen und erneut synchronisieren.');
     const pushed = await syncClient.push(local, pushCheckpoint, { confirmed: true, resolution: 'useLocal' });
     if (pushed.status === 'partial') {
       await persistCheckpoint(pushed.checkpoint);
-      throw new Error('Ledger übertragen; Budgetdatei noch ausstehend. Bitte Synchronisierung erneut ausführen.');
+      if (pushed.checkpoint.pendingBudget === true)
+        throw new Error('Ledger übertragen; Budgetdatei noch ausstehend. Bitte Synchronisierung erneut ausführen.');
+      // Budget write is confirmed; only the post-write verification failed.
+      if (activeJournal?.confirmedBudgetSha) {
+        try { await finishJournal(); } catch { /* journal stays; recovery on next run */ }
+      }
+      throw new Error('Daten übertragen, Remote-Abgleich danach unbestätigt. Bitte Synchronisierung erneut prüfen.');
     }
-    if (pushed.status !== 'synced') throw new Error(pushed.error?.message || 'Synchronisierung nicht abgeschlossen. Bitte Remote-Stand erneut prüfen.');
+    if (pushed.status !== 'synced') {
+      // No write happened in this run (invalid/conflict): an unconfirmed
+      // intent must not force future runs onto the local choice.
+      if ((pushed.status === 'invalid' || pushed.status === 'conflict') && activeJournal && !journalConfirmed(activeJournal))
+        await discardJournal();
+      throw new Error(pushed.error?.message || 'Synchronisierung nicht abgeschlossen. Bitte Remote-Stand erneut prüfen.');
+    }
     await persistCheckpoint(pushed.checkpoint);
+    await finishJournal();
     return { status: 'synced', message: 'Lokale Daten vollständig synchronisiert.' };
   }
   const ctx = {

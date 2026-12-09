@@ -114,6 +114,49 @@ let persistedCheckpoint = try JSONSerialization.jsonObject(with: Data(contentsOf
 check(persistedCheckpoint["version"] as? Int == 1 && (persistedCheckpoint["repos"] as? [String: Any])?["owner/repo"] != nil, "versioniertes Repository-Mapping privat persistiert")
 check(((try FileManager.default.attributesOfItem(atPath: store.syncURL.path)[.posixPermissions]) as? NSNumber)?.intValue == 0o600, "Checkpoint 0600")
 check(try store.loadSyncState(repo: "other/repo") == nil, "fremdes Repository kein Checkpoint")
+let journalBase: [String: Any] = ["version": 1, "ledgerSha": NSNull(), "budgetSha": NSNull(),
+    "ledgerHash": NSNull(), "budgetHash": NSNull(), "budgetRevision": 0]
+let journalCandidate: [String: Any] = ["budget": empty["budget"]!, "plans": empty["plans"]!,
+    "goals": empty["goals"]!, "envelopes": empty["envelopes"]!, "refunds": empty["refunds"]!]
+let journal: [String: Any] = ["version": 1, "base": journalBase,
+    "ledgerHash": String(repeating: "a", count: 64), "budgetHash": "f576427d4bc709084a3b2e5f06a967ed6cc7cc74c20dd8c6a8c2ed768ef3cb0a",
+    "candidate": journalCandidate, "writesLedger": true]
+check(try store.loadSyncJournal(repo: "owner/repo") == nil, "frisches Journal fehlt")
+try store.beginSyncJournal(journal, repo: "owner/repo")
+check(((try FileManager.default.attributesOfItem(atPath: store.syncJournalURL.path)[.posixPermissions]) as? NSNumber)?.intValue == 0o600, "Journal 0600")
+rejects("offenes Journal nicht ersetzt") { try store.beginSyncJournal(journal, repo: "owner/repo") }
+try store.beginSyncJournal(journal, repo: "other/repo")
+try store.confirmSyncJournal(file: "ledger", sha: String(repeating: "c", count: 40), repo: "owner/repo")
+let journalRestart = NativeStore(directory: store.directory)
+check(try journalRestart.loadSyncJournal(repo: "owner/repo")?["confirmedLedgerSha"] as? String == String(repeating: "c", count: 40), "Ledger-Eigentum nach Neustart belegt")
+check(try journalRestart.loadSyncJournal(repo: "other/repo")?["confirmedLedgerSha"] == nil, "Repository B bleibt getrennt")
+rejects("doppelte Ledger-Bestätigung abgewiesen") { try store.confirmSyncJournal(file: "ledger", sha: String(repeating: "d", count: 40), repo: "owner/repo") }
+try store.confirmSyncJournal(file: "budget", sha: String(repeating: "e", count: 40), repo: "owner/repo")
+rejects("Journal ohne finalen Checkpoint bleibt erhalten") { try store.clearSyncJournal(repo: "owner/repo") }
+rejects("bestätigtes Journal nicht verwerfbar") { try store.discardSyncJournal(repo: "owner/repo") }
+let finalCheckpoint: [String: Any] = ["version": 1, "ledgerSha": String(repeating: "c", count: 40), "budgetSha": String(repeating: "e", count: 40),
+    "ledgerHash": journal["ledgerHash"]!, "budgetHash": journal["budgetHash"]!, "budgetRevision": 1]
+try store.saveSyncState(finalCheckpoint, repo: "owner/repo")
+try store.clearSyncJournal(repo: "owner/repo")
+check(try store.loadSyncJournal(repo: "owner/repo") == nil && store.loadSyncJournal(repo: "other/repo") != nil, "Journalabschluss nur für A")
+rejects("Verwerfen ohne Journal abgewiesen") { try store.discardSyncJournal(repo: "owner/repo") }
+try store.discardSyncJournal(repo: "other/repo")
+check(try store.loadSyncJournal(repo: "other/repo") == nil, "unbestätigtes Journal verwerfbar")
+try store.beginSyncJournal(journal, repo: "other/repo")
+var malformedJournal = journal
+malformedJournal["version"] = 2
+rejects("fremde Journal-Version vor Write abgewiesen") { try store.beginSyncJournal(malformedJournal, repo: "owner/repo") }
+var secretJournal = journal
+var secretCandidate = journalCandidate
+secretCandidate["budget"] = ["months": [], "templates": [], "carryovers": [], "githubToken": "synthetisch"]
+secretJournal["candidate"] = secretCandidate
+rejects("Geheimfeld im Journal abgewiesen") { try store.beginSyncJournal(secretJournal, repo: "owner/repo") }
+check(try store.loadSyncJournal(repo: "owner/repo") == nil, "ungültiges Begin ohne Journal")
+let validJournalMap = try Data(contentsOf: store.syncJournalURL)
+try NativeStore.atomicWrite(try JSONSerialization.data(withJSONObject: ["version": 2, "repos": [:]]), to: store.syncJournalURL)
+rejects("persistierte fremde Journal-Version abgewiesen") { _ = try store.loadSyncJournal(repo: "other/repo") }
+rejects("fremde Journal-Version verhindert Begin") { try store.beginSyncJournal(journal, repo: "owner/repo") }
+try NativeStore.atomicWrite(validJournalMap, to: store.syncJournalURL)
 var pending = checkpoint
 pending["pendingBudget"] = true
 pending["ledgerSha"] = String(repeating: "a", count: 40)
@@ -172,10 +215,11 @@ let nonce = UUID().uuidString
 let id = UUID().uuidString
 let call: [String: Any] = ["id": id, "nonce": nonce, "operation": "saveState", "payload": ["data": empty]]
 check(try BridgeValidation.parse(call, expectedNonce: nonce).operation == "saveState", "Bridge-Allowlist gültig")
-for operation in ["loadAccountConfig", "loadSyncState"] {
+for operation in ["loadAccountConfig", "loadSyncState", "loadSyncJournal", "clearSyncJournal", "discardSyncJournal"] {
     check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": operation, "payload": NSNull()], expectedNonce: nonce).operation == operation, "Bridge \(operation)")
 }
 check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "replaceState", "payload": ["data": empty]], expectedNonce: nonce).operation == "replaceState", "Bridge-Vollersatz erlaubt")
+rejects("discardSyncJournal verlangt null") { _ = try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "discardSyncJournal", "payload": [:]], expectedNonce: nonce) }
 rejects("payloadlose Operation verlangt null") { _ = try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "loadAccountConfig", "payload": [:]], expectedNonce: nonce) }
 rejects("Nonce falsch") { _ = try BridgeValidation.parse(call, expectedNonce: "falsch") }
 var badCall = call

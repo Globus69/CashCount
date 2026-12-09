@@ -22,12 +22,12 @@ function stable(value) {
   if (plain(value)) return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-async function fingerprint(value) {
+export async function fingerprint(value) {
   const data = new TextEncoder().encode(stable(value));
   const digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-const budgetPart = root => ({ budget: root.budget, plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds });
+export const budgetPart = root => ({ budget: root.budget, plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds });
 const isEmpty = root => {
   const empty = createEmptyDesktopData();
   return stable(root.ledger) === stable(empty.ledger) && stable(budgetPart(root)) === stable(budgetPart(empty));

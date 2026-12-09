@@ -16,7 +16,7 @@ const later = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture({ local, remote = null, checkpoint = null }) {
   const files = new Map();
-  const disk = { root: copy(local), checkpoint: copy(checkpoint) };
+  const disk = { root: copy(local), checkpoint: copy(checkpoint), journal: null };
   const calls = [];
   let serial = 0;
   let failCheckpoint = false;
@@ -39,6 +39,24 @@ function fixture({ local, remote = null, checkpoint = null }) {
       return { saved: true };
     }
     if (operation === 'loadSyncState') return copy(disk.checkpoint);
+    if (operation === 'loadSyncJournal') return copy(disk.journal);
+    if (operation === 'beginSyncJournal') { disk.journal = copy(payload.journal); return { saved: true }; }
+    if (operation === 'confirmSyncJournal') {
+      disk.journal[payload.file === 'ledger' ? 'confirmedLedgerSha' : 'confirmedBudgetSha'] = payload.sha;
+      return { saved: true };
+    }
+    if (operation === 'clearSyncJournal') {
+      const journal = disk.journal;
+      const point = disk.checkpoint;
+      if (!journal?.confirmedBudgetSha || !point || point.pendingBudget ||
+          point.budgetSha !== journal.confirmedBudgetSha || point.budgetHash !== journal.budgetHash ||
+          point.ledgerHash !== journal.ledgerHash ||
+          point.ledgerSha !== (journal.confirmedLedgerSha ?? journal.base.ledgerSha) ||
+          point.budgetRevision !== journal.base.budgetRevision + 1)
+        throw new Error('Finaler Sync-Checkpoint für Journalabschluss fehlt');
+      disk.journal = null;
+      return { saved: true };
+    }
     if (operation === 'saveSyncState') {
       if (failCheckpoint && payload.state.ledgerHash !== null)
         throw Object.assign(new Error('synthetic checkpoint storage failure'), { code: 'IO' });
@@ -138,17 +156,12 @@ test('checkpoint storage failure after remote push cannot report success; restar
     const before = bridge.writes().length;
     const restarted = await mounted(bridge);
     const retry = restarted.app.syncNow();
-    retry.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(restarted.ids.get('sync-decision'), 'Abbrechen'); attempt++) await later();
-    assert.ok(button(restarted.ids.get('sync-decision'), 'Abbrechen'), 'moved remote needs a fresh decision');
-    assert.equal(bridge.writes().length, before);
-    await choose(restarted.ids, 'Abbrechen');
-    await assert.rejects(retry);
+    await assert.rejects(retry, /Remote-SHA.*Konflikt/);
     assert.equal(bridge.writes().length, before);
   } finally { delete globalThis.cashCountNative; }
 });
 
-test('failed pending checkpoint stays incomplete across restart and never silently reuses old SHA', async () => {
+test('failed pending checkpoint retries the proven budget only after restart', async () => {
   const bridge = fixture({ local: synthetic('Lokal', 101) });
   let failBudget = true;
   const original = bridge.request;
@@ -172,9 +185,216 @@ test('failed pending checkpoint stays incomplete across restart and never silent
     const before = bridge.writes().length;
     const restarted = await mounted(bridge);
     const retry = restarted.app.syncNow();
-    retry.catch(() => {});
-    await assert.rejects(retry);
+    assert.equal((await retry).status, 'synced');
+    assert.equal(bridge.writes().length, before + 1);
+    assert.equal(bridge.writes().filter(call => call.payload.file === LEDGER_FILE).length, 1);
+    assert.equal(bridge.files.has(BUDGET_FILE), true);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('budget change in the same mount cannot retry under the old intent; final checkpoint failure recovers A', async () => {
+  const localA = synthetic('Lokal', 101);
+  localA.budget.months.push({ month: '2026-03', limitCents: 10000, categoryLimits: [] });
+  const bridge = fixture({ local: localA });
+  let failBudget = true;
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (failBudget && operation === 'github' && payload.action === 'write' && payload.file === BUDGET_FILE) {
+      failBudget = false;
+      throw Object.assign(new Error('synthetic budget outage'), { code: 'GITHUB_NETWORK' });
+    }
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /Budgetdatei noch ausstehend/);
+    const budgetHashA = bridge.disk.journal.budgetHash;
+    assert.equal(bridge.disk.journal.candidate.budget.months[0].limitCents, 10000);
+    const localB = first.app.store.getData();
+    localB.budget.months[0].limitCents = 20000;
+    await first.app.store.updateData(localB);
+    const before = bridge.writes().length;
+    await assert.rejects(first.app.syncNow(), /Sync-Journal|Ursprünglichen Stand/);
     assert.equal(bridge.writes().length, before);
+    assert.equal(bridge.disk.checkpoint.pendingBudget, true);
+    assert.equal(bridge.disk.journal.budgetHash, budgetHashA);
     assert.equal(bridge.files.has(BUDGET_FILE), false);
+
+    const changedRestart = await mounted(bridge);
+    await assert.rejects(changedRestart.app.syncNow(), /Sync-Journal/);
+    assert.equal(bridge.writes().length, before);
+    await changedRestart.app.store.updateData(localA);
+    bridge.failCheckpoint(true);
+    await assert.rejects(changedRestart.app.syncNow(), /checkpoint storage failure/);
+    assert.equal(bridge.writes().length, before + 1);
+    assert.equal(JSON.parse(bridge.files.get(BUDGET_FILE).content).budget.months[0].limitCents, 10000);
+    assert.equal(bridge.disk.journal.budgetHash, budgetHashA);
+    assert.ok(bridge.disk.journal.confirmedBudgetSha);
+
+    bridge.failCheckpoint(false);
+    const finalRestart = await mounted(bridge);
+    assert.equal((await finalRestart.app.syncNow()).status, 'synced');
+    assert.equal(bridge.writes().length, before + 1);
+    assert.equal(bridge.disk.checkpoint.budgetHash, budgetHashA);
+    assert.equal(bridge.disk.journal, null);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('incompatible old budget and failed pending save recover by budget-only CAS', async () => {
+  const old = synthetic('Alt', 100);
+  old.ledger.accounts[0].id = 'old-account';
+  old.envelopes.settings = { fundingAccountIds: ['old-account'], overdraft: 'reject' };
+  const local = synthetic('Neu', 200);
+  local.ledger.accounts[0].id = 'new-account';
+  const bridge = fixture({ local, remote: old });
+  bridge.putRemote(old, BUDGET_FILE);
+  const initialBudgetSha = bridge.files.get(BUDGET_FILE).sha;
+  let outage = true;
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (outage && operation === 'github' && payload.action === 'write' && payload.file === BUDGET_FILE) {
+      outage = false;
+      throw Object.assign(new Error('synthetic outage'), { code: 'GITHUB_NETWORK' });
+    }
+    return original(operation, payload);
+  };
+  bridge.failCheckpoint(true);
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run);
+    assert.equal(bridge.files.get(BUDGET_FILE).sha, initialBudgetSha);
+    assert.ok(bridge.disk.journal.confirmedLedgerSha);
+    bridge.failCheckpoint(false);
+    const restarted = await mounted(bridge);
+    assert.equal((await restarted.app.syncNow()).status, 'synced');
+    assert.equal(bridge.writes().filter(call => call.payload.file === LEDGER_FILE).length, 1);
+    assert.equal(bridge.writes().filter(call => call.payload.file === BUDGET_FILE).length, 1);
+    assert.equal(bridge.writes().find(call => call.payload.file === BUDGET_FILE).payload.expectedSha, initialBudgetSha);
+    assert.equal(bridge.disk.journal, null);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('journal begin failure prevents every remote write', async () => {
+  const bridge = fixture({ local: synthetic('Lokal', 100) });
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (operation === 'beginSyncJournal') throw new Error('synthetic journal disk failure');
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /journal disk failure/);
+    assert.equal(bridge.writes().length, 0);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('unconfirmed intent survives first write failure and retries without premature journal clear', async () => {
+  const bridge = fixture({ local: synthetic('Lokal', 100) });
+  let outage = true;
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (outage && operation === 'github' && payload.action === 'write' && payload.file === LEDGER_FILE) {
+      outage = false;
+      throw Object.assign(new Error('synthetic ledger outage'), { code: 'GITHUB_NETWORK' });
+    }
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run, /ledger outage/);
+    assert.ok(bridge.disk.journal);
+    assert.equal(bridge.disk.journal.confirmedLedgerSha, undefined);
+    assert.equal(bridge.writes().length, 0);
+    const restarted = await mounted(bridge);
+    assert.equal((await restarted.app.syncNow()).status, 'synced');
+    assert.equal(bridge.writes().length, 2);
+    assert.equal(bridge.disk.journal, null);
+    const prematureClear = bridge.calls.findIndex(call => call.operation === 'clearSyncJournal');
+    const finalSave = bridge.calls.findLastIndex(call => call.operation === 'saveSyncState' && call.payload.state.budgetSha !== null);
+    assert.ok(prematureClear > finalSave);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('unknown journal version blocks writes before inspecting', async () => {
+  const bridge = fixture({ local: synthetic('Lokal', 100) });
+  bridge.disk.journal = { version: 2 };
+  try {
+    const first = await mounted(bridge);
+    await assert.rejects(first.app.syncNow(), /Journal-Version/);
+    assert.equal(bridge.writes().length, 0);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+test('confirmed two-file upload completes checkpoint after restart without another write', async () => {
+  const bridge = fixture({ local: synthetic('Lokal', 100) });
+  bridge.failCheckpoint(true);
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run);
+    assert.ok(bridge.disk.journal.confirmedLedgerSha);
+    assert.ok(bridge.disk.journal.confirmedBudgetSha);
+    const writes = bridge.writes().length;
+    bridge.failCheckpoint(false);
+    const restarted = await mounted(bridge);
+    assert.equal((await restarted.app.syncNow()).status, 'synced');
+    assert.equal(bridge.writes().length, writes);
+    assert.equal(bridge.disk.journal, null);
+    assert.equal(bridge.disk.checkpoint.budgetSha, bridge.files.get(BUDGET_FILE).sha);
+  } finally { delete globalThis.cashCountNative; }
+});
+
+for (const changedFile of [LEDGER_FILE, BUDGET_FILE]) {
+  test(`foreign ${changedFile} SHA after proven ledger partial blocks automatic retry`, async () => {
+    const bridge = fixture({ local: synthetic('Lokal', 100) });
+    const original = bridge.request;
+    bridge.request = async (operation, payload) => {
+      if (operation === 'github' && payload.action === 'write' && payload.file === BUDGET_FILE)
+        throw Object.assign(new Error('synthetic outage'), { code: 'GITHUB_NETWORK' });
+      return original(operation, payload);
+    };
+    bridge.failCheckpoint(true);
+    try {
+      const first = await mounted(bridge);
+      const run = first.app.syncNow(); run.catch(() => {});
+      await choose(first.ids, 'Lokale Daten veröffentlichen');
+      await assert.rejects(run);
+      bridge.putRemote(synthetic('Fremd', 999), changedFile);
+      bridge.failCheckpoint(false);
+      const count = bridge.writes().length;
+      const restarted = await mounted(bridge);
+      await assert.rejects(restarted.app.syncNow(), /Remote-SHA.*Konflikt/);
+      assert.equal(bridge.writes().length, count);
+    } finally { delete globalThis.cashCountNative; }
+  });
+}
+
+test('crash gap after remote ledger write but before journal confirmation grants no ownership', async () => {
+  const bridge = fixture({ local: synthetic('Lokal', 100) });
+  const original = bridge.request;
+  bridge.request = async (operation, payload) => {
+    if (operation === 'confirmSyncJournal' && payload.file === 'ledger') throw new Error('synthetic journal fsync failure');
+    return original(operation, payload);
+  };
+  try {
+    const first = await mounted(bridge);
+    const run = first.app.syncNow(); run.catch(() => {});
+    await choose(first.ids, 'Lokale Daten veröffentlichen');
+    await assert.rejects(run);
+    assert.ok(bridge.files.has(LEDGER_FILE));
+    assert.equal(bridge.disk.journal.confirmedLedgerSha, undefined);
+    const count = bridge.writes().length;
+    const restarted = await mounted(bridge);
+    await assert.rejects(restarted.app.syncNow(), /Remote-SHA.*Konflikt/);
+    assert.equal(bridge.writes().length, count);
   } finally { delete globalThis.cashCountNative; }
 });

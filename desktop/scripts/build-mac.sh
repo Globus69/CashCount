@@ -7,7 +7,12 @@ build_root="$desktop_root/build"
 app="$build_root/CashCount Budget.app"
 resources="$app/Contents/Resources/Desktop"
 stub=0
-if [[ "${1:-}" == "--compile-stub" ]]; then stub=1; fi
+check_only=0
+case "${1:-}" in
+  --compile-stub) stub=1 ;;
+  # Nur die UI-Modul-Vorprüfung ausführen (kein Build, keine Schreibzugriffe).
+  --check-ui-modules) check_only=1 ;;
+esac
 if (( ! stub )) && [[ ! -f "$desktop_root/index.html" ]]; then
   print -u2 'desktop/index.html fehlt; für eine reine Host-Prüfung --compile-stub verwenden.'
   exit 2
@@ -17,12 +22,34 @@ if (( ! stub )) && [[ ! -f "$desktop_root/ui/main.mjs" ]]; then
   exit 2
 fi
 if (( ! stub )); then
-  for module in ${(f)"$(rg -o --no-filename "'\\./[^']+\\.mjs'" "$desktop_root/ui/main.mjs" | tr -d "'")"}; do
-    if [[ ! -f "$desktop_root/ui/${module#./}" ]]; then
+  # Relative Importe aus ui/main.mjs ('./x.mjs' und '../core/x.mjs') prüfen.
+  # Nur grep/sed aus dem Basissystem; fehlt ein Werkzeug oder wird nichts
+  # gefunden, bricht das Skript hart ab, statt die Prüfung still zu überspringen.
+  for tool in grep sed; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      print -u2 "UI-Modulprüfung nicht möglich: Werkzeug '$tool' fehlt."
+      exit 2
+    fi
+  done
+  module_status=0
+  module_list="$(grep -oE "['\"]\\.\\.?/[^'\"]+\\.mjs['\"]" "$desktop_root/ui/main.mjs")" || module_status=$?
+  if (( module_status > 1 )); then
+    print -u2 "UI-Modulprüfung fehlgeschlagen: grep Exit $module_status."
+    exit 2
+  fi
+  ui_modules=(${(f)"$(print -r -- "$module_list" | sed -e "s/^['\"]//" -e "s/['\"]\$//")"})
+  if (( ${#ui_modules} == 0 )); then
+    print -u2 'UI-Modulprüfung: keine relativen .mjs-Importe in ui/main.mjs gefunden.'
+    exit 2
+  fi
+  for module in $ui_modules; do
+    if [[ ! -f "$desktop_root/ui/$module" ]]; then
       print -u2 "UI-Modul fehlt: $module"
       exit 2
     fi
   done
+  print "UI-Modulprüfung: ${#ui_modules} Importe vorhanden."
+  if (( check_only )); then exit 0; fi
 fi
 
 mkdir -p "$build_root/ModuleCache"

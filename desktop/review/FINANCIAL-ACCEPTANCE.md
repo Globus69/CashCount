@@ -1,8 +1,16 @@
 # Unabhängige Finanzabnahme (synthetische Daten)
 
-Stand: 2026-12-09. Quelle der Sollregeln: `desktop/CONTRACT.md` und `docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md`. Einzeltest: `node --test desktop/tests/acceptance/financial-invariants.test.mjs`.
+Historischer Einzelteststand: 2026-12-09. Quelle der Sollregeln: `desktop/CONTRACT.md` und `docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md`. Einzeltest: `node --test desktop/tests/acceptance/financial-invariants.test.mjs`.
 
-## Ergebnis
+## Aktueller Abnahmestand · 09.12.2026, 10:57 EET
+
+**F01–F11 synthetisch implementiert und geprüft; keine App-/persönliche Releasefreigabe.** Die frühere 8/8-Finanzabnahme und 18/18-Nachprüfung unten sind gezielte ältere Belege. Der jüngste belegte Node-Gesamtlauf nach QS-03-Fix ist `npm --prefix desktop test`, **Exit 0, 222/222**; der gezielte Sechs-Screen-Test ist **Exit 0, 2/2** (`desktop/build/chef-round/all-screens-fix/review.md`). Der vorherige Vollverifikationsbericht mit 221/222 ist Altstand.
+
+Die drei später gefundenen Finanzbefunde aus `desktop/build/chef-round/financial/review.md` sind geschlossen: **F05** berechnet reale Zieldeckung mit lokalem `asOfDate` bis zum angezeigten heutigen Tag; eine zukünftige Einnahme ist heute keine Deckung. Die Jahreskostenplanung weist den Centrest in der zwölften Rate aus (1,00 € = elfmal 0,08 € plus 0,12 €). Gezielte Tests: Ziele/Funding **26/26, Exit 0**, unabhängige Ziel-UI-Grenzfälle **3/3, Exit 0** (`goals-fix/review.md`, `goal-regression/review.md`). **F06** verlangt im Ist-Abgleich einen positiven, geprüften Teilbetrag; Plan 30,00 €, Buchung 10,00 €, Link 5,00 € lässt 25,00 € offen und verändert die Ledger-Buchung nicht. Planning/Forecast **23/23, Exit 0** (`planning-fix/review.md`). Diese Läufe verwenden synthetische Daten und lokale Kalendertage; Centbeträge bleiben sichere Integer.
+
+Die vollständige Native-Suite bleibt beim lokalen Socket mit `POSIX EPERM`, Exit **133**, blockiert. Der gezielte Journaltest **25/25 PASS** ersetzt sie nicht. App-Build und PERS01/PERS02 (persönliche GUI-/Zwei-Geräte-Abnahme) sind offen. Der alte `20261209T085013Z`-Quell-ZIP-Hash gilt wegen Acceptancefix und Dokumentänderungen nicht für den finalen Stand. **Keine Releasefreigabe.**
+
+## Historischer Einzeltest
 
 **8 von 8 Akzeptanztests bestanden.** Die Tests verwenden ausschließlich erfundene Daten und die synthetische Integrationsfixture aus `desktop/tests/integration/fixtures.mjs`. Ihr Ledger-Baseline-Hash (SHA-256 über `JSON.stringify(baseline)`) war bei dieser Prüfung `db671c4002ddaa29c9cf8d49f52ee2b9d4cf07366deeb8689cee8da5d3662caa`. Der Test vergleicht den Hash vor und nach Budgetauswertung; er liest keine mobile App-Datei.
 

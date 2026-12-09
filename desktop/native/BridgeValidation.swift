@@ -7,7 +7,7 @@ struct BridgeCall {
 }
 
 enum BridgeValidation {
-    static let operations: Set<String> = ["loadState", "saveState", "replaceState", "importBackup", "exportBackup", "loadAccountConfig", "saveAccountConfig", "loadSyncState", "saveSyncState", "github"]
+    static let operations: Set<String> = ["loadState", "saveState", "replaceState", "importBackup", "exportBackup", "loadAccountConfig", "saveAccountConfig", "loadSyncState", "saveSyncState", "loadSyncJournal", "beginSyncJournal", "confirmSyncJournal", "clearSyncJournal", "discardSyncJournal", "github"]
 
     static func parse(_ body: Any, expectedNonce: String) throws -> BridgeCall {
         guard let object = body as? [String: Any],
@@ -19,7 +19,7 @@ enum BridgeValidation {
         }
         let payload = object["payload"] ?? NSNull()
         switch operation {
-        case "loadState", "importBackup", "loadAccountConfig", "loadSyncState":
+        case "loadState", "importBackup", "loadAccountConfig", "loadSyncState", "loadSyncJournal", "clearSyncJournal", "discardSyncJournal":
             guard payload is NSNull else { throw NativeError.invalid("Payload muss null sein") }
         case "saveState", "replaceState", "exportBackup":
             guard let value = payload as? [String: Any],
@@ -30,6 +30,15 @@ enum BridgeValidation {
             let key = operation == "saveAccountConfig" ? "config" : "state"
             guard let value = payload as? [String: Any], value.count == 1,
                   value[key] is [String: Any] else { throw NativeError.invalid("Ungültiger \(key)-Payload") }
+        case "beginSyncJournal":
+            guard let value = payload as? [String: Any], value.count == 1, value["journal"] is [String: Any] else {
+                throw NativeError.invalid("Ungültiger Journal-Payload")
+            }
+            try limitedJournal(value)
+        case "confirmSyncJournal":
+            guard let value = payload as? [String: Any], Set(value.keys) == ["file", "sha"],
+                  let file = value["file"] as? String, let sha = value["sha"] as? String,
+                  file.utf8.count <= 16, sha.utf8.count <= 64 else { throw NativeError.invalid("Ungültige Journal-Bestätigung") }
         case "github":
             guard let value = payload as? [String: Any], value["action"] is String else {
                 throw NativeError.invalid("GitHub-Aktion fehlt")
@@ -37,6 +46,22 @@ enum BridgeValidation {
         default: throw NativeError.invalid("Unbekannte Operation")
         }
         return BridgeCall(id: id, operation: operation, payload: payload)
+    }
+
+    private static func limitedJournal(_ value: Any) throws {
+        var elements = 0, bytes = 0
+        func visit(_ value: Any, depth: Int) throws {
+            elements += 1
+            guard depth <= 32, elements <= 100_000 else { throw NativeError.invalid("Journal-Payload zu tief oder zu umfangreich") }
+            if let object = value as? [String: Any] {
+                for (key, child) in object { bytes += key.utf8.count + 8; try visit(child, depth: depth + 1) }
+            } else if let list = value as? [Any] {
+                for child in list { try visit(child, depth: depth + 1) }
+            } else if let string = value as? String { bytes += string.utf8.count + 8 }
+            else { bytes += 32 }
+            guard bytes <= 4 * 1024 * 1024 else { throw NativeError.invalid("Journal-Payload zu groß") }
+        }
+        try visit(value, depth: 0)
     }
 
     static func validFrame(isMainFrame: Bool, scheme: String?, host: String?, port: Int?, expectedPort: UInt16) -> Bool {
