@@ -27,7 +27,7 @@ export async function fingerprint(value) {
   const digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-export const budgetPart = root => ({ budget: root.budget, plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds });
+export const budgetPart = root => ({ budget: root.budget, plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds, annotations: root.annotations ?? [] });
 const isEmpty = root => {
   const empty = createEmptyDesktopData();
   return stable(root.ledger) === stable(empty.ledger) && stable(budgetPart(root)) === stable(budgetPart(empty));
@@ -67,6 +67,7 @@ function validateBudgetStructure(v) {
   const day = x => { if (!isCalendarDay(x)) bad(); };
   const month = x => { if (!isCalendarMonth(x)) bad(); };
   const opt = (x, fn) => { if (x != null) fn(x); };
+  const trimmed = (x, max = Infinity) => { if (typeof x !== 'string' || !x.length || x !== x.trim() || x.length > max) bad(); };
   const unique = (rows, key) => { if (new Set(rows.map(r => r[key])).size !== rows.length) bad(); };
   const limits = rows => { arr(rows); unique(rows, 'categoryId'); for (const r of rows) { obj(r, ['categoryId','limitCents','purposeId']); id(r.categoryId); cents(r.limitCents); opt(r.purposeId,id); } };
   obj(v.budget,['months','templates','carryovers']); obj(v.plans,['events','links']); obj(v.envelopes,['settings','buckets','allocations']);
@@ -88,6 +89,32 @@ function validateBudgetStructure(v) {
   if (v.envelopes.settings !== null) { obj(v.envelopes.settings,['fundingAccountIds','overdraft']); arr(v.envelopes.settings.fundingAccountIds); if (!v.envelopes.settings.fundingAccountIds.length) bad(); v.envelopes.settings.fundingAccountIds.forEach(id); if (new Set(v.envelopes.settings.fundingAccountIds).size !== v.envelopes.settings.fundingAccountIds.length || !['reject','allowNegative'].includes(v.envelopes.settings.overdraft)) bad(); }
   for (const r of v.envelopes.allocations) { obj(r,['id','month','bucketId','amountCents']); id(r.id); month(r.month); id(r.bucketId); cents(r.amountCents); }
   unique(v.refunds,'id'); for (const r of v.refunds) { obj(r,['id','expenseTransactionId','refundTransactionId','amountCents']); id(r.id); id(r.expenseTransactionId); id(r.refundTransactionId); cents(r.amountCents,true); }
+  if (v.annotations !== undefined) {
+    arr(v.annotations);
+    const seenTransactions = new Set();
+    for (const r of v.annotations) {
+      obj(r, ['transactionId', 'costType', 'scope', 'merchant', 'location', 'tags', 'note']);
+      trimmed(r.transactionId);
+      if (seenTransactions.has(r.transactionId)) bad();
+      seenTransactions.add(r.transactionId);
+      opt(r.costType, x => { if (!['fixed', 'variable', 'one_off'].includes(x)) bad(); });
+      opt(r.scope, x => { if (!['private', 'business'].includes(x)) bad(); });
+      opt(r.merchant, x => trimmed(x, 120));
+      opt(r.location, x => trimmed(x, 120));
+      opt(r.note, x => trimmed(x, 500));
+      if (r.tags !== undefined) {
+        arr(r.tags);
+        if (r.tags.length > 20) bad();
+        const seenTags = new Set();
+        for (const tag of r.tags) {
+          trimmed(tag, 40);
+          const folded = tag.toLowerCase();
+          if (seenTags.has(folded)) bad();
+          seenTags.add(folded);
+        }
+      }
+    }
+  }
 }
 function conflict(reason, localChanged, remoteChanged, files) {
   return { reason, localChanged, remoteChanged, files: copy(files), choices: ['useRemote', 'useLocal', 'cancel'] };
@@ -101,7 +128,10 @@ async function remoteState(transport) {
   if (!ledgerFile) return { data: null, files, rawLedger: null, budgetRevision: 0, budgetLedgerSha: null };
   const parsed = parseLedger(ledgerFile);
   const budget = parseBudget(budgetFile);
-  if (budget) for (const key of ['budget', 'plans', 'goals', 'envelopes', 'refunds']) parsed.root[key] = budget[key];
+  if (budget) {
+    for (const key of ['budget', 'plans', 'goals', 'envelopes', 'refunds']) parsed.root[key] = budget[key];
+    parsed.root.annotations = budget.annotations ?? [];
+  }
   // The ledger is validated on its own in parseLedger. During a partial write,
   // every old budget section can still refer to removed ledger IDs.
   let data, combinationError;

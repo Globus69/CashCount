@@ -9,6 +9,7 @@ if (typeof globalThis.structuredClone !== 'function') {
 
 const pages = [
   ['budget', 'Budget', './budgets-ui.mjs'],
+  ['expenses', 'Ausgaben', './expenses-ui.mjs'],
   ['analytics', 'Auswertungen', './analytics-ui.mjs'],
   ['goals', 'Ziele', './goals-ui.mjs'],
   ['planning', 'Planung', './planning-ui.mjs'],
@@ -29,7 +30,8 @@ const isEmptyRoot = data => Object.keys(data.ledger.settings).length === 0 && da
   data.ledger.transactions.length === 0 && data.ledger.transfers.length === 0 && data.ledger.recurring.length === 0 &&
   data.budget.months.length === 0 && data.budget.templates.length === 0 && data.budget.carryovers.length === 0 &&
   data.plans.events.length === 0 && data.plans.links.length === 0 && data.goals.length === 0 &&
-  data.envelopes.buckets.length === 0 && data.envelopes.allocations.length === 0 && data.refunds.length === 0;
+  data.envelopes.buckets.length === 0 && data.envelopes.allocations.length === 0 && data.refunds.length === 0 &&
+  (data.annotations?.length ?? 0) === 0;
 
 export function createAppStore(request = nativeRequest, onListenerError = () => {}) {
   let data = null;

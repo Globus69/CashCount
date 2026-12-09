@@ -77,6 +77,191 @@ const shareBasisPoints = (partCents, totalCents) => {
   return Math.round((partCents / totalCents) * 1000);
 };
 
+const shareBpsOf = (partCents, totalCents) => {
+  if (totalCents <= 0 || partCents <= 0) return 0;
+  return Math.round((partCents / totalCents) * 10000);
+};
+
+const COST_TYPE_DEFINITIONS = [
+  { key: 'fixed', label: 'Fix' },
+  { key: 'variable', label: 'Variabel' },
+  { key: 'one_off', label: 'Einmalig' },
+  { key: 'none', label: 'Ohne Kostenart' },
+];
+
+const SCOPE_DEFINITIONS = [
+  { key: 'private', label: 'Privat' },
+  { key: 'business', label: 'Beruflich' },
+  { key: 'none', label: 'Ohne Bereich' },
+];
+
+const VALID_COST_TYPES = new Set(['fixed', 'variable', 'one_off']);
+const VALID_SCOPES = new Set(['private', 'business']);
+
+const addAggregateEntry = (map, rawLabel, amountCents) => {
+  const key = rawLabel.toLocaleLowerCase('de');
+  const existing = map.get(key) ?? { label: rawLabel, count: 0, amountCents: 0 };
+  existing.count += 1;
+  existing.amountCents = addCents(existing.amountCents, amountCents);
+  map.set(key, existing);
+};
+
+/**
+ * Summarizes expense annotation breakdowns (merchants, locations, cost types, scopes, and tags)
+ * for a single local calendar month using safe integer cents. `shareBps` uses basis points (0..10000).
+ */
+export function summarizeAnnotationBreakdowns(data, { month, asOfDate, topLimit = 8 } = {}) {
+  if (month === undefined && asOfDate !== undefined && !isCalendarDay(asOfDate)) {
+    throw new RangeError(`Ungültiger Stichtag: ${asOfDate}`);
+  }
+  const targetMonth = month ?? asOfDate?.slice(0, 7);
+  if (!isCalendarMonth(targetMonth)) throw new RangeError(`Ungültiger Monat: ${targetMonth}`);
+  if (!Number.isInteger(topLimit) || topLimit < 0) {
+    throw new RangeError('topLimit muss eine nichtnegative ganze Zahl sein');
+  }
+
+  const transactions = Array.isArray(data?.ledger?.transactions) ? data.ledger.transactions : [];
+  const annotations = Array.isArray(data?.annotations) ? data.annotations : [];
+  const annotationByTxId = new Map();
+  for (const ann of annotations) {
+    if (ann && typeof ann === 'object' && typeof ann.transactionId === 'string') {
+      annotationByTxId.set(ann.transactionId, ann);
+    }
+  }
+
+  let totalExpenseCount = 0;
+  let totalExpenseCents = 0;
+  let classifiedCount = 0;
+  let unclassifiedCount = 0;
+  let unclassifiedCents = 0;
+
+  const merchantMap = new Map();
+  const locationMap = new Map();
+  const tagMap = new Map();
+  const costTypeBuckets = new Map(
+    COST_TYPE_DEFINITIONS.map(def => [def.key, { key: def.key, label: def.label, count: 0, amountCents: 0 }]),
+  );
+  const scopeBuckets = new Map(
+    SCOPE_DEFINITIONS.map(def => [def.key, { key: def.key, label: def.label, count: 0, amountCents: 0 }]),
+  );
+
+  for (const tx of transactions) {
+    if (tx.type !== 'expense' || monthOfDay(tx.date) !== targetMonth) continue;
+    totalExpenseCount += 1;
+    totalExpenseCents = addCents(totalExpenseCents, tx.amountCents);
+
+    const ann = annotationByTxId.get(tx.id) ?? null;
+    const costTypeKey = ann && VALID_COST_TYPES.has(ann.costType) ? ann.costType : 'none';
+    const scopeKey = ann && VALID_SCOPES.has(ann.scope) ? ann.scope : 'none';
+    const merchant = typeof ann?.merchant === 'string' ? ann.merchant.trim() : '';
+    const location = typeof ann?.location === 'string' ? ann.location.trim() : '';
+
+    const rawTags = Array.isArray(ann?.tags) ? ann.tags : [];
+    const txTags = [];
+    const seenTxTags = new Set();
+    for (const rawTag of rawTags) {
+      if (typeof rawTag !== 'string') continue;
+      const trimmed = rawTag.trim();
+      if (!trimmed) continue;
+      const folded = trimmed.toLocaleLowerCase('de');
+      if (seenTxTags.has(folded)) continue;
+      seenTxTags.add(folded);
+      txTags.push(trimmed);
+    }
+
+    const costBucket = costTypeBuckets.get(costTypeKey);
+    costBucket.count += 1;
+    costBucket.amountCents = addCents(costBucket.amountCents, tx.amountCents);
+
+    const scopeBucket = scopeBuckets.get(scopeKey);
+    scopeBucket.count += 1;
+    scopeBucket.amountCents = addCents(scopeBucket.amountCents, tx.amountCents);
+
+    if (merchant) addAggregateEntry(merchantMap, merchant, tx.amountCents);
+    if (location) addAggregateEntry(locationMap, location, tx.amountCents);
+    for (const tag of txTags) addAggregateEntry(tagMap, tag, tx.amountCents);
+
+    const isClassified = costTypeKey !== 'none'
+      || scopeKey !== 'none'
+      || merchant !== ''
+      || location !== ''
+      || txTags.length > 0;
+    if (isClassified) {
+      classifiedCount += 1;
+    } else {
+      unclassifiedCount += 1;
+      unclassifiedCents = addCents(unclassifiedCents, tx.amountCents);
+    }
+  }
+
+  const sortRanked = (a, b) => b.amountCents - a.amountCents || a.label.localeCompare(b.label, 'de');
+
+  const topMerchants = [...merchantMap.values()]
+    .sort(sortRanked)
+    .slice(0, topLimit)
+    .map(entry => ({
+      label: entry.label,
+      count: entry.count,
+      amountCents: entry.amountCents,
+      shareBps: shareBpsOf(entry.amountCents, totalExpenseCents),
+    }));
+
+  const topLocations = [...locationMap.values()]
+    .sort(sortRanked)
+    .slice(0, topLimit)
+    .map(entry => ({
+      label: entry.label,
+      count: entry.count,
+      amountCents: entry.amountCents,
+      shareBps: shareBpsOf(entry.amountCents, totalExpenseCents),
+    }));
+
+  const byCostType = COST_TYPE_DEFINITIONS.map(def => {
+    const bucket = costTypeBuckets.get(def.key);
+    return {
+      key: bucket.key,
+      label: bucket.label,
+      count: bucket.count,
+      amountCents: bucket.amountCents,
+      shareBps: shareBpsOf(bucket.amountCents, totalExpenseCents),
+    };
+  });
+
+  const byScope = SCOPE_DEFINITIONS.map(def => {
+    const bucket = scopeBuckets.get(def.key);
+    return {
+      key: bucket.key,
+      label: bucket.label,
+      count: bucket.count,
+      amountCents: bucket.amountCents,
+      shareBps: shareBpsOf(bucket.amountCents, totalExpenseCents),
+    };
+  });
+
+  const topTags = [...tagMap.values()]
+    .sort(sortRanked)
+    .slice(0, topLimit)
+    .map(entry => ({
+      label: entry.label,
+      count: entry.count,
+      amountCents: entry.amountCents,
+    }));
+
+  return {
+    month: targetMonth,
+    totalExpenseCount,
+    totalExpenseCents,
+    classifiedCount,
+    unclassifiedCount,
+    unclassifiedCents,
+    topMerchants,
+    topLocations,
+    byCostType,
+    byScope,
+    topTags,
+  };
+}
+
 /** Computes monthly cashbook statistics, category breakdowns, daily bars, and a multi-month trend. */
 export function summarizeStatistics(data, { month, asOfDate, trendMonths = 6 } = {}) {
   if (!isCalendarDay(asOfDate)) throw new RangeError(`Ungültiger Stichtag: ${asOfDate}`);

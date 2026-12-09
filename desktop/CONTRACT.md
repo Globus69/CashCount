@@ -12,11 +12,12 @@
   plans: { events: [], links: [] },
   goals: [],
   envelopes: { settings: null, buckets: [], allocations: [] },
-  refunds: []
+  refunds: [],
+  annotations: []
 }
 ```
 
-`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, und ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
+`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays (einschließlich `annotations` in Alt-v1-Daten) werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels, und bei Einträgen in `annotations[]` wird ein fehlendes `tags` kanonisch als `[]` ergänzt. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
 
 **Zweck- und Referenztypen:** `goal.id` ist die Zielreferenz für `plans.events[].goalId`; `goal.purposeId` ist eine separate Zweckkennung für die fachliche Zuordnung von Ziel, Kategorieplan und Fälligkeit. Fehlt sie im v1-Eingang, gilt `goal.id`. Jede Ziel-Zweckkennung ist eindeutig. `categoryLimits[].purposeId` und `plans.events[].purposeId` sind optionale Zweckkennungen; sie dürfen auch einen Zweck ohne Ziel bezeichnen. Bei einem Ereignis mit `goalId` wird ein fehlender `purposeId` kanonisch aus `goal.purposeId` übernommen; sind beide angegeben, müssen sie übereinstimmen. `goalId` bezeichnet dieselbe Verpflichtung und erzeugt keine zweite Reservierung. Umschläge haben ihren eigenen `bucketId`-Namensraum; eine gleichlautende Zielkennung begründet allein keine Kollision. IDs werden nicht aus Namen, Kategorien, Betrag oder Datum erraten.
 
@@ -55,6 +56,19 @@ IDs sind innerhalb jedes Arrays eindeutig; `transactions` und `transfers` teilen
 - `envelopes.allocations[]`: `{id,month,bucketId,amountCents}`; Betrag nichtnegativ. Zuweisungen und verfügbare Mittel sind in der Umschlagrechnung gegen die Finanzierungsbasis zu prüfen; der Datensatz allein behauptet keine Deckung.
 - **Gemeinsame Geldbasis:** `summarizeFunding(canonicalRoot, {asOfDate})` aus `core/funding.mjs` liefert `{envelopeReport, coveredByGoalId, coveredByPurposeMap}`. Die beiden Deckungskarten enthalten die positiven Restmittel des jeweils ausdrücklich verknüpften Umschlags, sonst `0`; bei nicht gedecktem oder ausgeschaltetem Pool überall `0`. `envelopeReport` ist die unveränderte Rechnung von `summarizeEnvelopes` **ohne zusätzliche Zielreservierungen**. Zielbeitrag, Kategorieplan, Planereignis und virtuelle Zielzuweisung sind keine reale Reserve. `summarizeDesktopGoals` begrenzt die nachgewiesene Zieldeckung auf `min(offenes Ziel, gedeckter Umschlagrest)`, unabhängig vom virtuellen Planfortschritt; `freeUseDeductionCents` ist dort nur der ungedeckte offene Teil. Eine gebuchte Zielzahlung ist einmal Ist; der Umschlagrest berücksichtigt zugeordnete Kategorieausgaben. Die Gleichung `Istbasis = freie Mittel + reale positive Umschlagreserven` gilt weiterhin. UI-Aufrufer verwenden diesen Helper statt aus Monatsraten `otherReservations` zu erzeugen; sie können `bucket.goalId` ausdrücklich setzen und Planfortschritt und reale Deckung getrennt anzeigen.
 - `refunds[]`: `{id,expenseTransactionId,refundTransactionId,amountCents}`. Ausgabe und Einnahme müssen existieren, Verknüpfungsbetrag positiv. Summierte Links dürfen weder Ausgabe noch Einnahme übersteigen. Nettoausgabe im Monat der **Erstattung** kann negativ sein; Kategoriezuordnung folgt der Originalausgabe, auch nach späterer Bearbeitung der Kategorienplanung. Unverknüpfte Einnahmen bleiben außen vor.
+
+### Buchungs-Zuordnungen (`annotations[]`)
+
+Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für desktop-seitige Ausgaben- und Buchungs-Metadaten ohne Änderung am mobilen Ledger-v2-JSON. Fehlt `annotations` im v1-Eingang (ältere Backups oder Sync-Dateien), ergänzt `normalizeDesktopData(input)` es kanonisch als `[]`.
+
+- `annotations[]`: `{transactionId, costType?: 'fixed'|'variable'|'one_off'|null, scope?: 'private'|'business'|null, merchant?: string|null, location?: string|null, tags?: string[], note?: string|null}`. Zulässige Felder (Allowlist): `transactionId`, `costType`, `scope`, `merchant`, `location`, `tags`, `note`; unbekannte Felder werden abgewiesen.
+- `transactionId`: Pflicht, gültige ID (`id`), eindeutig innerhalb `annotations[]`, muss auf eine existierende Buchung in `ledger.transactions` verweisen (keine Transfers).
+- `costType`: optional/nullable; wenn nicht `null`, einer der Werte `'fixed'`, `'variable'`, `'one_off'`.
+- `scope`: optional/nullable; wenn nicht `null`, einer der Werte `'private'`, `'business'`.
+- `merchant`: optional/nullable; wenn nicht `null`, getrimmter nichtleerer String (`v === v.trim()`), höchstens 120 Zeichen.
+- `location`: optional/nullable; wenn nicht `null`, getrimmter nichtleerer String (`v === v.trim()`), höchstens 120 Zeichen.
+- `tags`: optional (fehlt -> kanonisch als `[]` ergänzt); wenn vorhanden, Array aus höchstens 20 getrimmten nichtleeren Strings (`v === v.trim()`), je höchstens 40 Zeichen, case-insensitiv eindeutig (`t.toLowerCase()`).
+- `note`: optional/nullable; wenn nicht `null`, getrimmter nichtleerer String (`v === v.trim()`), höchstens 500 Zeichen.
 
 ## Integrität und Persistenz
 

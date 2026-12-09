@@ -1,4 +1,4 @@
-import { computePlanningAids, monthSeries, summarizeStatistics } from '../core/analytics.mjs';
+import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeStatistics } from '../core/analytics.mjs';
 import { isCalendarDay, isCalendarMonth } from '../core/model.mjs';
 import { buildDailyBarChart, buildDonutChart, buildForecastLineChart, buildTrendBarChart } from './charts.mjs';
 
@@ -38,6 +38,27 @@ const shiftMonth = (month, delta) => {
   return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}`;
 };
 
+const formatShareBps = bps => `${(bps / 100).toFixed(1).replace('.', ',')} %`;
+
+const countWord = (count, singular, plural) => `${count} ${count === 1 ? singular : plural}`;
+
+const buildBreakdownTable = (headers, rows) => {
+  const table = el('table');
+  const thead = el('thead');
+  const headRow = el('tr');
+  for (const col of headers) headRow.append(el('th', col));
+  thead.append(headRow);
+  table.append(thead);
+  const tbody = el('tbody');
+  for (const row of rows) {
+    const tr = el('tr');
+    for (const cell of row) tr.append(el('td', cell));
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  return table;
+};
+
 const metricCard = (label, value, hint) => {
   const card = el('article', undefined, 'card stat-card');
   card.append(el('p', label, 'stat-label'), el('p', value, 'stat-value'));
@@ -58,6 +79,7 @@ export function mount(container, ctx) {
     if (disposed) return;
     const data = ctx.getData();
     const stats = summarizeStatistics(data, { month: selectedMonth, asOfDate: today, trendMonths: 6 });
+    const breakdowns = summarizeAnnotationBreakdowns(data, { month: selectedMonth, asOfDate: today });
     const aids = computePlanningAids(data, { asOfDate: today, month: selectedMonth, horizonDays });
 
     const root = el('section', undefined, 'analytics-screen stack');
@@ -151,6 +173,93 @@ export function mount(container, ctx) {
       catPanel.append(table);
     }
     root.append(catPanel);
+
+    const annPanel = el('section', undefined, 'panel stack');
+    annPanel.append(el('h2', 'Ausgaben nach Geschäft, Ort & Art'));
+    if (breakdowns.totalExpenseCount === 0) {
+      annPanel.append(el('p', 'Keine Ausgaben in diesem Monat vorhanden.', 'muted'));
+    } else if (breakdowns.classifiedCount === 0) {
+      annPanel.append(el(
+        'p',
+        `Noch keine Zuordnungen für ${countWord(breakdowns.totalExpenseCount, 'Ausgabe', 'Ausgaben')} (${euro(breakdowns.totalExpenseCents)}) in ${labelMonth(selectedMonth)} vorhanden. Unklassifiziert: ${countWord(breakdowns.unclassifiedCount, 'Buchung', 'Buchungen')} (${euro(breakdowns.unclassifiedCents)}, 100,0 %).`,
+        'muted',
+      ));
+    } else if (breakdowns.unclassifiedCount > 0) {
+      const unclassifiedBps = breakdowns.totalExpenseCents > 0
+        ? Math.round((breakdowns.unclassifiedCents / breakdowns.totalExpenseCents) * 10000)
+        : 0;
+      annPanel.append(el(
+        'p',
+        `Zugeordnet: ${breakdowns.classifiedCount} von ${countWord(breakdowns.totalExpenseCount, 'Ausgabe', 'Ausgaben')} · Unklassifiziert: ${countWord(breakdowns.unclassifiedCount, 'Buchung', 'Buchungen')} (${euro(breakdowns.unclassifiedCents)}, ${formatShareBps(unclassifiedBps)}).`,
+        'muted',
+      ));
+    } else {
+      annPanel.append(el(
+        'p',
+        `Alle ${countWord(breakdowns.totalExpenseCount, 'Ausgabe', 'Ausgaben')} (${euro(breakdowns.totalExpenseCents)}) in ${labelMonth(selectedMonth)} sind zugeordnet (0 unklassifiziert).`,
+        'success',
+      ));
+    }
+
+    const typeScopeGrid = el('div', undefined, 'grid');
+    const costTypeCard = el('article', undefined, 'card stack');
+    costTypeCard.append(
+      el('h3', 'Verteilung nach Kostenart'),
+      buildBreakdownTable(
+        ['Kostenart', 'Buchungen', 'Betrag', 'Anteil'],
+        breakdowns.byCostType.map(row => [row.label, String(row.count), euro(row.amountCents), formatShareBps(row.shareBps)]),
+      ),
+    );
+    const scopeCard = el('article', undefined, 'card stack');
+    scopeCard.append(
+      el('h3', 'Verteilung nach Bereich'),
+      buildBreakdownTable(
+        ['Bereich', 'Buchungen', 'Betrag', 'Anteil'],
+        breakdowns.byScope.map(row => [row.label, String(row.count), euro(row.amountCents), formatShareBps(row.shareBps)]),
+      ),
+    );
+    typeScopeGrid.append(costTypeCard, scopeCard);
+    annPanel.append(typeScopeGrid);
+
+    const topGrid = el('div', undefined, 'grid');
+    const merchantCard = el('article', undefined, 'card stack');
+    merchantCard.append(el('h3', 'Top-Geschäfte'));
+    if (!breakdowns.topMerchants.length) {
+      merchantCard.append(el('p', 'Noch keine Geschäfte zugeordnet.', 'muted'));
+    } else {
+      merchantCard.append(buildBreakdownTable(
+        ['Geschäft', 'Buchungen', 'Betrag', 'Anteil'],
+        breakdowns.topMerchants.map(row => [row.label, String(row.count), euro(row.amountCents), formatShareBps(row.shareBps)]),
+      ));
+    }
+    const locationCard = el('article', undefined, 'card stack');
+    locationCard.append(el('h3', 'Top-Orte'));
+    if (!breakdowns.topLocations.length) {
+      locationCard.append(el('p', 'Noch keine Orte zugeordnet.', 'muted'));
+    } else {
+      locationCard.append(buildBreakdownTable(
+        ['Ort', 'Buchungen', 'Betrag', 'Anteil'],
+        breakdowns.topLocations.map(row => [row.label, String(row.count), euro(row.amountCents), formatShareBps(row.shareBps)]),
+      ));
+    }
+    topGrid.append(merchantCard, locationCard);
+    annPanel.append(topGrid);
+
+    if (breakdowns.topTags.length > 0) {
+      const tagCard = el('article', undefined, 'card stack');
+      tagCard.append(
+        el('h3', 'Top-Tags'),
+        el('p', 'Mehrfach-Tags pro Buchung werden jeweils voll gezählt.', 'muted'),
+      );
+      const tagRow = el('div', undefined, 'badge-row');
+      for (const tag of breakdowns.topTags) {
+        tagRow.append(el('span', `${tag.label}: ${euro(tag.amountCents)} (${tag.count}×)`, 'badge badge-tag'));
+      }
+      tagCard.append(tagRow);
+      annPanel.append(tagCard);
+    }
+
+    root.append(annPanel);
 
     const accountsPanel = el('section', undefined, 'panel');
     accountsPanel.append(el('h2', `Kontostände zum ${today}`));

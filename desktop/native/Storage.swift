@@ -63,6 +63,12 @@ enum NativeJSON {
         for key in rootArrays {
             guard root[key] is [Any] else { throw NativeError.invalid("Fehlender Bereich: \(key)") }
         }
+        if let rawAnnotations = root["annotations"] {
+            guard let annotations = rawAnnotations as? [Any],
+                  annotations.allSatisfy({ $0 is [String: Any] }) else {
+                throw NativeError.invalid("Ungültiger Bereich: annotations")
+            }
+        }
         for (group, arrays) in groups {
             guard let object = root[group] as? [String: Any] else { throw NativeError.invalid("Fehlender Bereich: \(group)") }
             for key in arrays where !(object[key] is [Any]) {
@@ -103,6 +109,8 @@ enum NativeJSON {
             for child in list { try walk(child, depth: depth + 1, path: "\(path)[]") }
         } else if let number = value as? NSNumber {
             guard number.doubleValue.isFinite else { throw NativeError.invalid("Ungültige Zahl") }
+        } else if !(value is String) && !(value is NSNull) {
+            throw NativeError.invalid("Ungültiger JSON-Wert")
         }
     }
 
@@ -163,7 +171,8 @@ enum NativeJSON {
                            "transfers": backup["transfers"]!, "recurring": resolved(recurring)],
                 "budget": ["months": [], "templates": [], "carryovers": []],
                 "plans": ["events": [], "links": []], "goals": [],
-                "envelopes": ["settings": NSNull(), "buckets": [], "allocations": []], "refunds": []
+                "envelopes": ["settings": NSNull(), "buckets": [], "allocations": []], "refunds": [],
+                "annotations": []
             ]
             try validate(root)
             return root

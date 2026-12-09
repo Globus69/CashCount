@@ -39,6 +39,19 @@ node --input-type=module -e 'import { mkdtempSync, writeFileSync } from "node:fs
 | 12. Fenster | App-Fenster schließen und erneut öffnen. | Zuletzt bestätigter Desktop-Stand ist wieder da; ein unbestätigter Dialog hat nichts ersetzt. |
 | 13. Zusatzkonto | Unter „Einstellungen“ nur mit synthetischen Werten „Neuer Kontoname“ und „Startwert in Euro“ ausfüllen, „Erweitert: dauerhafte Konto-ID“ bei Bedarf ansehen, „Neues Konto anlegen“ wählen. „Erweitert: Konfiguration als JSON“ nur separat mit synthetischen Zusatzkonten prüfen. | Neue eindeutige ID, Name und Cent-Startwert erscheinen; bestehende vier Konten samt IDs und Startwerten bleiben unverändert. |
 
+## Ausgaben & Zuordnung (F12)
+
+Mit derselben synthetischen Testvorlage (Schritte 1–13) prüfen; keine echten Finanzdaten oder Namen eingeben:
+
+| Schritt | Handlung | Erwartung |
+| --- | --- | --- |
+| F12.1 Screen & Standardfilter | Den Screen „Ausgaben“ öffnen und zunächst den voreingestellten Filter prüfen. Danach auf „Einnahmen“ und „Alle“ umschalten und wieder auf „Ausgaben“ zurückkehren. | Standardfilter ist **Ausgaben** (z. B. März 2026: drei Testausgaben mit 590,00 € Brutto; die 50,00 € Testeinnahme und 80,00 € Umbuchung fehlen). Bei „Einnahmen“ bzw. „Alle“ erscheint die Testeinnahme ausdrücklich; Umbuchungen verfälschen keine Ausgabensummen. |
+| F12.2 Multifilter & Gruppierung | Mehrere Filter kombinieren (z. B. Zeitraum, Suche, Kategorie, Konto, Kostenart/Bereich, Geschäft, Ort, Umschlag oder „Unklassifiziert“) und die Gruppierung (z. B. nach Geschäft, Ort, Kategorie oder Konto) wechseln. | Trefferliste und Gruppenköpfe zeigen **Brutto**, **Erstattung** und **Netto** getrennt und konsistent (mit aktiver Erstattung aus Schritt 10 sinkt nur Netto, Brutto bleibt 590,00 €). Umschlag-, Plan- und Erstattungsbezug der Buchungen bleiben sichtbar. |
+| F12.3 Inline-Zuordnung & Vorschläge | Bei einer synthetischen Ausgabe (z. B. „Test Lebensmittel“, 260,00 €) inline Kostenart (`Fix`/`Variabel`/`Einmalig`), Bereich (`Privat`/`Beruflich`), synthetisches Geschäft (z. B. „Testmarkt“), synthetischen Ort (z. B. „Teststadt“), freie Tags und eine Desktop-Notiz speichern. Danach bei einer zweiten Testausgabe prüfen, ob bereits genutzte Werte als **Vorschlag-Chips** angeboten und per Klick übernommen werden können. | Die Zuordnung wird in `annotations[]` gespeichert; Betrag, Datum, Konto und Kategorie der zugrunde liegenden Kassenbuch-Buchung bleiben unverändert. Abbruch speichert nichts. |
+| F12.4 Persistenz über Neustart | App-Fenster schließen bzw. App beenden, erneut starten und den Screen „Ausgaben“ öffnen. | Alle gespeicherten Zuordnungen (`annotations[]`) sind wieder vollständig vorhanden. |
+| F12.5 Auswertungen | Zum Screen „Auswertungen“ wechseln und den zugehörigen Monat prüfen. | Die zugeordneten synthetischen Daten erscheinen konsistent in den Auswertungen für **Top-Geschäfte**, **Top-Orte** und **Kostenart**; Kontostände und Brutto-Monatsausgaben bleiben unverändert. |
+| F12.6 Mobiles Ledger unverändert | Desktop-Backup exportieren und (später im persönlichen Sync-Schritt) die beiden GitHub-Dateien vergleichen. | `annotations[]` stehen ausschließlich im Desktop-Stand bzw. in `cashcount-budget-desktop.json`; das mobile Ledger `cashcount-data.json` bleibt im unveränderten CashCount-v2-Format ohne Desktop-Felder. |
+
 ## Persönlicher Sync-Schritt mit eigenen Geräten
 
 Erst nach den synthetischen Schritten und mit einem **separat gesicherten echten Bestand** durchführen. Repository und Token ausschließlich selbst in der App eingeben; sie gehören nicht in diesen Plan oder einen Agentenbericht.
@@ -51,4 +64,4 @@ Vor diesem Schritt muss die technische Abnahme die nativen `loadAccountConfig`-/
 4. Auf dem zweiten Gerät ausschließlich eine harmlose **synthetische** Testbuchung verwenden, falls es ein isoliertes Test-Repository ist. Bei produktivem Repository lieber nur Bestände und unveränderte Konten vergleichen. Die iPhone-Oberfläche bleibt eine Kassenbuchoberfläche ohne Budgetansicht.
 5. Nach App-Neustart den Status erneut abrufen. Eine erneute Token-Eingabe kann nötig sein, weil der Token nur im laufenden Prozess gehalten wird. Bei einem Teilabschluss muss der repositorygebundene Checkpoint `version: 1` und `pendingBudget: true` bewahren, damit der Budget-Upload fortgesetzt werden kann; nach vollständigem Abschluss entfällt `pendingBudget`. Prüfen, dass `cashcount-data.json` weiter das iPhone-Ledger-v2-Format hat und die Budgetdaten separat vorliegen. Zusätzlich prüfen, dass ein Desktop-Backup weder Token noch Sync-Checkpoint enthält.
 
-**Noch nicht als bestanden markieren:** persönlicher App-Start, Fensterschließen und Wiederöffnen, Datei-Import und -Export sowie Sync zwischen zwei Geräten. Automatische Unit- und Headless-Prüfungen ersetzen diese Bedien- und Geräteprüfung nicht.
+**Noch nicht als bestanden markieren:** persönlicher App-Start, Fensterschließen und Wiederöffnen, Datei-Import und -Export, die F12-Prüfschritte („Ausgaben & Zuordnung“) sowie der Sync zwischen zwei Geräten. Automatische Unit- und Headless-Prüfungen ersetzen diese Bedien- und Geräteprüfung nicht.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computePlanningAids, monthSeries, summarizeStatistics } from '../core/analytics.mjs';
+import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeStatistics } from '../core/analytics.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { mount } from '../ui/analytics-ui.mjs';
 import { makeDocument, descendants, button, find } from './acceptance/test-dom.mjs';
@@ -114,4 +114,234 @@ test('analytics UI renders SVG charts, statistics, planning aids, and supports m
   assert.match(view.textContent, /Liquiditätsverlauf \(30 Tage/);
   cleanup();
   assert.equal(view.children.length, 0);
+});
+
+test('summarizeAnnotationBreakdowns handles missing or empty annotations defensively without mutating input', () => {
+  const data = sampleData();
+  delete data.annotations;
+  const original = structuredClone(data);
+  const res = summarizeAnnotationBreakdowns(data, { asOfDate: '2026-03-10' });
+  assert.deepEqual(data, original);
+  assert.equal(res.month, '2026-03');
+  assert.equal(res.totalExpenseCount, 3);
+  assert.equal(res.totalExpenseCents, 21000);
+  assert.equal(res.classifiedCount, 0);
+  assert.equal(res.unclassifiedCount, 3);
+  assert.equal(res.unclassifiedCents, 21000);
+  assert.deepEqual(res.topMerchants, []);
+  assert.deepEqual(res.topLocations, []);
+  assert.deepEqual(res.topTags, []);
+  assert.deepEqual(res.byCostType, [
+    { key: 'fixed', label: 'Fix', count: 0, amountCents: 0, shareBps: 0 },
+    { key: 'variable', label: 'Variabel', count: 0, amountCents: 0, shareBps: 0 },
+    { key: 'one_off', label: 'Einmalig', count: 0, amountCents: 0, shareBps: 0 },
+    { key: 'none', label: 'Ohne Kostenart', count: 3, amountCents: 21000, shareBps: 10000 },
+  ]);
+  assert.deepEqual(res.byScope, [
+    { key: 'private', label: 'Privat', count: 0, amountCents: 0, shareBps: 0 },
+    { key: 'business', label: 'Beruflich', count: 0, amountCents: 0, shareBps: 0 },
+    { key: 'none', label: 'Ohne Bereich', count: 3, amountCents: 21000, shareBps: 10000 },
+  ]);
+
+  const emptyMonth = summarizeAnnotationBreakdowns(sampleData(), { month: '2026-06' });
+  assert.equal(emptyMonth.totalExpenseCount, 0);
+  assert.equal(emptyMonth.totalExpenseCents, 0);
+  assert.equal(emptyMonth.unclassifiedCents, 0);
+  assert.ok(emptyMonth.byCostType.every(row => row.count === 0 && row.amountCents === 0 && row.shareBps === 0));
+  assert.ok(emptyMonth.byScope.every(row => row.count === 0 && row.amountCents === 0 && row.shareBps === 0));
+});
+
+test('summarizeAnnotationBreakdowns validates month, asOfDate and topLimit', () => {
+  const data = sampleData();
+  assert.throws(() => summarizeAnnotationBreakdowns(data, { month: '2026-13' }), RangeError);
+  assert.throws(() => summarizeAnnotationBreakdowns(data, { asOfDate: '2026-02-30' }), RangeError);
+  assert.throws(() => summarizeAnnotationBreakdowns(data, {}), RangeError);
+  assert.throws(() => summarizeAnnotationBreakdowns(data, { month: '2026-03', topLimit: -1 }), RangeError);
+});
+
+test('summarizeAnnotationBreakdowns computes exact cent sums, top merchants/locations sorting & limit, costType, scope, multi-tags and month isolation', () => {
+  const raw = sampleData();
+  raw.ledger.transactions.push(
+    { id: 't7', date: '2026-03-11', type: 'expense', amountCents: 5000, accountId: 'bank', categoryId: 'food' },
+    { id: 't8', date: '2026-03-12', type: 'expense', amountCents: 4000, accountId: 'bank', categoryId: 'mobility' },
+    { id: 't9', date: '2026-03-14', type: 'expense', amountCents: 5000, accountId: 'cash', categoryId: 'food' },
+  );
+  // 2026-03 expenses:
+  // t3: 15000 (REWE, München, variable, private, ['Wocheneinkauf', 'Bio'])
+  // t4:  5000 (Bahn, Berlin, fixed, business, ['Pendeln', 'Bio'])
+  // t5:  1000 (unclassified - empty annotation shell)
+  // t7:  5000 (Aldi, Berlin, variable, private, ['Wocheneinkauf'])
+  // t8:  4000 (REWE, Hamburg, one_off, business, ['Reise', 'Pendeln'])
+  // t9:  5000 (Zara, Augsburg, null costType, null scope, [])
+  // Total 2026-03 expenses = 35000 cents across 6 transactions
+  // t1 (2026-01) and t6 (income in 2026-03) have annotations and MUST be ignored for 2026-03 expenses!
+  raw.annotations = [
+    { transactionId: 't1', costType: 'fixed', scope: 'private', merchant: 'Altmarkt', location: 'Köln', tags: ['Alt'] },
+    { transactionId: 't6', costType: 'fixed', scope: 'business', merchant: 'Arbeitgeber', location: 'Stuttgart', tags: ['Gehalt'] },
+    { transactionId: 't3', costType: 'variable', scope: 'private', merchant: 'REWE', location: 'München', tags: ['Wocheneinkauf', 'Bio'] },
+    { transactionId: 't4', costType: 'fixed', scope: 'business', merchant: 'Bahn', location: 'Berlin', tags: ['Pendeln', 'Bio'] },
+    { transactionId: 't5', costType: null, scope: null, merchant: null, location: null, tags: [] },
+    { transactionId: 't7', costType: 'variable', scope: 'private', merchant: 'Aldi', location: 'Berlin', tags: ['Wocheneinkauf'] },
+    { transactionId: 't8', costType: 'one_off', scope: 'business', merchant: 'REWE', location: 'Hamburg', tags: ['Reise', 'Pendeln'] },
+    { transactionId: 't9', costType: null, scope: null, merchant: 'Zara', location: 'Augsburg', tags: [] },
+  ];
+  const data = normalizeDesktopData(raw);
+  const res = summarizeAnnotationBreakdowns(data, { month: '2026-03', topLimit: 3 });
+
+  assert.equal(res.month, '2026-03');
+  assert.equal(res.totalExpenseCount, 6);
+  assert.equal(res.totalExpenseCents, 35000);
+  assert.equal(res.classifiedCount, 5);
+  assert.equal(res.unclassifiedCount, 1);
+  assert.equal(res.unclassifiedCents, 1000);
+
+  // Merchants: REWE=19000 (2), Aldi=5000 (1), Bahn=5000 (1), Zara=5000 (1) -> top 3 tie-broken alphabetically (Aldi, Bahn)
+  assert.deepEqual(res.topMerchants, [
+    { label: 'REWE', count: 2, amountCents: 19000, shareBps: Math.round((19000 / 35000) * 10000) },
+    { label: 'Aldi', count: 1, amountCents: 5000, shareBps: Math.round((5000 / 35000) * 10000) },
+    { label: 'Bahn', count: 1, amountCents: 5000, shareBps: Math.round((5000 / 35000) * 10000) },
+  ]);
+
+  // Locations: München=15000 (1), Berlin=10000 (2), Augsburg=5000 (1), Hamburg=4000 (1) -> top 3
+  assert.deepEqual(res.topLocations, [
+    { label: 'München', count: 1, amountCents: 15000, shareBps: Math.round((15000 / 35000) * 10000) },
+    { label: 'Berlin', count: 2, amountCents: 10000, shareBps: Math.round((10000 / 35000) * 10000) },
+    { label: 'Augsburg', count: 1, amountCents: 5000, shareBps: Math.round((5000 / 35000) * 10000) },
+  ]);
+
+  // Cost types sum exactly to 35000 cents and 6 transactions
+  assert.deepEqual(res.byCostType, [
+    { key: 'fixed', label: 'Fix', count: 1, amountCents: 5000, shareBps: Math.round((5000 / 35000) * 10000) },
+    { key: 'variable', label: 'Variabel', count: 2, amountCents: 20000, shareBps: Math.round((20000 / 35000) * 10000) },
+    { key: 'one_off', label: 'Einmalig', count: 1, amountCents: 4000, shareBps: Math.round((4000 / 35000) * 10000) },
+    { key: 'none', label: 'Ohne Kostenart', count: 2, amountCents: 6000, shareBps: Math.round((6000 / 35000) * 10000) },
+  ]);
+  assert.equal(res.byCostType.reduce((s, r) => s + r.amountCents, 0), res.totalExpenseCents);
+  assert.equal(res.byCostType.reduce((s, r) => s + r.count, 0), res.totalExpenseCount);
+
+  // Scopes sum exactly to 35000 cents and 6 transactions
+  assert.deepEqual(res.byScope, [
+    { key: 'private', label: 'Privat', count: 2, amountCents: 20000, shareBps: Math.round((20000 / 35000) * 10000) },
+    { key: 'business', label: 'Beruflich', count: 2, amountCents: 9000, shareBps: Math.round((9000 / 35000) * 10000) },
+    { key: 'none', label: 'Ohne Bereich', count: 2, amountCents: 6000, shareBps: Math.round((6000 / 35000) * 10000) },
+  ]);
+  assert.equal(res.byScope.reduce((s, r) => s + r.amountCents, 0), res.totalExpenseCents);
+  assert.equal(res.byScope.reduce((s, r) => s + r.count, 0), res.totalExpenseCount);
+
+  // Multi-tags: Bio=20000 (2), Wocheneinkauf=20000 (2) -> tie broken alphabetically (Bio, Wocheneinkauf), Pendeln=9000 (2), Reise=4000 (1)
+  // Note sum of tag amounts (20000+20000+9000=49000) exceeds totalExpenseCents (35000) because multi-tag tx count per tag.
+  assert.deepEqual(res.topTags, [
+    { label: 'Bio', count: 2, amountCents: 20000 },
+    { label: 'Wocheneinkauf', count: 2, amountCents: 20000 },
+    { label: 'Pendeln', count: 2, amountCents: 9000 },
+  ]);
+  assert.ok(!('shareBps' in res.topTags[0]));
+
+  // Month isolation check for 2026-01
+  const jan = summarizeAnnotationBreakdowns(data, { month: '2026-01' });
+  assert.equal(jan.totalExpenseCount, 1);
+  assert.equal(jan.totalExpenseCents, 20000);
+  assert.deepEqual(jan.topMerchants, [{ label: 'Altmarkt', count: 1, amountCents: 20000, shareBps: 10000 }]);
+});
+
+test('analytics UI renders annotation breakdown section without annotations cleanly and read-only', () => {
+  const { ids, document } = makeDocument();
+  globalThis.document = document;
+  const view = ids.get('view');
+  const data = sampleData();
+  delete data.annotations;
+  let updated = false;
+  const ctx = {
+    getData: () => structuredClone(data),
+    updateData: async () => { updated = true; throw new Error('analytics must not mutate'); },
+    today: () => '2026-03-10',
+    notify() {},
+    nativeRequest: async () => ({}),
+    subscribe: () => () => {},
+  };
+  const cleanup = mount(view, ctx);
+  assert.equal(updated, false);
+  assert.match(view.textContent, /Ausgaben nach Geschäft, Ort & Art/);
+  assert.match(view.textContent, /Noch keine Zuordnungen für 3 Ausgaben/);
+  assert.match(view.textContent, /Unklassifiziert: 3 Buchungen/);
+  assert.match(view.textContent, /Noch keine Geschäfte zugeordnet\./);
+  assert.match(view.textContent, /Noch keine Orte zugeordnet\./);
+  assert.match(view.textContent, /Ohne Kostenart/);
+  assert.match(view.textContent, /Ohne Bereich/);
+  assert.doesNotMatch(view.textContent, /Top-Tags/);
+  cleanup();
+});
+
+test('analytics UI renders annotation breakdowns with merchants, locations, cost types, scopes, tags and escapes user text', () => {
+  const { ids, document } = makeDocument();
+  globalThis.document = document;
+  const view = ids.get('view');
+  const raw = sampleData();
+  raw.annotations = [
+    {
+      transactionId: 't3',
+      costType: 'variable',
+      scope: 'private',
+      merchant: 'REWE <img onerror=1>',
+      location: 'München',
+      tags: ['Wocheneinkauf', 'Bio'],
+    },
+    {
+      transactionId: 't4',
+      costType: 'fixed',
+      scope: 'business',
+      merchant: 'Deutsche Bahn',
+      location: 'Berlin',
+      tags: ['Pendeln'],
+    },
+  ];
+  const data = normalizeDesktopData(raw);
+  const ctx = {
+    getData: () => structuredClone(data),
+    updateData: async () => { throw new Error('analytics must not mutate'); },
+    today: () => '2026-03-10',
+    notify() {},
+    nativeRequest: async () => ({}),
+    subscribe: () => () => {},
+  };
+  const cleanup = mount(view, ctx);
+  assert.match(view.textContent, /Ausgaben nach Geschäft, Ort & Art/);
+  assert.match(view.textContent, /Zugeordnet: 2 von 3 Ausgaben · Unklassifiziert: 1 Buchung \(10,00 €/);
+  assert.match(view.textContent, /REWE <img onerror=1>/);
+  assert.match(view.textContent, /Deutsche Bahn/);
+  assert.match(view.textContent, /München/);
+  assert.match(view.textContent, /Berlin/);
+  assert.match(view.textContent, /Fix/);
+  assert.match(view.textContent, /Variabel/);
+  assert.match(view.textContent, /Einmalig/);
+  assert.match(view.textContent, /Privat/);
+  assert.match(view.textContent, /Beruflich/);
+  assert.match(view.textContent, /Top-Tags/);
+  assert.match(view.textContent, /Wocheneinkauf: 150,00 € \(1×\)/);
+  assert.match(view.textContent, /Bio: 150,00 € \(1×\)/);
+  assert.match(view.textContent, /Pendeln: 50,00 € \(1×\)/);
+  // Ensure user text never created injected HTML elements
+  assert.equal(descendants(view).filter(n => n.tagName === 'img').length, 0);
+  // Switching to February updates the annotation breakdown to that month
+  button(view, '← Vormonat').fire('click');
+  assert.match(view.textContent, /Noch keine Zuordnungen für 1 Ausgabe/);
+  cleanup();
+
+  // All expenses classified -> success message without unclassified warning
+  const allRaw = sampleData();
+  allRaw.annotations = [
+    { transactionId: 't3', costType: 'variable', scope: 'private', merchant: 'REWE', location: 'München', tags: ['Alltag'] },
+    { transactionId: 't4', costType: 'fixed', scope: 'business', merchant: 'Bahn', location: 'Berlin', tags: [] },
+    { transactionId: 't5', costType: 'one_off', scope: 'private', merchant: 'Kiosk', location: 'München', tags: [] },
+  ];
+  const allData = normalizeDesktopData(allRaw);
+  const cleanupAll = mount(view, {
+    ...ctx,
+    getData: () => structuredClone(allData),
+  });
+  assert.match(view.textContent, /Alle 3 Ausgaben \(210,00 €\) in März 2026 sind zugeordnet \(0 unklassifiziert\)\./);
+  // Month with zero expenses (2026-04) shows clean empty state
+  button(view, 'Folgemonat →').fire('click');
+  assert.match(view.textContent, /Keine Ausgaben in diesem Monat vorhanden\./);
+  cleanupAll();
 });

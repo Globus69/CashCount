@@ -27,4 +27,39 @@
 .inline-legend-item{display:inline-flex;align-items:center;gap:6px}
 .chart-axis-text{font-size:11px;fill:#526870}
 .budget-aid-card{margin:1.5rem 0;padding:1.25rem;border:1px solid #b8d2cc;border-radius:.8rem;background:#f7fbfa}
-@media(max-width:600px){.donut-layout{grid-template-columns:1fr}}
+.expenses-screen{display:grid;gap:20px;min-width:0}
+.expenses-screen>*{min-width:0}
+.filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 14px;align-items:end;min-width:0}
+.filter-grid>*{min-width:0}
+.filter-grid input,.filter-grid select{width:100%;min-width:0}
+.summary-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;min-width:0}
+.summary-strip>*{min-width:0}
+.summary-strip .card,.summary-strip .stat-card{padding:16px 18px;border-radius:14px}
+.expense-group{display:grid;gap:12px;min-width:0;background:#fff;border:1px solid #dce6e2;border-radius:18px;padding:18px 20px;box-shadow:0 2px 12px #163c4209}
+.expense-group-header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px 16px;padding-bottom:10px;border-bottom:1px solid #e0e9e5;min-width:0}
+.expense-group-header h2,.expense-group-header h3{margin:0;font-size:18px;line-height:1.25;color:#142d37;overflow-wrap:anywhere}
+.expense-group-header strong,.expense-group-header output{font-variant-numeric:tabular-nums;white-space:nowrap;color:#142d37}
+.expense-card{display:grid;gap:10px;padding:14px 16px;border:1px solid #dce6e2;border-radius:14px;background:#f9fcfb;min-width:0;transition:border-color .15s ease,background-color .15s ease}
+.expense-card:hover{border-color:#b4cec7;background:#fff}
+.expense-card:focus-within{border-color:#47b99d;background:#fff}
+.expense-card h3,.expense-card h4,.expense-card p{margin:0;overflow-wrap:anywhere}
+.expense-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:#46616a;min-width:0;overflow-wrap:anywhere}
+.expense-meta strong,.expense-meta output{color:#142d37;font-variant-numeric:tabular-nums}
+.badge-row{display:flex;flex-wrap:wrap;align-items:center;gap:7px;min-width:0}
+.badge{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 10px;border-radius:999px;border:1px solid #c9dcd7;background:#eef6f4;color:#153a43;font-size:13px;font-weight:650;line-height:1.35;overflow-wrap:anywhere}
+.badge-cost{background:#e4f3ef;border-color:#9ecfc3;color:#11473e}
+.badge-scope{background:#e9effc;border-color:#b7c9f0;color:#1e3a6e}
+.badge-tag{background:#f4eefc;border-color:#cdb9eb;color:#46266f}
+.badge-link{background:#fff2dc;border-color:#e4c183;color:#6e440c}
+.badge-muted{background:#f1f4f4;border-color:#d3dddd;color:#4a5f66}
+.inline-editor{margin-top:6px;padding:16px;border:1px solid #bfd5cf;border-radius:12px;background:#fff;display:grid;gap:14px;min-width:0;box-shadow:0 2px 8px #163c420c}
+.inline-editor>*{min-width:0}
+.inline-editor input,.inline-editor select,.inline-editor textarea{width:100%;min-width:0}
+.chip-list{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.chip-btn{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:34px;padding:5px 12px;border:1px solid #aac5bf;border-radius:999px;background:#fff;color:#164b46;font:inherit;font-size:13.5px;font-weight:650;line-height:1.3;cursor:pointer;overflow-wrap:anywhere;transition:background-color .12s ease,border-color .12s ease,color .12s ease}
+.chip-btn:hover{background:#eaf6f2;border-color:#7eb3a6}
+.chip-btn:focus-visible{outline:3px solid #47b99d;outline-offset:2px}
+.chip-btn[aria-pressed="true"],.chip-btn.active,.chip-btn.is-active,.chip-btn[data-active="true"]{background:#176c5c;border-color:#176c5c;color:#fff}
+.chip-btn[aria-pressed="true"]:hover,.chip-btn.active:hover,.chip-btn.is-active:hover,.chip-btn[data-active="true"]:hover{background:#0e584b;border-color:#0e584b}
+.chip-btn:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:600px){.donut-layout{grid-template-columns:1fr}.filter-grid,.summary-strip{grid-template-columns:1fr}.expense-group{padding:14px}.expense-card,.inline-editor{padding:12px}}

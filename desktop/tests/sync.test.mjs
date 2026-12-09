@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSyncClient, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
+import { createSyncClient, budgetPart, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
 import { desktopSnapshot, IDS } from './integration/fixtures.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { summarizeFunding } from '../core/funding.mjs';
@@ -391,4 +391,134 @@ test('remote choice cannot silently pull a newer mobile revision', async () => {
   const result = await c.pull(local, point, { resolution: 'useRemote' });
   assert.equal(result.status, 'conflict');
   assert.equal(result.conflict.reason, 'remoteChangedAfterChoice');
+});
+
+test('annotations push and pull write only BUDGET_FILE and leave LEDGER_FILE untouched', async () => {
+  const t = fake(), c = createSyncClient(t), base = withBudget();
+  assert.deepEqual(budgetPart(base).annotations, []);
+  let point = (await c.inspect(base)).checkpoint;
+  point = (await c.push(base, point, { confirmed: true })).checkpoint;
+  const ledgerBefore = t.files.get(LEDGER_FILE).content;
+  const ledgerShaBefore = t.files.get(LEDGER_FILE).sha;
+  assert.equal(JSON.parse(ledgerBefore).annotations, undefined);
+
+  const edited = structuredClone(base);
+  edited.annotations = [
+    {
+      transactionId: IDS.foodExpense,
+      costType: 'variable',
+      scope: 'private',
+      merchant: 'Testmarkt',
+      location: 'Berlin',
+      tags: ['Wocheneinkauf', 'Bio'],
+      note: 'Synthetische Zuordnung',
+    },
+    {
+      transactionId: IDS.insurancePayment,
+      costType: 'fixed',
+      scope: 'business',
+      merchant: null,
+      location: null,
+      tags: [],
+      note: null,
+    },
+    {
+      transactionId: IDS.travelExpense,
+      costType: 'one_off',
+      merchant: 'm'.repeat(120),
+      location: 'l'.repeat(120),
+      tags: Array.from({ length: 20 }, (_, i) => `${'t'.repeat(37)}-${String(i).padStart(2, '0')}`),
+      note: 'n'.repeat(500),
+    },
+  ];
+  const expectedAnnotations = normalizeDesktopData(edited).annotations;
+  assert.deepEqual(budgetPart(edited).annotations, edited.annotations);
+
+  const pushed = await c.push(edited, point, { confirmed: true });
+  assert.equal(pushed.status, 'synced');
+  assert.equal(t.calls.filter(x => x[0] === 'write' && x[1] === LEDGER_FILE).length, 1);
+  assert.equal(t.calls.filter(x => x[0] === 'write' && x[1] === BUDGET_FILE).length, 2);
+  assert.equal(t.files.get(LEDGER_FILE).content, ledgerBefore);
+  assert.equal(t.files.get(LEDGER_FILE).sha, ledgerShaBefore);
+  assert.equal(JSON.parse(t.files.get(LEDGER_FILE).content).annotations, undefined);
+  assert.deepEqual(JSON.parse(t.files.get(BUDGET_FILE).content).annotations, expectedAnnotations);
+
+  const fresh = createSyncClient(t);
+  const inspected = await fresh.inspect(createEmptyDesktopData());
+  assert.equal(inspected.status, 'ready');
+  assert.deepEqual(inspected.remote.annotations, expectedAnnotations);
+  const pulled = await fresh.pull(createEmptyDesktopData(), inspected.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.deepEqual(pulled.data.annotations, expectedAnnotations);
+  assert.deepEqual(pulled.data.ledger, normalizeDesktopData(edited).ledger);
+});
+
+test('legacy v1 remote budget without annotations field loads cleanly as empty array', async () => {
+  const t = fake(), c = createSyncClient(t), base = withBudget();
+  let point = (await c.inspect(base)).checkpoint;
+  point = (await c.push(base, point, { confirmed: true })).checkpoint;
+  const legacyBudget = JSON.parse(t.files.get(BUDGET_FILE).content);
+  delete legacyBudget.annotations;
+  assert.equal('annotations' in legacyBudget, false);
+  t.files.set(BUDGET_FILE, { sha: sha(800), content: JSON.stringify(legacyBudget) });
+
+  const fresh = createSyncClient(t);
+  const inspected = await fresh.inspect(createEmptyDesktopData());
+  assert.equal(inspected.status, 'ready');
+  assert.deepEqual(inspected.remote.annotations, []);
+  const pulled = await fresh.pull(createEmptyDesktopData(), inspected.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.deepEqual(pulled.data.annotations, []);
+
+  // Remote annotation entry without optional tags field also loads cleanly.
+  const withoutTags = JSON.parse(t.files.get(BUDGET_FILE).content);
+  withoutTags.annotations = [{ transactionId: IDS.foodExpense, costType: 'one_off' }];
+  t.files.set(BUDGET_FILE, { sha: sha(801), content: JSON.stringify(withoutTags) });
+  const pulledOmittedTags = await createSyncClient(t).pull(createEmptyDesktopData());
+  assert.equal(pulledOmittedTags.status, 'pulled');
+  assert.deepEqual(pulledOmittedTags.data.annotations, [{ transactionId: IDS.foodExpense, costType: 'one_off', tags: [] }]);
+});
+
+test('invalid annotations in remote budget are rejected as SYNC_FORMAT without writing', async () => {
+  const t = fake(), c = createSyncClient(t), base = withBudget();
+  let point = (await c.inspect(base)).checkpoint;
+  point = (await c.push(base, point, { confirmed: true })).checkpoint;
+  const original = JSON.parse(t.files.get(BUDGET_FILE).content);
+
+  const invalidCases = [
+    budget => { budget.annotations = null; },
+    budget => { budget.annotations = {}; },
+    budget => { budget.annotations = [null]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, unexpected: true }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, costType: 'recurring' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, scope: 'shared' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense }, { transactionId: IDS.foodExpense }]; },
+    budget => { budget.annotations = [{ transactionId: ` ${IDS.foodExpense}` }]; },
+    budget => { budget.annotations = [{ transactionId: '   ' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, merchant: '' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, merchant: ' Laden ' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, merchant: 'm'.repeat(121) }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, location: ' Berlin ' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, location: 'l'.repeat(121) }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, note: ' Notiz ' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, note: 'n'.repeat(501) }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, tags: null }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, tags: Array.from({ length: 21 }, (_, i) => `tag-${i}`) }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, tags: ['t'.repeat(41)] }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, tags: [' Büro'] }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, tags: ['Büro', 'büro'] }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, token: 'synthetic-secret' }]; },
+    budget => { budget.annotations = [{ transactionId: IDS.foodExpense, apiKey: 'synthetic-key' }]; },
+    budget => { budget.annotations = [{ transactionId: 'missing-transaction' }]; },
+  ];
+
+  for (const [index, mutate] of invalidCases.entries()) {
+    const invalid = structuredClone(original);
+    mutate(invalid);
+    t.files.set(BUDGET_FILE, { sha: sha(900 + index), content: JSON.stringify(invalid) });
+    const inspected = await c.inspect(base, point);
+    assert.equal(inspected.status, 'invalid', `case ${index} should be invalid`);
+    assert.equal(inspected.error.code, 'SYNC_FORMAT', `case ${index} should fail with SYNC_FORMAT`);
+  }
+  assert.equal(t.calls.filter(x => x[0] === 'write').length, 2);
 });

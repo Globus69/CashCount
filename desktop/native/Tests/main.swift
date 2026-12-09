@@ -62,7 +62,9 @@ check(try NativeJSON.backupRoot(from: exported)["budgetDesktopVersion"] as? Int 
 let mobile: [String: Any] = ["meta": ["app": "CashCount", "version": 2],
     "settings": [:], "accounts": [], "categories": [], "transactions": [], "transfers": [], "recurring": []]
 let mobileBytes = try JSONSerialization.data(withJSONObject: mobile)
-check(try (NativeJSON.backupRoot(from: mobileBytes)["ledger"] as? [String: Any])?["accounts"] is [Any], "mobiles v2-Backup gelesen")
+let mobileRoot = try NativeJSON.backupRoot(from: mobileBytes)
+check((mobileRoot["ledger"] as? [String: Any])?["accounts"] is [Any], "mobiles v2-Backup gelesen")
+check((mobileRoot["annotations"] as? [Any])?.isEmpty == true, "mobiles v2-Backup ergänzt annotations[]")
 var legacyMobile = mobile
 legacyMobile["settings"] = ["defaultAccountId": "main"]
 legacyMobile["accounts"] = [["id": "main", "name": "Bar", "startBalanceCents": -10], ["id": "other", "name": "Bank", "startBalanceCents": 50]]
@@ -70,6 +72,7 @@ legacyMobile["transactions"] = [["id": "old", "amountCents": 100], ["id": "null-
 legacyMobile["recurring"] = [["id": "rule", "amountCents": 10]]
 let legacyBytes = try JSONSerialization.data(withJSONObject: legacyMobile)
 let legacyRoot = try NativeJSON.backupRoot(from: legacyBytes)
+check((legacyRoot["annotations"] as? [Any])?.isEmpty == true, "Legacy-Mobile-v2-Backup ergänzt annotations[]")
 let legacyLedger = legacyRoot["ledger"] as! [String: Any]
 let legacyTransactions = legacyLedger["transactions"] as! [[String: Any]]
 check(legacyTransactions[0]["accountId"] as? String == "main" && legacyTransactions[1]["accountId"] as? String == "main" && legacyTransactions[2]["accountId"] as? String == "main" && legacyTransactions[3]["accountId"] as? String == "other", "nur fehlende mobile Buchungskonten ergänzt")
@@ -94,6 +97,109 @@ check(try Data(contentsOf: store.stateURL) == replacementBytes, "Root nach Siche
 try FileManager.default.removeItem(at: backupURL)
 try store.save(empty)
 check(!FileManager.default.fileExists(atPath: backupURL.path), "gewöhnliches Save erzeugt keine Import-Sicherung")
+
+// F12: optionales Wurzel-Array annotations[]
+let legacyV1Loaded = try store.load()
+check(legacyV1Loaded != nil && legacyV1Loaded?["annotations"] == nil, "älterer v1-Root ohne annotations bleibt ladbar")
+let legacyV1Imported = try NativeJSON.backupRoot(from: exported)
+check(legacyV1Imported["budgetDesktopVersion"] as? Int == 1 && legacyV1Imported["annotations"] == nil, "älteres v1-Backup ohne annotations bleibt importierbar")
+
+var withAnnotations = empty
+let sampleAnnotations: [[String: Any]] = [
+    [
+        "id": "ann-1",
+        "transactionId": "tx-1",
+        "costType": "fixed",
+        "scope": "private",
+        "merchant": "Stadtwerke",
+        "location": "Berlin",
+        "tags": ["energie", "monatlich"],
+        "note": "Abschlag Strom"
+    ],
+    [
+        "id": "ann-2",
+        "transactionId": "tx-2",
+        "costType": "variable",
+        "scope": "work",
+        "merchant": "Bäckerei Nord",
+        "location": "Hamburg",
+        "tags": [],
+        "note": ""
+    ]
+]
+withAnnotations["annotations"] = sampleAnnotations
+try store.save(withAnnotations)
+let loadedAnnotated = try store.load()
+let loadedAnnotations = loadedAnnotated?["annotations"] as? [[String: Any]]
+check(loadedAnnotations?.count == 2 &&
+      loadedAnnotations?[0]["id"] as? String == "ann-1" &&
+      loadedAnnotations?[0]["transactionId"] as? String == "tx-1" &&
+      loadedAnnotations?[0]["costType"] as? String == "fixed" &&
+      loadedAnnotations?[0]["scope"] as? String == "private" &&
+      loadedAnnotations?[0]["merchant"] as? String == "Stadtwerke" &&
+      loadedAnnotations?[0]["location"] as? String == "Berlin" &&
+      (loadedAnnotations?[0]["tags"] as? [String]) == ["energie", "monatlich"] &&
+      loadedAnnotations?[0]["note"] as? String == "Abschlag Strom" &&
+      loadedAnnotations?[1]["costType"] as? String == "variable" &&
+      loadedAnnotations?[1]["scope"] as? String == "work" &&
+      loadedAnnotations?[1]["merchant"] as? String == "Bäckerei Nord" &&
+      loadedAnnotations?[1]["location"] as? String == "Hamburg" &&
+      (loadedAnnotations?[1]["tags"] as? [String]) == [] &&
+      loadedAnnotations?[1]["note"] as? String == "",
+      "Root mit annotations verlustfrei gespeichert und geladen")
+
+let exportedAnnotated = try NativeJSON.exportBackup(withAnnotations)
+let importedAnnotated = try NativeJSON.backupRoot(from: exportedAnnotated)
+let importedAnnotations = importedAnnotated["annotations"] as? [[String: Any]]
+check(importedAnnotations?.count == 2 &&
+      importedAnnotations?[0]["costType"] as? String == "fixed" &&
+      importedAnnotations?[0]["scope"] as? String == "private" &&
+      importedAnnotations?[0]["merchant"] as? String == "Stadtwerke" &&
+      importedAnnotations?[0]["location"] as? String == "Berlin" &&
+      (importedAnnotations?[0]["tags"] as? [String]) == ["energie", "monatlich"] &&
+      importedAnnotations?[0]["note"] as? String == "Abschlag Strom",
+      "v1-Desktop-Backup erhält annotations verlustfrei")
+
+try store.save(mobileRoot)
+let savedMobileRoot = try store.load()
+check((savedMobileRoot?["annotations"] as? [Any])?.isEmpty == true, "importierter Mobile-v2-Root mit annotations[] speicher- und ladbar")
+
+var badAnnotations = empty
+badAnnotations["annotations"] = ["not": "an-array"]
+rejects("annotations als Objekt abgewiesen") { try store.save(badAnnotations) }
+badAnnotations["annotations"] = "keine-liste"
+rejects("annotations als String abgewiesen") { try store.save(badAnnotations) }
+badAnnotations["annotations"] = 42
+rejects("annotations als Zahl abgewiesen") { try store.save(badAnnotations) }
+badAnnotations["annotations"] = NSNull()
+rejects("annotations als null abgewiesen") { try store.save(badAnnotations) }
+badAnnotations["annotations"] = ["kein-objekt"]
+rejects("annotations mit Nicht-Objekt-Element abgewiesen") { try store.save(badAnnotations) }
+badAnnotations["annotations"] = [["id": "ok"], 123]
+rejects("annotations mit gemischtem Nicht-Objekt-Element abgewiesen") { try store.save(badAnnotations) }
+
+var secretAnnotation = empty
+secretAnnotation["annotations"] = [["id": "ann-s", "costType": "fixed", "apiToken": "synthetisch"]]
+rejects("Geheimfeld direkt in annotations beim Speichern abgewiesen") { try store.save(secretAnnotation) }
+rejects("Geheimfeld direkt in annotations beim Export abgewiesen") { _ = try NativeJSON.exportBackup(secretAnnotation) }
+let secretAnnotationBackup = try JSONSerialization.data(withJSONObject: ["meta": ["app": "CashCountDesktop", "version": 1], "data": secretAnnotation])
+rejects("Geheimfeld direkt in annotations beim Backup-Import abgewiesen") { _ = try NativeJSON.backupRoot(from: secretAnnotationBackup) }
+secretAnnotation["annotations"] = [["id": "ann-s2", "meta": ["password": "synthetisch"]]]
+rejects("verschachteltes Geheimfeld in annotations abgewiesen") { try store.save(secretAnnotation) }
+
+var deepAnnotationValue: Any = "ende"
+for _ in 0..<40 { deepAnnotationValue = ["nested": deepAnnotationValue] }
+var deepAnnotation = empty
+deepAnnotation["annotations"] = [["id": "ann-deep", "extra": deepAnnotationValue]]
+rejects("übermäßig tief verschachtelte annotations abgewiesen") { try store.save(deepAnnotation) }
+
+var invalidTypeAnnotation = empty
+invalidTypeAnnotation["annotations"] = [["id": "ann-nan", "extra": Double.nan]]
+rejects("ungültige Zahl in annotations abgewiesen") { try store.save(invalidTypeAnnotation) }
+invalidTypeAnnotation["annotations"] = [["id": "ann-date", "extra": Date()]]
+rejects("ungültiger JSON-Typ in annotations abgewiesen") { try store.save(invalidTypeAnnotation) }
+
+try store.save(empty)
 
 let impossible = sandbox.appendingPathComponent("directory-target")
 try FileManager.default.createDirectory(at: impossible, withIntermediateDirectories: false)

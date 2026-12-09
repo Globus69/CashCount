@@ -1,6 +1,6 @@
 # CashCount · Projektaufgaben
 
-**Stand: 09.12.2026 · Ziel: native macOS-App.** Mobile App später; privater iPhone-Sync ist bereits Teil der Desktop-Abnahme. Maßgeblich sind [12-ENTSCHEIDUNG](docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md), [Desktop-Vertrag](desktop/CONTRACT.md), [UI-Vertrag](desktop/UI-CONTRACT.md) und [Sync-Vertrag](desktop/SYNC.md). Die Entscheidungsvorlage empfahl ursprünglich nur Paket A; Stefan hat inzwischen **alle elf Funktionen** beauftragt. `[x]` unten bedeutet belegte **Modul- und UI-Implementierung**, keine Gesamtfreigabe.
+**Stand: 09.12.2026 · Ziel: native macOS-App.** Mobile App später; privater iPhone-Sync ist bereits Teil der Desktop-Abnahme. Maßgeblich sind [12-ENTSCHEIDUNG](docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md), [Desktop-Vertrag](desktop/CONTRACT.md), [UI-Vertrag](desktop/UI-CONTRACT.md) und [Sync-Vertrag](desktop/SYNC.md). Die Entscheidungsvorlage empfahl ursprünglich nur Paket A; Stefan hat inzwischen **alle elf Funktionen** beauftragt, ergänzt um die neue Ausbaustufe **F12 Ausgaben & Zuordnung** (noch `[ ]` solange die Gesamtabnahme läuft). `[x]` unten bedeutet belegte **Modul- und UI-Implementierung**, keine Gesamtfreigabe.
 
 ## Bereits implementiert: Modul und Oberfläche
 
@@ -15,6 +15,10 @@
 - [x] **F09 Was-wäre-wenn** · Betrag/Termin nur in der Vorschau geändert.
 - [x] **F10 Gedecktes Umschlagbudget** · Zuweisung prüft den Istbestand ausgewählter Konten; Defizit und ungedeckter Betrag bleiben sichtbar. Ein optionaler Zielbezug verwendet dieselbe Deckung nur einmal.
 - [x] **F11 Erstattungszuordnung** · Explizite Teilbeträge; getrennt beschriftetes Netto im Erstattungsmonat.
+
+## Neue Ausbaustufe (in Umsetzung / Abnahme läuft)
+
+- [ ] **F12 Ausgaben & Zuordnung** · Einzelbuchungsansicht mit Fokus Ausgaben und optionalem Einnahmen-/Alle-Filter; Desktop-Zuordnung je Buchung in `annotations[]` für Kostenart (Fix/Variabel/Einmalig), Bereich (Privat/Beruflich), Geschäft, Ort, freie Tags und Desktop-Notiz; Anzeige von Umschlag-, Plan- und Erstattungsbezug; Multifilter und Gruppierung mit Brutto/Erstattung/Netto; Inline-Einzelzuordnung mit Vorschlägen; Auswertungen für Top-Geschäfte, Top-Orte und Kostenart; GitHub-Sync ausschließlich über `cashcount-budget-desktop.json` bei unverändertem mobilem Ledger `cashcount-data.json`.
 
 ## Automatisch geprüft, noch keine Gesamtfreigabe
 

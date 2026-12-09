@@ -79,6 +79,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.deepEqual(f.beforeImport, null);
     assert.deepEqual(f.app.store.getData().ledger, parseLegacyBackup(mobile).ledger);
     const originalLedger = structuredClone(f.app.store.getData().ledger);
+    const originalLedgerJson = JSON.stringify(originalLedger);
 
     await f.navigate('Budget');
     requireField(f.view, 'Gesamtlimit in Euro').value = '500,00';
@@ -172,8 +173,63 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.match(f.view.textContent, /Durch Umschlag für dieses Ziel nachgewiesen[\s\S]*60,00/);
     assert.match(f.view.textContent, /Virtuell zugewiesen[\s\S]*50,00/);
 
+    await f.navigate('Ausgaben');
+    const expenseCards = () => descendants(f.view).filter(node => node.tagName === 'article' && node.dataset.transactionId);
+    assert.deepEqual(expenseCards().map(node => node.dataset.transactionId).sort(), [IDs.expense, IDs.otherExpense].sort());
+    assert.doesNotMatch(f.view.textContent, /Einnahme\s*\+50,00/);
+    await click(f.view, 'Einnahmen');
+    assert.deepEqual(expenseCards().map(node => node.dataset.transactionId), [IDs.received]);
+    assert.match(f.view.textContent, /50,00/);
+    await click(f.view, 'Alle');
+    assert.deepEqual(expenseCards().map(node => node.dataset.transactionId).sort(), [IDs.expense, IDs.otherExpense, IDs.received].sort());
+    await click(f.view, 'Ausgaben');
+    assert.deepEqual(expenseCards().map(node => node.dataset.transactionId).sort(), [IDs.expense, IDs.otherExpense].sort());
+
+    const targetCardBefore = expenseCards().find(node => node.dataset.transactionId === IDs.expense);
+    assert.ok(targetCardBefore, 'Buchungskarte für synthetic-expense');
+    await click(targetCardBefore, 'Zuordnen');
+    const targetCardEditing = expenseCards().find(node => node.dataset.transactionId === IDs.expense);
+    const inlineForm = find(targetCardEditing, 'form', () => true);
+    assert.ok(inlineForm, 'Inline-Editor für Einzelzuordnung');
+    const costField = requireField(inlineForm, 'Kostenart');
+    costField.value = 'variable';
+    await costField.fire('change');
+    const scopeField = requireField(inlineForm, 'Bereich');
+    scopeField.value = 'private';
+    await scopeField.fire('change');
+    const merchantField = requireField(inlineForm, 'Geschäft');
+    merchantField.value = 'BioMarkt Synthetik';
+    await merchantField.fire('input');
+    const locationField = requireField(inlineForm, 'Ort');
+    locationField.value = 'Musterstadt';
+    await locationField.fire('input');
+    const tagsField = requireField(inlineForm, 'Freie Tags (kommagetrennt)');
+    tagsField.value = 'Wocheneinkauf, Bio';
+    await tagsField.fire('input');
+    const savesBeforeAnnotation = f.calls.filter(call => call.operation === 'saveState').length;
+    await click(inlineForm, 'Zuordnung speichern');
+    assert.equal(f.calls.filter(call => call.operation === 'saveState').length, savesBeforeAnnotation + 1);
+    const expectedAnnotations = [{
+      transactionId: IDs.expense,
+      costType: 'variable',
+      scope: 'private',
+      merchant: 'BioMarkt Synthetik',
+      location: 'Musterstadt',
+      tags: ['Wocheneinkauf', 'Bio'],
+    }];
+    assert.deepEqual(f.app.store.getData().annotations, expectedAnnotations);
+    assert.deepEqual(f.disk.annotations, expectedAnnotations);
+    assert.equal(JSON.stringify(f.app.store.getData().ledger), originalLedgerJson);
+    assert.equal(JSON.stringify(f.disk.ledger), originalLedgerJson);
+    assert.match(f.view.textContent, /BioMarkt Synthetik/);
+    assert.match(f.view.textContent, /Musterstadt/);
+    assert.match(f.view.textContent, /#Wocheneinkauf/);
+
     await f.navigate('Auswertungen');
     assert.match(f.view.textContent, /Ausgaben nach Bereich/);
+    assert.match(f.view.textContent, /Ausgaben nach Geschäft, Ort & Art/);
+    assert.match(f.view.textContent, /BioMarkt Synthetik/);
+    assert.match(f.view.textContent, /Musterstadt/);
     assert.ok(descendants(f.view).some(node => node.tagName === 'svg'));
 
     await f.navigate('Erstattungen');

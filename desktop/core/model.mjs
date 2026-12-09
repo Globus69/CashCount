@@ -24,6 +24,9 @@ const id = (v, p) => typeof v === 'string' && v.trim() && v === v.trim() ? v : f
 const name = (v, p) => typeof v === 'string' && v.trim() ? v : fail('NAME', p);
 const bool = (v, p) => typeof v === 'boolean' ? v : fail('BOOLEAN', p);
 const enumValue = (v, values, p) => values.includes(v) ? v : fail('ENUM', p);
+const trimmedText = (max) => (v, p) => (
+  typeof v === 'string' && v.trim() && v === v.trim() && v.length <= max ? v : fail('STRING', p)
+);
 const optional = (o, k, fn, p, nullable = false) => {
   if (!own(o, k)) return;
   if (o[k] === null && nullable) return;
@@ -212,13 +215,14 @@ export function createEmptyDesktopData() {
     ledger: { settings: {}, accounts: [], categories: [], transactions: [], transfers: [], recurring: [] },
     budget: { months: [], templates: [], carryovers: [] },
     plans: { events: [], links: [] }, goals: [],
-    envelopes: { settings: null, buckets: [], allocations: [] }, refunds: []
+    envelopes: { settings: null, buckets: [], allocations: [] }, refunds: [],
+    annotations: []
   };
 }
 
 export function normalizeDesktopData(input) {
   const raw = object(input, 'root');
-  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds'], 'root');
+  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations'], 'root');
   if (raw.budgetDesktopVersion !== BUDGET_DESKTOP_VERSION) fail('VERSION', 'budgetDesktopVersion');
   const d = createEmptyDesktopData();
   d.ledger = validateLedger(raw.ledger);
@@ -238,6 +242,7 @@ export function normalizeDesktopData(input) {
   d.envelopes = copyArea(raw.envelopes, d.envelopes, 'envelopes', ['settings','buckets','allocations']);
   d.goals = raw.goals === undefined ? [] : clone(array(raw.goals,'goals'),'goals');
   d.refunds = raw.refunds === undefined ? [] : clone(array(raw.refunds,'refunds'),'refunds');
+  d.annotations = raw.annotations === undefined ? [] : clone(array(raw.annotations,'annotations'),'annotations');
   const rows = (items,p,key,allowed,fn) => {
     array(items,p); unique(items,key,p);
     items.forEach((row,i) => { const q = `${p}[${i}]`; object(row,q); fields(row,allowed,q); fn(row,q); });
@@ -381,6 +386,25 @@ export function normalizeDesktopData(input) {
   }
   for (const [key,total] of expenseTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
   for (const [key,total] of refundTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
+  rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {
+    ref(id(a.transactionId,`${p}.transactionId`),tx,`${p}.transactionId`);
+    optional(a,'costType',(v,q) => enumValue(v,['fixed','variable','one_off'],q),p,true);
+    optional(a,'scope',(v,q) => enumValue(v,['private','business'],q),p,true);
+    optional(a,'merchant',trimmedText(120),p,true);
+    optional(a,'location',trimmedText(120),p,true);
+    if (!own(a,'tags')) a.tags = [];
+    array(a.tags,`${p}.tags`);
+    if (a.tags.length > 20) fail('ARRAY',`${p}.tags`,'at most 20 tags allowed');
+    const seenTags = new Set();
+    a.tags.forEach((tag,i) => {
+      const q = `${p}.tags[${i}]`;
+      trimmedText(40)(tag,q);
+      const folded = tag.toLowerCase();
+      if (seenTags.has(folded)) fail('DUPLICATE',q);
+      seenTags.add(folded);
+    });
+    optional(a,'note',trimmedText(500),p,true);
+  });
   return d;
 }
 

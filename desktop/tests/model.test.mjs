@@ -51,6 +51,7 @@ test('exports and empty desktop root', () => {
   const empty = createEmptyDesktopData();
   assert.deepEqual(validateDesktopData(empty), empty);
   assert.deepEqual(empty.ledger.accounts, []);
+  assert.deepEqual(empty.annotations, []);
   assert.equal(typeof validateLedger, 'function');
   assert.equal(typeof assertSafeCents, 'function');
 });
@@ -246,4 +247,100 @@ test('optional bucket goal link is canonical, unique and references an existing 
   assert.throws(() => normalizeDesktopData(d), e => e.code === 'DUPLICATE' && e.path === 'envelopes.buckets[1].goalId');
   d.envelopes.buckets[1].goalId = 'missing';
   assert.throws(() => normalizeDesktopData(d), e => e.code === 'REFERENCE' && e.path === 'envelopes.buckets[1].goalId');
+});
+
+test('legacy v1 input without annotations normalizes backward-compatibly to empty array', () => {
+  const legacy = fixture();
+  delete legacy.annotations;
+  const untouched = structuredClone(legacy);
+  const normalized = normalizeDesktopData(legacy);
+  assert.deepEqual(legacy, untouched);
+  assert.equal('annotations' in legacy, false);
+  assert.deepEqual(normalized.annotations, []);
+});
+
+test('valid transaction annotations normalize canonically and deep copy', () => {
+  const d = fixture();
+  d.annotations = [
+    {
+      transactionId: 'out',
+      costType: 'variable',
+      scope: 'private',
+      merchant: 'REWE Markt',
+      location: 'Hamburg',
+      tags: ['Wocheneinkauf', 'Bio'],
+      note: 'Einkauf fuer die Woche'
+    },
+    {
+      transactionId: 'in',
+      costType: null,
+      scope: null,
+      merchant: null,
+      location: null,
+      note: null
+    }
+  ];
+  const untouched = structuredClone(d);
+  const result = normalizeDesktopData(d);
+  assert.deepEqual(d, untouched);
+  assert.equal(result.annotations.length, 2);
+  assert.deepEqual(result.annotations[0], d.annotations[0]);
+  assert.notStrictEqual(result.annotations[0], d.annotations[0]);
+  assert.notStrictEqual(result.annotations[0].tags, d.annotations[0].tags);
+  assert.deepEqual(result.annotations[1].tags, []);
+  assert.equal(result.annotations[1].costType, null);
+  assert.equal(result.annotations[1].scope, null);
+
+  // Verify remaining enum values and exact max boundary lengths
+  d.annotations = [
+    {
+      transactionId: 'out',
+      costType: 'fixed',
+      scope: 'business',
+      merchant: 'M'.repeat(120),
+      location: 'L'.repeat(120),
+      tags: Array.from({ length: 20 }, (_, i) => `t${String(i).padStart(2, '0')}-${'x'.repeat(36)}`),
+      note: 'N'.repeat(500)
+    },
+    {
+      transactionId: 'in',
+      costType: 'one_off'
+    }
+  ];
+  const boundary = normalizeDesktopData(d);
+  assert.equal(boundary.annotations[0].costType, 'fixed');
+  assert.equal(boundary.annotations[0].scope, 'business');
+  assert.equal(boundary.annotations[0].merchant.length, 120);
+  assert.equal(boundary.annotations[0].location.length, 120);
+  assert.equal(boundary.annotations[0].tags.length, 20);
+  assert.equal(boundary.annotations[0].tags[0].length, 40);
+  assert.equal(boundary.annotations[0].note.length, 500);
+  assert.equal(boundary.annotations[1].costType, 'one_off');
+  assert.deepEqual(boundary.annotations[1].tags, []);
+});
+
+test('invalid transaction annotations are rejected without input mutation', () => {
+  bad(d => { d.annotations = null; }, 'ARRAY');
+  bad(d => { d.annotations = [{ transactionId: 'missing-tx' }]; }, 'REFERENCE');
+  bad(d => { d.annotations = [{ transactionId: 'move' }]; }, 'REFERENCE');
+  bad(d => { d.annotations = [{ transactionId: '' }]; }, 'ID');
+  bad(d => { d.annotations = [{ transactionId: 'out' }, { transactionId: 'out' }]; }, 'DUPLICATE');
+  bad(d => { d.annotations = [{ transactionId: 'out', costType: 'recurring' }]; }, 'ENUM');
+  bad(d => { d.annotations = [{ transactionId: 'out', scope: 'shared' }]; }, 'ENUM');
+  bad(d => { d.annotations = [{ transactionId: 'out', merchant: 'M'.repeat(121) }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', merchant: '' }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', merchant: ' REWE' }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', location: 'L'.repeat(121) }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', location: '   ' }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', location: 'Berlin ' }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', note: 'N'.repeat(501) }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', note: '' }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', note: ' Notiz ' }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', tags: null }]; }, 'ARRAY');
+  bad(d => { d.annotations = [{ transactionId: 'out', tags: ['Reise', 'reise'] }]; }, 'DUPLICATE');
+  bad(d => { d.annotations = [{ transactionId: 'out', tags: [''] }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', tags: [' tag'] }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', tags: ['x'.repeat(41)] }]; }, 'STRING');
+  bad(d => { d.annotations = [{ transactionId: 'out', tags: Array.from({ length: 21 }, (_, i) => `tag-${i}`) }]; }, 'ARRAY');
+  bad(d => { d.annotations = [{ transactionId: 'out', extraField: 'nope' }]; }, 'UNKNOWN_FIELD');
 });
