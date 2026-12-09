@@ -132,6 +132,12 @@ const DB = (() => {
   // Wird beim App-Start UND nach jedem Backup-Import aufgerufen.
   async function ensureSeed(config) {
     const today = localToday();
+    // Ein vorhandenes v2-Kassenbuch ist die gemeinsame Quelle beider Geräte.
+    // CONFIG darf gelöschte/umbenannte oder flache Desktop-Kategorien nicht
+    // erneut anlegen, archivieren oder durch neue IDs ersetzen.
+    const existingSettings = await getSettings();
+    const existingAccounts = await listAccounts();
+    if (existingSettings && existingAccounts.length && typeof existingSettings.startBalanceCents !== 'number') return;
 
     // Konten zuerst (Settings referenzieren das Default-Konto per ID).
     // Fehlende werden EINZELN ergänzt (Abgleich über Name): robust gegen ein
@@ -256,18 +262,48 @@ const DB = (() => {
   async function importAll(data, config) {
     if (!data || !Array.isArray(data.transactions) || !Array.isArray(data.categories))
       throw new Error('Ungültiges Backup-Format');
-    await clearStore('accounts');
-    await clearStore('categories');
-    await clearStore('transactions');
-    await clearStore('transfers');
-    await clearStore('recurring');
-    if (data.settings) await setSettings(data.settings);
-    for (const a of (data.accounts || [])) await putAccount(a);
-    for (const c of data.categories) await putCategory(sanitizeCategory(c));
-    for (const t of data.transactions) await putTransaction(t);
-    for (const t of (data.transfers || [])) await putTransfer(t);
-    for (const r of (data.recurring || [])) await putRecurring(r);
-    if (config) await ensureSeed(config);
+    const v2 = data.meta && data.meta.app === 'CashCount' && data.meta.version === 2;
+    if (v2 && (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings) ||
+      !['accounts', 'transfers', 'recurring'].every(key => Array.isArray(data[key])))) throw new Error('Ungültiges v2-Kassenbuch');
+    const ids = new Set();
+    for (const c of data.categories) {
+      if (!c || typeof c.id !== 'string' || !c.id.trim() || ids.has(c.id) ||
+        typeof c.name !== 'string' || !c.name.trim() || !['expense','income','both'].includes(c.type)) throw new Error('Ungültige oder doppelte Kategorie');
+      ids.add(c.id);
+    }
+    if (v2) {
+      const byId = new Map(data.categories.map(c => [c.id,c]));
+      for (const c of data.categories) {
+        const seen = new Set([c.id]); let parent = c.parentId;
+        while (parent != null) {
+          if (!byId.has(parent) || seen.has(parent)) throw new Error('Ungültige Kategoriehierarchie');
+          seen.add(parent); parent = byId.get(parent).parentId;
+        }
+      }
+    }
+    // Alle Stores gemeinsam ersetzen: Fehler lassen den vorherigen Stand intakt.
+    const db = await open();
+    const names = ['settings','accounts','categories','transactions','transfers','recurring'];
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(names, 'readwrite');
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = () => reject(tx.error || new Error('Import nicht gespeichert'));
+      try {
+        for (const key of names) tx.objectStore(key).clear();
+        if (data.settings) tx.objectStore('settings').put(data.settings, 'app');
+        for (const key of names.slice(1)) for (const row of (data[key] || [])) {
+          const value = { ...row };
+          // Optionale Darstellung nur bereinigen, wenn sie im Quellrecord steht.
+          // Fehlende Felder ergänzen wir beim v2-Abgleich nicht.
+          if (key === 'categories') {
+            if (value.icon !== undefined) value.icon = String(value.icon || '').slice(0,4);
+            if (value.color !== undefined && !HEX_COLOR.test(String(value.color))) value.color = '#64748b';
+          }
+          tx.objectStore(key).put(value);
+        }
+      } catch (error) { tx.abort(); reject(error); }
+    });
+    if (config && !v2) await ensureSeed(config);
   }
 
   // Verbindung schließen (nötig, bevor indexedDB.deleteDatabase greift)

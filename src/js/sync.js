@@ -84,9 +84,10 @@ const Sync = (() => {
     set(LS.sha, body.content.sha);
   }
   async function pullImport(remote) {
+    const dirtyBefore = get(LS.dirtyAt);
     await DB.importAll(remote.data, _config);
     set(LS.sha, remote.sha);
-    set(LS.dirtyAt, ''); // lokaler Stand == Cloud-Stand
+    if (get(LS.dirtyAt) === dirtyBefore) set(LS.dirtyAt, '');
     if (_hooks.afterPull) await _hooks.afterPull();
   }
 
@@ -98,6 +99,7 @@ const Sync = (() => {
     try {
       const remote = await fetchRemote();
       const dirty = isDirty();
+      const dirtyBefore = get(LS.dirtyAt);
       if (!remote) {
         await push(null); // erste Initialisierung des Repos
       } else if (remote.sha === get(LS.sha)) {
@@ -109,23 +111,27 @@ const Sync = (() => {
         const useRemote = window.confirm(
           'Sync-Konflikt: Auf diesem Gerät UND in der Cloud gibt es Änderungen.\n\n' +
           'OK = Cloud-Stand übernehmen (lokale Änderungen verwerfen)\n' +
-          'Abbrechen = lokalen Stand in die Cloud hochladen');
+          'Abbrechen = weitere Auswahl (noch keine Daten ändern)');
         if (useRemote) await pullImport(remote);
-        else await push(remote.sha);
+        else if (window.confirm('Lokalen Stand einschließlich aller Kategorien wirklich veröffentlichen und den Cloud-Stand ersetzen?\n\nOK = lokal veröffentlichen\nAbbrechen = Synchronisierung ohne Änderungen beenden')) await push(remote.sha);
+        else { status('Synchronisierung abgebrochen. Keine Daten geändert.', 'info'); return; }
       }
-      set(LS.lastAt, new Date().toISOString());
+      const completedAt = new Date().toISOString();
+      if (get(LS.dirtyAt) === dirtyBefore) set(LS.dirtyAt, '');
+      else if (get(LS.dirtyAt)) set(LS.dirtyAt, new Date(Math.max(Date.parse(completedAt) + 1, Date.parse(get(LS.dirtyAt)) || 0)).toISOString());
+      set(LS.lastAt, completedAt);
       status('Zuletzt synchronisiert: ' + new Date().toLocaleTimeString('de-DE',
         { hour: '2-digit', minute: '2-digit' }), 'ok');
     } catch (e) {
       console.warn('Sync:', e);
       status('Sync-Fehler: ' + e.message, 'error');
     }
-    _busy = false;
+    finally { _busy = false; }
   }
 
   // Nach jeder Datenänderung aufrufen: merkt vor und pusht (debounced).
   function markDirty() {
-    set(LS.dirtyAt, new Date().toISOString());
+    set(LS.dirtyAt, new Date(Math.max(Date.now(), (Date.parse(get(LS.lastAt)) || 0) + 1, (Date.parse(get(LS.dirtyAt)) || 0) + 1)).toISOString());
     if (!isEnabled()) return;
     clearTimeout(_debounce);
     _debounce = setTimeout(() => syncNow('change'), DEBOUNCE_MS);

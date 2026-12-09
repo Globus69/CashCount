@@ -39,6 +39,14 @@
     filter: { q: '', type: 'all', cat: 'all' },
     stats: { month: null }, // 'YYYY-MM', wird in init() gesetzt
   };
+  let captureSelectionRevision = 0;
+  let captureDraftTouched = false;
+  let capturePosition = null;
+  let capturePlaceMatch = null;
+  let placeRequest = null;
+  let captureSaving = false;
+  const placeEnabled = () => localStorage.getItem('cc-place-enabled') === '1';
+  const touchCapture = () => { captureSelectionRevision++; captureDraftTouched = true; };
 
   // ---------- Datums-Helfer ----------
   function nextDay(iso) {
@@ -140,13 +148,13 @@
   function expenseGroups() {
     const seen = [];
     state.categories
-      .filter((c) => !c.archived && isExpenseLike(c) && !c.parentId && c.group)
+      .filter((c) => !c.archived && isExpenseLike(c) && !c.parentId)
       .sort((a, b) => (a.order || 0) - (b.order || 0))
-      .forEach((c) => { if (!seen.includes(c.group)) seen.push(c.group); });
+      .forEach((c) => { const group = c.group || 'Weitere Kategorien'; if (!seen.includes(group)) seen.push(group); });
     return seen;
   }
   const level1 = (group) =>
-    state.categories.filter((c) => !c.archived && isExpenseLike(c) && !c.parentId && c.group === group)
+    state.categories.filter((c) => !c.archived && isExpenseLike(c) && !c.parentId && (c.group || 'Weitere Kategorien') === group)
       .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   function isValidLeaf(id, type) {
@@ -313,7 +321,7 @@
       b.type = 'button';
       b.className = 'acctbtn' + (a.id === state.capture.accountId ? ' is-active' : '');
       b.textContent = a.name;
-      b.addEventListener('click', () => { state.capture.accountId = a.id; renderCaptureAccounts(); });
+      b.addEventListener('click', () => { touchCapture(); state.capture.accountId = a.id; renderCaptureAccounts(); });
       wrap.appendChild(b);
     });
   }
@@ -343,10 +351,11 @@
       b.classList.toggle('is-active', b.dataset.type === state.capture.type));
     syncCategory(state.capture, state.capture.type);
     renderPicker($('#captureChips'), state.capture.type, state.capture.categoryId, state.capture.expandedParentId,
-      (id) => { state.capture.categoryId = id; renderCapture(); },
+      (id) => { touchCapture(); state.capture.categoryId = id; renderCapture(); },
       (pid) => { state.capture.expandedParentId = state.capture.expandedParentId === pid ? null : pid; renderCapture(); });
     renderCaptureAccounts();
     renderAccountSummary();
+    $('#placeCapture').hidden = state.capture.type !== 'expense';
   }
 
   // ---------- Verlauf ----------
@@ -373,7 +382,7 @@
       if (q) {
         const cat = categoryById(t.categoryId);
         const acc = accountById(txAccountId(t));
-        const hay = ((t.note || '') + ' ' + (cat ? cat.name : '') + ' ' + (acc ? acc.name : '')).toLowerCase();
+        const hay = ((t.note || '') + ' ' + (t.place?.name || '') + ' ' + (cat ? cat.name : '') + ' ' + (acc ? acc.name : '')).toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -407,12 +416,12 @@
       }
       const cat = categoryById(t.categoryId);
       const acc = accountById(txAccountId(t));
-      const sub = [t.note ? escapeHtml(t.note) : '', acc ? escapeHtml(acc.name) : ''].filter(Boolean).join(' · ');
+      const sub = [t.place?.name ? escapeHtml(t.place.name) : '', t.note ? escapeHtml(t.note) : '', acc ? escapeHtml(acc.name) : ''].filter(Boolean).join(' · ');
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'entry';
       row.innerHTML =
-        `<span class="entry__icon" style="--chip:${cat ? cat.color : '#64748b'}">${cat ? cat.icon : '❓'}${t.recurringId ? '<span class="entry__rec">↻</span>' : ''}</span>` +
+        `<span class="entry__icon" style="--chip:${cat?.color || '#64748b'}">${cat?.icon || '🏷️'}${t.recurringId ? '<span class="entry__rec">↻</span>' : ''}</span>` +
         `<span class="entry__main"><span class="entry__cat">${cat ? escapeHtml(cat.name) : 'Unbekannt'}</span>` +
         `<span class="entry__note">${sub}</span></span>` +
         `<span class="entry__amount ${t.type === 'income' ? 'pos' : 'neg'}">${t.type === 'income' ? '+' : '−'}${Money.format(t.amountCents, { withSymbol: false })} €</span>`;
@@ -739,24 +748,87 @@
   }
 
   // ---------- Erfassen speichern ----------
+  function applyPlacePreset(match) {
+    const preset = Places.presetFor(match,state.categories,state.accounts,todayISO());
+    if (!preset) { $('#placeStatus').textContent = 'Ort bekannt, aber Konto oder Kategorie nicht mehr verfügbar. Bitte selbst auswählen.'; return; }
+    state.capture.type = preset.type; state.capture.categoryId = preset.categoryId; state.capture.accountId = preset.accountId;
+    const category = categoryById(preset.categoryId); state.capture.expandedParentId = category?.parentId || null;
+    $('#dateInput').value = preset.date; $('#noteInput').value = preset.note; $('#placeName').value = preset.placeName;
+    $('#noteInput').classList.toggle('field--suggested-note',Boolean(preset.note));
+    $('#placeNoteHint').hidden = !preset.note;
+    capturePlaceMatch = match;
+    renderCapture();
+    $('#placeStatus').textContent = `Ort erkannt: ${preset.placeName}. Letzte Kategorie, Konto und Notiz übernommen; Datum heute. Betrag neu eingeben und Auswahl prüfen.`;
+  }
+  async function locateCapture({ autofill = true, explicit = false } = {}) {
+    if (!placeEnabled() || state.capture.type !== 'expense') return null;
+    if (placeRequest) return placeRequest;
+    const revision = captureSelectionRevision;
+    $('#placeStatus').textContent = 'Standort wird ermittelt …';
+    placeRequest = (async () => {
+      try {
+        const position = await Places.requestPosition(navigator.geolocation);
+        if (!placeEnabled()) return null;
+        capturePosition = position;
+        const result = Places.nearby(position,state.transactions);
+        const suggestions = $('#placeSuggestions'); suggestions.replaceChildren();
+        const selected = (captureDraftTouched || !autofill) && result.matches.find(item=>item.place.id===capturePlaceMatch?.place.id);
+        const match = selected || result.matches[0] || null;
+        capturePlaceMatch = match;
+        if (!result.precise) $('#placeStatus').textContent = 'Standort zu ungenau für eine Vorbelegung. Bitte Ort und Kategorie selbst wählen.';
+        else if (!match) $('#placeStatus').textContent = 'Neuer Ort. Geschäft benennen und Auswahl treffen; beim Speichern wird sie für diesen Ort gemerkt.';
+        else if (autofill && revision===captureSelectionRevision && (!captureDraftTouched || explicit) && !result.ambiguous) applyPlacePreset(match);
+        else $('#placeStatus').textContent = result.ambiguous ? 'Mehrere Orte in der Nähe. Bitte den passenden gespeicherten Ort wählen.' : 'Gespeicherter Ort gefunden. Deine Eingaben bleiben erhalten; Vorschlag kann übernommen werden.';
+        for (const candidate of result.matches.slice(0,4)) {
+          const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn btn--sm';
+          btn.textContent = `${candidate.place.name} · ${categoryById(candidate.transaction.categoryId)?.name || 'Kategorie nicht verfügbar'}`;
+          btn.addEventListener('click', () => { if(captureSaving)return;touchCapture();applyPlacePreset(candidate); }); suggestions.append(btn);
+        }
+        return position;
+      } catch (error) {
+        capturePosition = null; capturePlaceMatch = null; $('#placeSuggestions').replaceChildren();
+        $('#placeStatus').textContent = error.message; return null;
+      } finally { placeRequest = null; }
+    })();
+    return placeRequest;
+  }
   async function saveCapture(e) {
     e.preventDefault();
+    if (captureSaving) return;
     const cents = Money.parse($('#amountInput').value);
     if (!cents || cents <= 0) { toast('Bitte gültigen Betrag eingeben'); return; }
     if (!state.capture.categoryId) { toast('Bitte Kategorie wählen'); return; }
     if (!state.capture.accountId) { toast('Bitte Konto wählen'); return; }
+    captureSaving = true; captureSelectionRevision++;
+    $$('#captureForm input, #captureForm button').forEach(node=>{node.disabled=true;});
+    try {
+    const position = state.capture.type === 'expense' ? await locateCapture({autofill:false}) : null;
     const t = {
       id: DB.uuid(), date: $('#dateInput').value || todayISO(),
       amountCents: cents, type: state.capture.type, categoryId: state.capture.categoryId,
       accountId: state.capture.accountId,
       note: $('#noteInput').value.trim(), recurringId: null, createdAt: new Date().toISOString(),
     };
+    if (t.type === 'expense') {
+      const place = Places.placeFor(position,$('#placeName').value,capturePlaceMatch,DB.uuid());
+      if (place) t.place = place;
+    }
     await DB.putTransaction(t);
     state.transactions.push(t);
     Sync.markDirty();
-    $('#amountInput').value = ''; $('#noteInput').value = '';
+    $('#amountInput').value = ''; $('#noteInput').value = ''; $('#placeName').value = '';
+    $('#noteInput').classList.remove('field--suggested-note'); $('#placeNoteHint').hidden = true;
+    captureDraftTouched = false; capturePosition = null; capturePlaceMatch = null;
+    $('#dateInput').value = todayISO();
     refreshBalances(); renderHistory();
     toast('Gespeichert ✓');
+    } catch (error) { toast('Speichern fehlgeschlagen: ' + error.message); }
+    finally {
+      captureSaving = false;
+      $$('#captureForm input, #captureForm button').forEach(node=>{node.disabled=false;});
+      $('#locatePlaceBtn').disabled = !placeEnabled();
+    }
+    if (!captureDraftTouched && placeEnabled()) void locateCapture();
   }
 
   async function saveStartBalance(accId, value) {
@@ -1119,7 +1191,7 @@
   function showView(name) {
     $$('.view').forEach((v) => { v.hidden = v.dataset.view !== name; });
     $$('.tab').forEach((tb) => tb.classList.toggle('is-active', tb.dataset.goto === name));
-    if (name === 'capture') renderAccountSummary();
+    if (name === 'capture') { renderAccountSummary(); if(placeEnabled())void locateCapture(); }
     if (name === 'stats') renderStatistics();
     if (name === 'accounts') renderAccounts();
     if (name === 'more') renderMore();
@@ -1131,9 +1203,20 @@
 
     $('#captureType').addEventListener('click', (e) => {
       const b = e.target.closest('.typebtn'); if (!b) return;
-      state.capture.type = b.dataset.type; renderCapture();
+      touchCapture(); state.capture.type = b.dataset.type; renderCapture();
+      if(state.capture.type==='expense' && placeEnabled())void locateCapture({explicit:true});
     });
     $('#captureForm').addEventListener('submit', saveCapture);
+    for (const id of ['amountInput','noteInput','dateInput','placeName']) $('#'+id).addEventListener('input',touchCapture);
+    $('#noteInput').addEventListener('input', () => { $('#noteInput').classList.remove('field--suggested-note'); $('#placeNoteHint').hidden = true; });
+    $('#placeEnabled').checked = placeEnabled();
+    $('#locatePlaceBtn').disabled = !placeEnabled();
+    $('#placeEnabled').addEventListener('change', () => {
+      if($('#placeEnabled').checked) { localStorage.setItem('cc-place-enabled','1'); $('#locatePlaceBtn').disabled=false; void locateCapture({explicit:true}); }
+      else { localStorage.removeItem('cc-place-enabled'); capturePosition=null;capturePlaceMatch=null;$('#placeSuggestions').replaceChildren();$('#placeStatus').textContent='Standorterfassung ausgeschaltet. Ortsname bleibt manuell möglich.';$('#locatePlaceBtn').disabled=true; }
+    });
+    $('#locatePlaceBtn').addEventListener('click', () => {void locateCapture({explicit:true});});
+    document.addEventListener('visibilitychange', () => { if(!document.hidden && !$('.view[data-view="capture"]').hidden && placeEnabled())void locateCapture(); });
     $('#clearAmountBtn').addEventListener('click', () => { $('#amountInput').value = ''; });
 
     // Konten / Transfer

@@ -1,18 +1,27 @@
-# CashCount Budget für macOS – Releaseprüfung
+# CashCount · Releaseprüfung Mac und iOS
 
-**Stand: 09.12.2026.** Alle technischen Gates sind auf dem aktuellen Stand abgeschlossen (`Node 227/227`, Native-Suite + Journal-Tests grün, `verify-release.sh` `PASS`, regulärer Mac-Build, Quellpaket und unveränderlicher Release-Freeze). Die persönliche GUI- und Zwei-Geräte-Abnahme durch Stefan (`PERS01`/`PERS02`) bleibt offen.
+**09.12.2026 · F01–F16.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261209-complete/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
 
-## Belegte technische Gates
+## Technische Gates
 
-- [x] Mobile Quellen unverändert: **17/17** Dateien unter `src/` bytegleich mit Baseline-Commit `16cdb720bee34ecfd027d1ad892580ab38087472`. Das Ledger-v2-Format und die separate Desktop-Budgetdatei sind vertraglich getrennt.
-- [x] Node-Gesamtsuite: `npm --prefix desktop test`, Exit 0, **227/227** (inkl. Integrations-, Acceptance-, Sync-Recovery- und Settings-UI-Tests).
-- [x] Vollständige Native-Suite (`desktop/native/test-headless.sh`): Compile Exit 0, Test Exit 0, einschließlich `LocalHTTPServer` und `GitHubTransport`-Mocks; zusätzlich `desktop/native/Tests/JournalStorage/main.swift` Exit 0 (**38 PASS**).
-- [x] `desktop/scripts/verify-release.sh` im Vollmodus: `status: PASS`, `mode: full`, alle neun Checks Exit 0, stabile Quellhashes und mobile Baseline.
-- [x] Regulärer App-Build (`desktop/scripts/build-mac.sh` ohne `--compile-stub`), deterministisches Quellpaket (`desktop/scripts/package-source.sh`) und unveränderlicher Release-Freeze (`desktop/scripts/freeze-release.sh`) auf demselben eingefrorenen Quellstand durchgeführt.
-- [x] Finanz-, Sicherheits- und Sync-Reviews abgeglichen.
+- [x] F01–F12 integriert; Tag-Roundtrip und Auswertungen geprüft.
+- [x] F13 Kontokalibrierung zum Tagesbeginn, Vorschau/Abbruch, atomarer Save und Neustart mit Zusatzkonten.
+- [x] F14 „Erfassen“ als Startseite; Ausgaben, Einnahmen, Transfers und explizite Kategorieanlage.
+- [x] F15 gemeinsamer v2-Kategoriebestand: iOS-Import und Neustart ohne CONFIG-Neuanlage, atomarer Import, Konfliktabbruch und Dirty-Erhalt.
+- [x] F16 iOS-Ortslernen: aktuelle Position, letzter Kauf, Betrag leer, Datum heute, Notiz rot und frei änderbar; manuelle Eingabe bei fehlender Position.
+- [x] Node **302/302**, Native **272 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
+- [x] Releaseprüfung `PASS`, alle neun Checks Exit 0, Desktop-/iOS-Quellen vor/nach unverändert.
+- [x] iOS: 10 unveränderte und 8 beauftragte geänderte/neue Quellen durch [exaktes Hashmanifest](mobile-sources.json) gebunden; Offline-Shell vollständig, Cacheversion v14.
+- [x] Regulärer Mac-Build mit Ressourcenmanifest und strenger Codesign-Prüfung.
+- [x] Deterministisches Quellpaket sowie unveränderlicher App-/iOS-[Freeze](../build/releases/20261209-complete/SHA256-MANIFEST.json) auf gleichem Quellstand.
+- [x] Browser-Bedienläufe mit synthetischen Daten und simulierter Position.
 
-## Persönliche Gates
+## Persönliche und externe Gates
 
-- [ ] **PERS01:** Stefan startet die fertige App und prüft Fenster, bewussten v2-/Desktop-Import, Vorschau, Abbruch, Export und Neustart nach [SELBSTTEST](../SELBSTTEST.md).
-- [ ] **PERS02:** Stefan prüft mit eigenen Sicherungen und eigener Eingabe von Repository/Token Sync-Status, Konfliktabbruch, bewusste Richtung, Teilabschluss/Retry und beide Dateien auf Mac und iPhone. Keine Zugangsdaten in Berichte oder Pakete übernehmen.
-- [ ] Finale Releaseentscheidung nach den persönlichen Gates dokumentieren.
+- [ ] **PERS-01:** native Fenster, Dateidialoge, Importvorschau/Abbruch, Export und Neustart.
+- [ ] **PERS-02 / SYNC-01 / SYNC-02:** Mac/iPhone, beide Dateien, identische Kategorien und referenzierte Buchungen, Konfliktwahl/-abbruch, Repository-Wechsel, Teilabschluss/Retry.
+- [ ] **PERS-03:** echter iPhone-Standort, Freigabe/Ablehnung, zweiter Besuch, leeres Betragsfeld, rote Notiz.
+- [ ] **FREIGABE-01:** persönliche Gesamtentscheidung nach [SELBSTTEST](../SELBSTTEST.md).
+- [ ] **DEPLOY-01:** iOS-Update nach bewusster Freigabe veröffentlichen. Die bestehende Live-Seite wurde hier nicht aktualisiert.
+
+Lokale Ad-hoc-Signatur, keine Apple-Notarisierung. Synthetische Prüfungen ersetzen weder native Dateidialoge noch echten GPS-/Zwei-Geräte-Betrieb.

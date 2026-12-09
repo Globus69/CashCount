@@ -27,7 +27,17 @@ export async function fingerprint(value) {
   const digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-export const budgetPart = root => ({ budget: root.budget, plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds, annotations: root.annotations ?? [] });
+// Optionale Verteilungsmatrix-Listen: leer werden sie weder geschrieben noch gehasht. So bleibt die Budgetdatei
+// (und jeder bereits gespeicherte Checkpoint-Hash) eines Altstands ohne Matrix byte-identisch; ein altes
+// Remote ohne die Felder erscheint nach dem Normalisieren (areas/allocations: []) nicht als lokale Änderung.
+const OPTIONAL_BUDGET_LISTS = ['areas', 'allocations'];
+const budgetSection = budget => {
+  if (!plain(budget)) return budget;
+  const out = { ...budget };
+  for (const key of OPTIONAL_BUDGET_LISTS) if (Array.isArray(out[key]) && out[key].length === 0) delete out[key];
+  return out;
+};
+export const budgetPart = root => ({ budget: budgetSection(root.budget), plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds, annotations: root.annotations ?? [] });
 const isEmpty = root => {
   const empty = createEmptyDesktopData();
   return stable(root.ledger) === stable(empty.ledger) && stable(budgetPart(root)) === stable(budgetPart(empty));
@@ -70,8 +80,43 @@ function validateBudgetStructure(v) {
   const trimmed = (x, max = Infinity) => { if (typeof x !== 'string' || !x.length || x !== x.trim() || x.length > max) bad(); };
   const unique = (rows, key) => { if (new Set(rows.map(r => r[key])).size !== rows.length) bad(); };
   const limits = rows => { arr(rows); unique(rows, 'categoryId'); for (const r of rows) { obj(r, ['categoryId','limitCents','purposeId']); id(r.categoryId); cents(r.limitCents); opt(r.purposeId,id); } };
-  obj(v.budget,['months','templates','carryovers']); obj(v.plans,['events','links']); obj(v.envelopes,['settings','buckets','allocations']);
+  obj(v.budget,['months','templates','carryovers','calibrations','areas','allocations']); obj(v.plans,['events','links']); obj(v.envelopes,['settings','buckets','allocations']);
+  if (v.budget.calibrations !== undefined) {
+    arr(v.budget.calibrations); unique(v.budget.calibrations,'accountId');
+    for (const row of v.budget.calibrations) {
+      obj(row,['accountId','date','balanceCents','appliedStartBalanceCents','originalStartBalanceCents']);
+      id(row.accountId); day(row.date);
+      for (const key of ['balanceCents','appliedStartBalanceCents','originalStartBalanceCents']) if (!Number.isSafeInteger(row[key])) bad();
+    }
+  }
   for (const key of ['months','templates','carryovers']) arr(v.budget[key]);
+  const areaKinds = ['reserve', 'fixed', 'recurring', 'variable', 'envelope', 'oneoff'];
+  const costTypes = ['fixed', 'variable', 'one_off'];
+  const areaIds = new Set();
+  if (v.budget.areas !== undefined) {
+    arr(v.budget.areas); unique(v.budget.areas,'id');
+    const names = new Set();
+    for (const r of v.budget.areas) {
+      obj(r,['id','name','kind','order']); id(r.id); trimmed(r.name,60);
+      const folded = r.name.toLowerCase();
+      if (names.has(folded) || !areaKinds.includes(r.kind)) bad();
+      names.add(folded); areaIds.add(r.id);
+      if (r.order !== undefined) cents(r.order);
+    }
+  }
+  if (v.budget.allocations !== undefined) {
+    arr(v.budget.allocations); unique(v.budget.allocations,'id');
+    for (const r of v.budget.allocations) {
+      obj(r,['id','month','areaId','label','amountCents','priority','costType','categoryId','bucketId','goalId','recurringId']);
+      id(r.id); month(r.month); id(r.areaId); if (!areaIds.has(r.areaId)) bad();
+      trimmed(r.label,80); cents(r.amountCents);
+      opt(r.priority,x => { if (!['must','should','could'].includes(x)) bad(); });
+      opt(r.costType,x => { if (!costTypes.includes(x)) bad(); });
+      const refs = ['categoryId','bucketId','goalId','recurringId'].filter(k => r[k] != null);
+      if (refs.length > 1) bad();
+      for (const k of refs) id(r[k]);
+    }
+  }
   for (const key of ['events','links']) arr(v.plans[key]);
   for (const key of ['buckets','allocations']) arr(v.envelopes[key]);
   arr(v.goals); arr(v.refunds);

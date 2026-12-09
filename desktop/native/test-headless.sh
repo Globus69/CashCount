@@ -19,3 +19,9 @@ xcrun swiftc -swift-version 5 -module-cache-path "$build_root/ModuleCache" \
   "$project_root/desktop/native/Tests/GitHubTransportTests.swift" \
   -o "$build_root/github-transport-tests"
 "$build_root/github-transport-tests"
+xcrun swiftc -swift-version 5 -module-cache-path "$build_root/ModuleCache" \
+  "$project_root/desktop/native/Storage.swift" \
+  "$project_root/desktop/native/BridgeValidation.swift" \
+  "$project_root/desktop/native/Tests/JournalStorage/main.swift" \
+  -o "$build_root/journal-tests"
+"$build_root/journal-tests"

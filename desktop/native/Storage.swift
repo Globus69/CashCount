@@ -63,12 +63,6 @@ enum NativeJSON {
         for key in rootArrays {
             guard root[key] is [Any] else { throw NativeError.invalid("Fehlender Bereich: \(key)") }
         }
-        if let rawAnnotations = root["annotations"] {
-            guard let annotations = rawAnnotations as? [Any],
-                  annotations.allSatisfy({ $0 is [String: Any] }) else {
-                throw NativeError.invalid("Ungültiger Bereich: annotations")
-            }
-        }
         for (group, arrays) in groups {
             guard let object = root[group] as? [String: Any] else { throw NativeError.invalid("Fehlender Bereich: \(group)") }
             for key in arrays where !(object[key] is [Any]) {
@@ -82,6 +76,206 @@ enum NativeJSON {
             }
         }
         try walk(root, depth: 0, path: "")
+        if let rawAnnotations = root["annotations"] {
+            let ledger = root["ledger"] as? [String: Any]
+            let transactions = ledger?["transactions"] as? [Any] ?? []
+            let ids = Set(transactions.compactMap { ($0 as? [String: Any])?["id"] as? String })
+            try validateAnnotations(rawAnnotations, transactionIds: ids)
+        }
+        try validateMatrix(root, full: true)
+    }
+
+    /// Verteilungsmatrix `budget.areas[]` / `budget.allocations[]`, gleichwertig zur JS-Regel
+    /// (Entwurf „Verteilungsmatrix“, rückwärtskompatibel in `budgetDesktopVersion` 1).
+    /// Fehlende Felder sind gültig (Altdaten). `full == true`: kompletter Desktop-Root, alle
+    /// Referenzen (Kategorie, Umschlag, Ziel, Wiederkehrende) werden geprüft. `full == false`:
+    /// Sync-Journal-Kandidat ohne Ledger; Ziele und Umschläge stehen im Kandidaten und werden
+    /// geprüft, Kategorie- und Wiederkehrend-Verweise entfallen (prüft der JS-Core beim
+    /// Zusammenführen mit dem Ledger). Allokationen sind reine Planmarkierungen: nichts wird
+    /// gebucht oder verändert.
+    static func validateMatrix(_ root: [String: Any], full: Bool) throws {
+        guard let budget = root["budget"] as? [String: Any] else { return }
+        let rawAreas = budget["areas"], rawAllocations = budget["allocations"]
+        if rawAreas == nil && rawAllocations == nil { return }
+        func bad(_ part: String, _ detail: String) -> NativeError {
+            .invalid("Ungültige Verteilungsmatrix (\(part)): \(detail)")
+        }
+        func trimmed(_ value: Any?, max: Int, _ part: String, _ field: String) throws -> String {
+            guard let text = value as? String, !text.isEmpty,
+                  text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.hasPrefix("\u{FEFF}"), !text.hasSuffix("\u{FEFF}"),
+                  text.utf16.count <= max else { throw bad(part, field) }
+            return text
+        }
+        /// Sicherer ganzzahliger Wert (kein Bool, keine Nachkommastelle, ±2^53-1) als Int64.
+        func exactInteger(_ value: Any?) -> Int64? {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            if CFNumberIsFloatType(number) {
+                let d = number.doubleValue
+                guard d.isFinite, floor(d) == d, abs(d) <= Double(safeInteger) else { return nil }
+                return Int64(d)
+            }
+            let n = number.int64Value
+            guard NSNumber(value: n) == number, n >= -safeInteger, n <= safeInteger else { return nil }
+            return n
+        }
+        func nonnegativeCents(_ value: Any?, _ part: String, _ field: String) throws -> Int64 {
+            guard let n = exactInteger(value), n >= 0 else { throw bad(part, field) }
+            return n
+        }
+        func absent(_ row: [String: Any], _ key: String) -> Bool { row[key] == nil }
+
+        var areaIds = Set<String>()
+        var areaNames = Set<String>()
+        if let rawAreas {
+            guard let rows = rawAreas as? [Any] else { throw bad("areas", "kein Array") }
+            let allowed: Set<String> = ["id", "name", "kind", "order"]
+            for raw in rows {
+                guard let row = raw as? [String: Any] else { throw bad("areas", "Eintrag ist kein Objekt") }
+                guard Set(row.keys).isSubset(of: allowed) else { throw bad("areas", "unbekanntes Feld") }
+                let id = try trimmed(row["id"], max: Int.max, "areas", "id")
+                guard areaIds.insert(id).inserted else { throw bad("areas", "doppelte id") }
+                let name = try trimmed(row["name"], max: 60, "areas", "name")
+                guard areaNames.insert(name.lowercased()).inserted else { throw bad("areas", "doppelter name") }
+                guard let kind = row["kind"] as? String,
+                      ["reserve", "fixed", "recurring", "variable", "envelope", "oneoff"].contains(kind) else {
+                    throw bad("areas", "kind")
+                }
+                if !absent(row, "order") { _ = try nonnegativeCents(row["order"], "areas", "order") }
+            }
+        }
+
+        guard let rawAllocations else { return }
+        guard let rows = rawAllocations as? [Any] else { throw bad("allocations", "kein Array") }
+        if rows.isEmpty { return }
+        // Planlimit je Monat (nur Datensätze mit gesetztem Gesamtlimit zählen als „zur Verfügung“).
+        var limits: [String: Int64] = [:]
+        for raw in (budget["months"] as? [Any] ?? []) {
+            guard let row = raw as? [String: Any], let month = row["month"] as? String,
+                  let limit = exactInteger(row["limitCents"]), limit >= 0 else { continue }
+            limits[month] = limit
+        }
+        var categories: Set<String>?, recurring: Set<String>?
+        if full {
+            let ledger = root["ledger"] as? [String: Any]
+            categories = Set((ledger?["categories"] as? [Any] ?? []).compactMap { raw -> String? in
+                guard let row = raw as? [String: Any], let id = row["id"] as? String,
+                      let type = row["type"] as? String, type == "expense" || type == "both",
+                      (row["archived"] as? Bool) != true else { return nil }
+                return id
+            })
+            recurring = Set((ledger?["recurring"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["id"] as? String })
+        }
+        let buckets = Set(((root["envelopes"] as? [String: Any])?["buckets"] as? [Any] ?? [])
+            .compactMap { ($0 as? [String: Any])?["id"] as? String })
+        let goals = Set((root["goals"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["id"] as? String })
+
+        let allowed: Set<String> = ["id", "month", "areaId", "label", "amountCents", "priority", "costType",
+                                    "categoryId", "bucketId", "goalId", "recurringId"]
+        var seenIds = Set<String>()
+        var seenCategoryByMonth = Set<String>()
+        var totals: [String: Int64] = [:]
+        for raw in rows {
+            guard let row = raw as? [String: Any] else { throw bad("allocations", "Eintrag ist kein Objekt") }
+            guard Set(row.keys).isSubset(of: allowed) else { throw bad("allocations", "unbekanntes Feld") }
+            let id = try trimmed(row["id"], max: Int.max, "allocations", "id")
+            guard seenIds.insert(id).inserted else { throw bad("allocations", "doppelte id") }
+            guard let month = row["month"] as? String,
+                  month.range(of: "^[0-9]{4}-(0[1-9]|1[0-2])$", options: .regularExpression) != nil else {
+                throw bad("allocations", "month")
+            }
+            let areaId = try trimmed(row["areaId"], max: Int.max, "allocations", "areaId")
+            guard areaIds.contains(areaId) else { throw bad("allocations", "areaId verweist auf keinen Bereich") }
+            _ = try trimmed(row["label"], max: 80, "allocations", "label")
+            let amount = try nonnegativeCents(row["amountCents"], "allocations", "amountCents")
+            if let value = row["priority"], !(value is NSNull) {
+                guard let text = value as? String, ["must", "should", "could"].contains(text) else { throw bad("allocations", "priority") }
+            }
+            if let value = row["costType"], !(value is NSNull) {
+                guard let text = value as? String, ["fixed", "variable", "one_off"].contains(text) else { throw bad("allocations", "costType") }
+            }
+            let referenceKeys = ["categoryId", "bucketId", "goalId", "recurringId"].filter { row[$0] != nil }
+            guard referenceKeys.count <= 1 else { throw bad("allocations", "höchstens eine Referenz") }
+            if let key = referenceKeys.first {
+                let target = try trimmed(row[key], max: Int.max, "allocations", key)
+                switch key {
+                case "categoryId":
+                    if let categories, !categories.contains(target) {
+                        throw bad("allocations", "categoryId verweist auf keine aktive Ausgabe-Kategorie")
+                    }
+                    guard seenCategoryByMonth.insert("\(month)|\(target)").inserted else {
+                        throw bad("allocations", "categoryId je Monat doppelt")
+                    }
+                case "bucketId":
+                    guard buckets.contains(target) else { throw bad("allocations", "bucketId verweist auf keinen Umschlag") }
+                case "goalId":
+                    guard goals.contains(target) else { throw bad("allocations", "goalId verweist auf kein Ziel") }
+                default:
+                    if let recurring, !recurring.contains(target) {
+                        throw bad("allocations", "recurringId verweist auf keine Wiederkehrende")
+                    }
+                }
+            }
+            let (sum, overflow) = (totals[month] ?? 0).addingReportingOverflow(amount)
+            guard !overflow, sum <= safeInteger else { throw bad("allocations", "Summe nicht sicher darstellbar") }
+            totals[month] = sum
+        }
+        for (month, total) in totals {
+            guard let limit = limits[month] else {
+                throw bad("allocations", "Monat \(month) hat kein Gesamtlimit (zur Verfügung)")
+            }
+            guard total <= limit else { throw bad("allocations", "Monat \(month) überplant (Summe über Limit)") }
+        }
+    }
+
+    /// Strenge Feldregeln für `annotations[]`, gleichwertig zu `core/model.mjs`
+    /// (`normalizeDesktopData`): Allowlist, Pflicht-`transactionId` (getrimmt, nichtleer,
+    /// eindeutig), Enums, getrimmte nichtleere Texte mit Längengrenzen in UTF-16-Einheiten,
+    /// höchstens 20 Tags (je ≤ 40, case-insensitiv eindeutig). Mit `transactionIds` wird
+    /// zusätzlich geprüft, dass jede Zuordnung auf eine vorhandene Buchung verweist;
+    /// ohne (Sync-Journal-Kandidat ohne Ledger) entfällt nur diese Referenzprüfung.
+    static func validateAnnotations(_ rawAnnotations: Any, transactionIds: Set<String>?) throws {
+        func bad(_ detail: String) -> NativeError { .invalid("Ungültige Zuordnung (annotations): \(detail)") }
+        func trimmed(_ value: Any?, max: Int, _ field: String) throws -> String {
+            guard let text = value as? String, !text.isEmpty,
+                  text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.hasPrefix("\u{FEFF}"), !text.hasSuffix("\u{FEFF}"),
+                  text.utf16.count <= max else { throw bad(field) }
+            return text
+        }
+        func optional(_ row: [String: Any], _ key: String, _ check: (Any) throws -> Void) throws {
+            guard let value = row[key], !(value is NSNull) else { return }
+            try check(value)
+        }
+        let allowed: Set<String> = ["transactionId", "costType", "scope", "merchant", "location", "tags", "note"]
+        guard let rows = rawAnnotations as? [Any] else { throw bad("kein Array") }
+        var seenTransactions = Set<String>()
+        for raw in rows {
+            guard let row = raw as? [String: Any] else { throw bad("Eintrag ist kein Objekt") }
+            guard Set(row.keys).isSubset(of: allowed) else { throw bad("unbekanntes Feld") }
+            let transactionId = try trimmed(row["transactionId"], max: Int.max, "transactionId")
+            guard seenTransactions.insert(transactionId).inserted else { throw bad("doppelte transactionId") }
+            if let transactionIds, !transactionIds.contains(transactionId) {
+                throw bad("transactionId verweist auf keine Buchung")
+            }
+            try optional(row, "costType") {
+                guard let value = $0 as? String, ["fixed", "variable", "one_off"].contains(value) else { throw bad("costType") }
+            }
+            try optional(row, "scope") {
+                guard let value = $0 as? String, ["private", "business"].contains(value) else { throw bad("scope") }
+            }
+            try optional(row, "merchant") { _ = try trimmed($0, max: 120, "merchant") }
+            try optional(row, "location") { _ = try trimmed($0, max: 120, "location") }
+            try optional(row, "note") { _ = try trimmed($0, max: 500, "note") }
+            if let rawTags = row["tags"] {
+                guard let tags = rawTags as? [Any], tags.count <= 20 else { throw bad("tags") }
+                var seenTags = Set<String>()
+                for tag in tags {
+                    let text = try trimmed(tag, max: 40, "tags")
+                    guard seenTags.insert(text.lowercased()).inserted else { throw bad("doppelter Tag") }
+                }
+            }
+        }
     }
 
     private static func walk(_ value: Any, depth: Int, path: String) throws {
@@ -554,7 +748,19 @@ final class NativeStore {
             let rows = try array(value); try unique(rows, "categoryId")
             for raw in rows { let r = try object(raw, ["categoryId", "limitCents", "purposeId"]); _ = try string(r["categoryId"]); try cents(r["limitCents"]); try optional(r["purposeId"]) { _ = try string($0) } }
         }
-        let budget = try object(root["budget"], ["months", "templates", "carryovers"])
+        let budget = try object(root["budget"], ["months", "templates", "carryovers", "calibrations", "areas", "allocations"])
+        if let value = budget["calibrations"] {
+            let rows = try array(value); try unique(rows, "accountId")
+            for raw in rows {
+                let row = try object(raw, ["accountId", "date", "balanceCents", "appliedStartBalanceCents", "originalStartBalanceCents"])
+                _ = try string(row["accountId"]); try calendar(row["date"], monthOnly: false)
+                for key in ["balanceCents", "appliedStartBalanceCents", "originalStartBalanceCents"] {
+                    guard let n = row[key] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                          n.doubleValue.isFinite, floor(n.doubleValue) == n.doubleValue,
+                          abs(n.doubleValue) <= 9_007_199_254_740_991 else { throw bad() }
+                }
+            }
+        }
         let plans = try object(root["plans"], ["events", "links"])
         let envelopes = try object(root["envelopes"], ["settings", "buckets", "allocations"])
         let months = try array(budget["months"]), templates = try array(budget["templates"]), carryovers = try array(budget["carryovers"])
@@ -588,32 +794,11 @@ final class NativeStore {
         for raw in allocations { let r = try object(raw,["id","month","bucketId","amountCents"]); _ = try string(r["id"]); try calendar(r["month"],monthOnly:true); _ = try string(r["bucketId"]); try cents(r["amountCents"]) }
         for raw in refunds { let r = try object(raw,["id","expenseTransactionId","refundTransactionId","amountCents"]); _ = try string(r["id"]); _ = try string(r["expenseTransactionId"]); _ = try string(r["refundTransactionId"]); try cents(r["amountCents"],positive:true) }
         if let rawAnnotations = root["annotations"] {
-            let annotations = try array(rawAnnotations)
-            var seenTransactions = Set<String>()
-            for raw in annotations {
-                let r = try object(raw, ["transactionId", "costType", "scope", "merchant", "location", "tags", "note"])
-                let transactionId = try trimmed(r["transactionId"])
-                guard seenTransactions.insert(transactionId).inserted else { throw bad() }
-                try optional(r["costType"]) {
-                    guard let value = $0 as? String, ["fixed", "variable", "one_off"].contains(value) else { throw bad() }
-                }
-                try optional(r["scope"]) {
-                    guard let value = $0 as? String, ["private", "business"].contains(value) else { throw bad() }
-                }
-                try optional(r["merchant"]) { _ = try trimmed($0, max: 120) }
-                try optional(r["location"]) { _ = try trimmed($0, max: 120) }
-                try optional(r["note"]) { _ = try trimmed($0, max: 500) }
-                if let rawTags = r["tags"] {
-                    let tags = try array(rawTags)
-                    guard tags.count <= 20 else { throw bad() }
-                    var seenTags = Set<String>()
-                    for rawTag in tags {
-                        let tag = try trimmed(rawTag, max: 40)
-                        guard seenTags.insert(tag.lowercased()).inserted else { throw bad() }
-                    }
-                }
-            }
+            // Das Journal enthält kein Ledger: nur die Feldregeln, keine Buchungsreferenz.
+            try NativeJSON.validateAnnotations(rawAnnotations, transactionIds: nil)
         }
+        // Verteilungsmatrix: Ziele/Umschläge aus dem Kandidaten, Kategorie-/Wiederkehrend-Verweise nur im vollen Root.
+        try NativeJSON.validateMatrix(root, full: false)
     }
 
     private func readSyncRepos() throws -> [String: [String: Any]] {

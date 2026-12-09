@@ -1,15 +1,15 @@
-# CashCount Native-Desktop: Integrationsstand
+# CashCount · Integrationsstand
 
-Stand: 09.12.2026. Nur synthetische Desktop-Daten. `src/`, mobile Datenformate, Profile und Live-Deployment wurden nicht verändert.
+**09.12.2026 · F01–F16 lokal technisch abgeschlossen.** Persönliche GUI-/GPS-/Zwei-Geräte-Freigabe und Live-Veröffentlichung offen. Aktuelle Belege: [Projektfortschritt](release/PROJEKT-FORTSCHRITT.md), [Checkliste](release/RELEASE-CHECKLIST.md), [Prüfbericht](build/verify/final-20261209-complete/report.json).
 
-## Shell
+Die native WebKit-Shell öffnet mit „Erfassen“ und navigiert außerdem zu Budget, Ausgaben, Auswertungen, Zielen, Planung, Umschlägen, Erstattungen und Einstellungen. Leere Daten führen zu bewusstem Einrichten/Import/Sync. Buchungen samt Metadaten werden erst nach erfolgreicher nativer Speicherung veröffentlicht; Fehler erhalten den Entwurf. Kein Browser-Datenbank-Fallback.
 
-`index.html` lädt die lokale WebKit-Oberfläche mit Self-only-CSP. `ui/main.mjs` navigiert zu Budget, Zielen, Planung, Umschlägen, Erstattungen und Einstellungen. `ui/native-bridge.mjs` verlangt die native Bridge. Ein erster leerer Speicher führt zu Import oder privatem Sync und behauptet keinen Kassenbestand; es werden keine Bestandskonten erzeugt. Freiwillig konfigurierte Zusatzkonten werden beim Start idempotent abgeglichen. Die Shell normalisiert jeden vollständigen Root; gewöhnliche Änderungen nutzen `saveState`, bestätigte Importe `replaceState` mit nativer Vorsicherung. Sie veröffentlicht erst nach `{saved:true}`. Schreibfehler und veraltete Snapshots lassen den bisher sichtbaren Zustand bestehen. Screens abonnieren erfolgreiche Änderungen. Es gibt keinen Browser-Datenbank-Fallback.
+Unter Einstellungen kalibriert eine bestätigte Vorschau den Kontostand zum Beginn eines gewählten Starttags. Der Ledger-Anfangsbestand verrechnet frühere Buchungen/Transfers; `budget.calibrations` hält den datierten Beleg. Historische Buchungen bleiben erhalten. Zusatzkonten sind danach mit ihrer ursprünglichen Konfiguration erneut ladbar.
 
-Der Shell-Sync nutzt `core/sync.mjs` und die getrennten Ledger-v2-/Budgetdateien. Er zeigt Konflikte zur ausdrücklichen Auflösung, prüft vor Push erneut und wertet `partial` nicht als Erfolg. Der Core-Checkpoint wird über `loadSyncState`/`saveSyncState` getrennt vom Budget-Root und repositorygebunden gespeichert. Ein ausstehender Budget-Write bleibt als boolesches `pendingBudget` über Neustarts erhalten; `budgetHash` ist kein Marker. Token werden nicht in den Desktop-Root geschrieben. Der native Host leitet GitHub-Aufrufe an den separaten Transport weiter.
+Mac und iOS teilen Kategorie-Records und Buchungen in `cashcount-data.json`. Die iOS-PWA importiert v2 atomar und lässt diesen Bestand beim Neustart unverändert, statt CONFIG-Kategorien nachzuerzeugen. Kategorien ohne Gruppe bleiben sichtbar. Konflikte verlangen eine ausdrückliche Standwahl oder Abbruch; Änderungen während des Uploads bleiben ausstehend.
 
-## Prüfstand
+Optionales iOS-Ortslernen speichert `transactions[].place` nach Standortfreigabe. Am wiedererkannten Ort werden letzte Kategorie, Konto, Typ, Ort und Notiz vorgeschlagen; Betrag bleibt leer, Datum heute. Die Notiz erscheint rot, bis sie bearbeitet wird. Ohne nutzbare Position bleiben manuelle Eingabe und Speichern verfügbar. Desktop-Ausgaben/Auswertungen nutzen den synchronisierten Ortsnamen als Vorgabe; explizite `annotations[]` haben Vorrang. GPS-Tests verwenden ausschließlich simulierte Koordinaten.
 
-`cd desktop && npm test` führt Root-, Integrations- und Acceptance-Tests aus: **227 bestanden, 0 fehlgeschlagen** (227 insgesamt).
+Der private GitHub-Sync behält getrennte Ledger-v2-/Budgetdateien. Repositorygebundene Checkpoints und Recovery-Journal sichern Teilabschluss und Wiederaufnahme; Konfliktwahl ist an SHAs gebunden. `partial`, Abbruch und Fehler werden nie als vollständiger Erfolg gemeldet. Zugangsdaten gehören nicht in Root oder Backups.
 
-Die Shell- und Recovery-Integrationstests, die sechs Screen-Journeys sowie `settings-ui.test.mjs` bestehen vollständig. Dazu kommen die `JournalStorage`-Swift-Tests (38 PASS) sowie die vollständige native Headless-Suite (`desktop/native/test-headless.sh` inklusive `LocalHTTPServer` und `GitHubTransport`) und der reguläre macOS-App-Build (`desktop/scripts/build-mac.sh`). Persönliche GUI- und Zwei-Geräte-Prüfungen (`PERS-01`, `PERS-02`) stehen aus.
+**Prüfstand:** Node 302/302, Native 272 Assertions einschließlich Journal 55, Release-Verifikation PASS. Regulärer Build, iOS-Paket und Release-Freeze sind erstellt. Mobile Änderungen sind durch ein exaktes Hashmanifest begrenzt; Workflows und Live-Deployment bleiben unberührt.

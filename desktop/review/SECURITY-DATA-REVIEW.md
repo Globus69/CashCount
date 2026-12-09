@@ -1,5 +1,7 @@
 # Security- und Datengrenzen-Review: CashCount Budget für macOS
 
+> Historischer Reviewstand. Aktuelle technische Abnahme einschließlich F12, korrigierter Befunde und Prüfzahlen: [Projektfortschritt](../release/PROJEKT-FORTSCHRITT.md) und [F12-Abnahme](F12-ABNAHME.md). Frühere Testzahlen und Socket-Sperren unten gelten für die jeweils damaligen Läufe. Persönliche Freigabe bleibt offen.
+
 **Stand: 09.12.2026, 10:57 EET.** Aktueller technischer Dokumentationsstand auf Basis der synthetischen Reports in `desktop/build/chef-round/`. Kein App-Start, Live-API-Zugriff, Profil, Token oder echte Finanzdaten. Die fünf ursprünglichen Befunde dieses Reviews sind historische Befunde; ihr aktueller Status steht hier.
 
 ## Geschlossene Befunde und Belege

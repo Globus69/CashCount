@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+test('the iOS offline shell contains every local HTML asset, including place learning',()=>{
+  const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../src');
+  const worker=readFileSync(resolve(root,'service-worker.js'),'utf8');
+  const shell=vm.runInNewContext(worker+'\nAPP_SHELL;',{self:{addEventListener(){}}});
+  const cached=new Set(shell.map(name=>name.replace(/^\.\//,'')));
+  for(const name of cached)assert.ok(existsSync(resolve(root,name)),name);
+  for(const page of ['index.html','kategorien.html']){
+    const html=readFileSync(resolve(root,page),'utf8');
+    for(const [,ref]of html.matchAll(/(?:src|href)=["\x27]([^"\x27]+)["\x27]/g)){
+      if(/^(?:[a-z]+:|#|\/\/)/i.test(ref))continue;
+      const path=ref.split(/[?#]/)[0].replace(/^\.\//,'');
+      assert.ok(existsSync(resolve(root,path)),`${page}: ${path}`);
+      assert.ok(cached.has(path),`${page}: ${path} must work offline`);
+    }
+  }
+  assert.ok(cached.has('js/places.js'));
+});

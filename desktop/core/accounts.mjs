@@ -1,5 +1,5 @@
 import { DESKTOP_CONFIG } from '../config.mjs';
-import { normalizeDesktopData } from './model.mjs';
+import { assertSafeCents, isCalendarDay, normalizeDesktopData } from './model.mjs';
 
 const whitespace = /[\p{White_Space}\s]+/gu;
 const invisible = /[\p{Cc}\p{Cf}]/u;
@@ -81,7 +81,10 @@ export function reconcileAdditionalAccounts(data, config = DESKTOP_CONFIG) {
 
     const current = existingById.get(id);
     if (current) {
-      if (normalizedName(current.name) !== key || current.startBalanceCents !== startBalanceCents) {
+      const calibration = snapshot.budget.calibrations?.find(row => row.accountId === id);
+      const calibrated = calibration && calibration.originalStartBalanceCents === startBalanceCents &&
+        calibration.appliedStartBalanceCents === current.startBalanceCents;
+      if (normalizedName(current.name) !== key || (current.startBalanceCents !== startBalanceCents && !calibrated)) {
         throw new Error(`Config would overwrite existing account: ${id}`);
       }
       continue;
@@ -100,3 +103,39 @@ export function reconcileAdditionalAccounts(data, config = DESKTOP_CONFIG) {
 }
 
 export default reconcileAdditionalAccounts;
+
+const safeBigCents = value => assertSafeCents(Number(value));
+
+/** Booked balance at the beginning (or end) of a local calendar day. */
+export function accountBalanceAt(data, accountId, date, { beginning = false } = {}) {
+  if (!isCalendarDay(date)) throw new Error('Bitte einen gültigen Stichtag wählen.');
+  const account = data.ledger.accounts.find(row => row.id === accountId);
+  if (!account) throw new Error('Bitte ein vorhandenes Konto wählen.');
+  let total = BigInt(assertSafeCents(account.startBalanceCents));
+  const included = row => beginning ? row.date < date : row.date <= date;
+  for (const tx of data.ledger.transactions) {
+    if (tx.accountId === accountId && included(tx)) total += BigInt(tx.amountCents) * (tx.type === 'income' ? 1n : -1n);
+  }
+  for (const tx of data.ledger.transfers) {
+    if (!included(tx)) continue;
+    if (tx.fromAccountId === accountId) total -= BigInt(tx.amountCents);
+    if (tx.toAccountId === accountId) total += BigInt(tx.amountCents);
+  }
+  return safeBigCents(total);
+}
+
+/** Explicit calibration changes only the opening offset, never historical bookings. */
+export function previewAccountCalibration(data, { accountId, date, balanceCents }) {
+  const next = normalizeDesktopData(data);
+  assertSafeCents(balanceCents, 'balanceCents');
+  const previousBalanceCents = accountBalanceAt(next, accountId, date, { beginning: true });
+  const account = next.ledger.accounts.find(row => row.id === accountId);
+  const old = next.budget.calibrations?.find(row => row.accountId === accountId);
+  const adjustmentCents = safeBigCents(BigInt(balanceCents) - BigInt(previousBalanceCents));
+  const appliedStartBalanceCents = safeBigCents(BigInt(account.startBalanceCents) + BigInt(adjustmentCents));
+  const calibration = { accountId, date, balanceCents, appliedStartBalanceCents,
+    originalStartBalanceCents: old?.originalStartBalanceCents ?? account.startBalanceCents };
+  account.startBalanceCents = appliedStartBalanceCents;
+  next.budget.calibrations = [...(next.budget.calibrations ?? []).filter(row => row.accountId !== accountId), calibration];
+  return { data: normalizeDesktopData(next), calibration, previousBalanceCents, adjustmentCents };
+}

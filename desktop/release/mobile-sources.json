@@ -1,0 +1,16 @@
+{
+  "format": "CashCountMobileSourceManifest",
+  "version": 1,
+  "baseline": "16cdb72",
+  "reason": "Expliziter Nutzerauftrag vom 09.12.2026: gemeinsame Kategorien und iOS-Ortslernen; Betrag bleibt leer, übernommene Notiz wird rot hervorgehoben. Kein Live-Deployment.",
+  "files": {
+    "src/css/styles.css": "fbb87bece447fde7d80b9d259904b820f48f600318c4a25252d0a5958e894084",
+    "src/index.html": "5fa60b4eb894cd60c7b5bf74427d84fb0072ec8b64cae76de002f2c56431e41c",
+    "src/js/app.js": "4117146a7cb9fb6677b86ae938f498e89a0e7d3bdf00060c1454a0c94b458eff",
+    "src/js/catconfig.js": "35b54cc75417c96bc586a1476c7737a884e0d3c6647c99b352082dddd91851f4",
+    "src/js/db.js": "fc9614ea7796f6ba4a0aa4a9e9fad0ba4228b55905ae479bbb968fa82799a9ca",
+    "src/js/places.js": "a6789a27c0ceba5042525bd27cfd73e1cd5e26994ca40391773eeac16307f5bf",
+    "src/js/sync.js": "a7c9d3349808234eb7e64d44bb5d72a1774d7d1c05ac68c412e485be8b445cb9",
+    "src/service-worker.js": "d545cc724b42de3f02c00f4f4b9bd782ca6a3ef1d4d021cfe45c51c4bf152a3b"
+  }
+}

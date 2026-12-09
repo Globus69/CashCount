@@ -41,6 +41,8 @@ required = [
     'desktop/scripts/package-source.sh', 'desktop/scripts/build-mac.sh',
     'desktop/scripts/make-icon.sh', 'desktop/scripts/verify-release.sh',
     'desktop/scripts/freeze-release.sh', 'src/icons/icon-512.png',
+    'desktop/release/mobile-sources.json', 'src/service-worker.js', 'src/manifest.webmanifest',
+    'README.md', 'AUFGABEN.md', 'docs/UEBERGABE-2026-12-09.md',
 ]
 patterns = [
     ('desktop', '*.md'), ('desktop/core', '*.mjs'),
@@ -51,6 +53,7 @@ patterns = [
     ('desktop/tests', '*.mjs'), ('desktop/tests/integration', '*.mjs'),
     ('desktop/tests/acceptance', '*.mjs'),
     ('desktop/review', '*.md'), ('desktop/release', '*.md'),
+    ('src', '*.html'), ('src/js', '*.js'), ('src/css', '*.css'), ('src/icons', '*.png'),
 ]
 paths = set(required)
 for folder, pattern in patterns:

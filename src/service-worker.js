@@ -2,7 +2,7 @@
 // WICHTIG: Bei jeder Änderung an ausgelieferten Dateien CACHE_VERSION erhöhen
 // und neue Dateien in APP_SHELL ergänzen (siehe CLAUDE.md).
 
-const CACHE_VERSION = 'cashcount-v13';
+const CACHE_VERSION = 'cashcount-v14';
 const APP_SHELL = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ const APP_SHELL = [
   './js/db.js',
   './js/exporter.js',
   './js/sync.js',
+  './js/places.js',
   './js/catconfig.js',
   './js/app.js',
   './icons/icon-180.png',

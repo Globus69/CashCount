@@ -8,7 +8,7 @@
 {
   budgetDesktopVersion: 1,
   ledger: { settings: {}, accounts: [], categories: [], transactions: [], transfers: [], recurring: [] },
-  budget: { months: [], templates: [], carryovers: [] },
+  budget: { months: [], templates: [], carryovers: [], areas: [], allocations: [] },
   plans: { events: [], links: [] },
   goals: [],
   envelopes: { settings: null, buckets: [], allocations: [] },
@@ -17,7 +17,7 @@
 }
 ```
 
-`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays (einschließlich `annotations` in Alt-v1-Daten) werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels, und bei Einträgen in `annotations[]` wird ein fehlendes `tags` kanonisch als `[]` ergänzt. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
+`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays (einschließlich `annotations`, `budget.areas` und `budget.allocations` in Alt-v1-Daten) werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels, und bei Einträgen in `annotations[]` wird ein fehlendes `tags` kanonisch als `[]` ergänzt. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
 
 **Zweck- und Referenztypen:** `goal.id` ist die Zielreferenz für `plans.events[].goalId`; `goal.purposeId` ist eine separate Zweckkennung für die fachliche Zuordnung von Ziel, Kategorieplan und Fälligkeit. Fehlt sie im v1-Eingang, gilt `goal.id`. Jede Ziel-Zweckkennung ist eindeutig. `categoryLimits[].purposeId` und `plans.events[].purposeId` sind optionale Zweckkennungen; sie dürfen auch einen Zweck ohne Ziel bezeichnen. Bei einem Ereignis mit `goalId` wird ein fehlender `purposeId` kanonisch aus `goal.purposeId` übernommen; sind beide angegeben, müssen sie übereinstimmen. `goalId` bezeichnet dieselbe Verpflichtung und erzeugt keine zweite Reservierung. Umschläge haben ihren eigenen `bucketId`-Namensraum; eine gleichlautende Zielkennung begründet allein keine Kollision. IDs werden nicht aus Namen, Kategorien, Betrag oder Datum erraten.
 
@@ -42,6 +42,16 @@ IDs sind innerhalb jedes Arrays eindeutig; `transactions` und `transfers` teilen
 
 `IstBrutto` ist die Summe aller gebuchten Ausgaben mit Buchungsmonat, auch ohne Kategorielimit. `Planrest = Monatslimit + expliziter Übertrag − IstBrutto`; ohne Limit ist der Rest `null`. Einnahmen, Transfers, Ziele, Planereignisse und Regeln sind kein Ist. Negative Reste bleiben negativ. Erstattungen werden nur in **separat beschrifteten Nettoauswertungen** verrechnet.
 
+### Kontokalibrierung und direkte Erfassung
+
+`budget.calibrations?` ist ein optionales Array mit höchstens einem Beleg je Konto: `{accountId,date,balanceCents,appliedStartBalanceCents,originalStartBalanceCents}`. Konto existiert, Datum ist ein lokaler Kalendertag, sämtliche Beträge sind sichere vorzeichenbehaftete Cent-Integer. Fehlendes Feld in alten v1-Beständen bleibt fehlend; keine sonstige Shape-Änderung. Unbekannte Felder und doppelte Konten werden abgewiesen.
+
+`balanceCents` ist der gewünschte Kontostand **zu Beginn** von `date`. Neuer Ledger-Anfangsbestand = Zielstand minus Netto aller Buchungen und Transfers **vor** dem Stichtag. Buchungen am Stichtag zählen danach; Historie wird weder gelöscht noch als neue Einnahme/Ausgabe korrigiert. `originalStartBalanceCents` bewahrt den Anfangswert vor der ersten Kalibrierung, `appliedStartBalanceCents` den zuletzt gesetzten Offset. Spätere Änderungen aus anderen Geräten werden nicht unbemerkt übermalt; die Einstellungen zeigen eine abweichende Stichtagsrechnung. Konfigurierte Zusatzkonten akzeptieren nach Kalibrierung ihren ursprünglichen Konfigurationswert nur mit passendem Original- und angewandtem Beleg.
+
+Die Startmaske erzeugt gewöhnliche Ledger-v2-Buchungen oder Transfers mit UUID, lokalem Datum, positiven sicheren Centwerten, aktiven Konten und passenden aktiven Blattkategorien. Eine optionale Desktop-Zuordnung wird im selben Root-Write gespeichert. Neue Desktop-Buchungen vor dem kalibrierten Startdatum werden mit Hinweis abgewiesen; bestehende Historie bleibt gültig.
+
+`ledger.transactions[].place?` bewahrt optionale iOS-Ortsprovenienz: `{id,name,latitude?,longitude?,accuracyMeters?}`. GPS-Daten enthalten endliche Koordinaten in ihren geografischen Grenzen und nichtnegative Genauigkeit; rein manuelle Orte haben nur ID/Name. Die iOS-Erfassung erzeugt diese Daten nach bewusster Standortaktivierung. Wie andere harmlose Ledger-Metadaten bleiben sie bei Import, Backup und Sync erhalten. Desktop-Ausgaben/Auswertungen verwenden den Ortsnamen als Vorgabe für Ort/Geschäft, explizite Desktop-`annotations` haben Vorrang. Die ursprüngliche Ortsprovenienz wird durch Desktop-Zuordnung nicht verändert.
+
 ### Ziele, Fälligkeiten, Szenarien
 
 - `goals[]`: `{id,name,targetCents,monthlyContributionCents,purposeId,assignments:[{id,month,assignedCents}],startMonth?:month,dueDate?:day|null,categoryId?:expenseLeafId|null,archived?:boolean}`; Beträge nichtnegativ. Zielbeitrag und Zuweisungen sind Planmarkierungen und keine zusätzlichen Ist-Ausgaben oder Kontogutschriften.
@@ -57,6 +67,20 @@ IDs sind innerhalb jedes Arrays eindeutig; `transactions` und `transfers` teilen
 - **Gemeinsame Geldbasis:** `summarizeFunding(canonicalRoot, {asOfDate})` aus `core/funding.mjs` liefert `{envelopeReport, coveredByGoalId, coveredByPurposeMap}`. Die beiden Deckungskarten enthalten die positiven Restmittel des jeweils ausdrücklich verknüpften Umschlags, sonst `0`; bei nicht gedecktem oder ausgeschaltetem Pool überall `0`. `envelopeReport` ist die unveränderte Rechnung von `summarizeEnvelopes` **ohne zusätzliche Zielreservierungen**. Zielbeitrag, Kategorieplan, Planereignis und virtuelle Zielzuweisung sind keine reale Reserve. `summarizeDesktopGoals` begrenzt die nachgewiesene Zieldeckung auf `min(offenes Ziel, gedeckter Umschlagrest)`, unabhängig vom virtuellen Planfortschritt; `freeUseDeductionCents` ist dort nur der ungedeckte offene Teil. Eine gebuchte Zielzahlung ist einmal Ist; der Umschlagrest berücksichtigt zugeordnete Kategorieausgaben. Die Gleichung `Istbasis = freie Mittel + reale positive Umschlagreserven` gilt weiterhin. UI-Aufrufer verwenden diesen Helper statt aus Monatsraten `otherReservations` zu erzeugen; sie können `bucket.goalId` ausdrücklich setzen und Planfortschritt und reale Deckung getrennt anzeigen.
 - `refunds[]`: `{id,expenseTransactionId,refundTransactionId,amountCents}`. Ausgabe und Einnahme müssen existieren, Verknüpfungsbetrag positiv. Summierte Links dürfen weder Ausgabe noch Einnahme übersteigen. Nettoausgabe im Monat der **Erstattung** kann negativ sein; Kategoriezuordnung folgt der Originalausgabe, auch nach späterer Bearbeitung der Kategorienplanung. Unverknüpfte Einnahmen bleiben außen vor.
 
+### Verteilungsmatrix (`budget.areas[]`, `budget.allocations[]`)
+
+Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` nach dem Muster `annotations[]`: Der verfügbare Betrag eines Monats („zur Verfügung“ = `budget.months[].limitCents`) wird auf Bereiche verteilt (Rücklagen, Fixkosten, wiederkehrende und variable Ausgaben, Umschläge, einmalige Posten). Fehlen `budget.areas`/`budget.allocations` in älteren Backups oder Sync-Dateien, ergänzt `normalizeDesktopData(input)` sie kanonisch als `[]`; alle bisherigen Daten bleiben gültig. Allokationen sind **reine Planmarkierungen**: sie erzeugen nie Buchungen und ändern nie Konten, Umschläge, Ziele oder `categoryLimits`. Exportiert werden `AREA_KINDS`, `ALLOCATION_PRIORITIES`, `ALLOCATION_COST_TYPES` (eingefrorene Arrays).
+
+- `budget.areas[]`: `{id, name, kind, order?}`. `id` gültige ID, eindeutig. `name` getrimmt, 1–60 Zeichen, case-insensitiv eindeutig. `kind` einer von `reserve|fixed|recurring|variable|envelope|oneoff` (`AREA_KINDS`). `order` optional, nichtnegativer sicherer Integer. Unbekannte Felder werden abgewiesen.
+- `budget.allocations[]`: `{id, month, areaId, label, amountCents, priority?, costType?, categoryId?, bucketId?, goalId?, recurringId?}`; Allowlist, unbekannte Felder werden abgewiesen.
+  - `id` eindeutig; `month` lokaler Kalendermonat `YYYY-MM`; `areaId` muss in `budget.areas` existieren; `label` getrimmt, 1–80 Zeichen; `amountCents` nichtnegativer sicherer Cent-Integer (nie Float).
+  - `priority`: fehlt, `null` oder `must|should|could` (`ALLOCATION_PRIORITIES`). Standard ist **nicht gesetzt**; „Soll“ ist höchstens ein Beschriftungsvorschlag der Oberfläche und wird nie stillschweigend gespeichert.
+  - `costType`: fehlt, `null` oder `fixed|variable|one_off` (`ALLOCATION_COST_TYPES`). Fehlt er, leitet die Rechenlogik ihn aus `area.kind` ab: `fixed→fixed`, `variable`/`envelope→variable`, `oneoff→one_off`, `reserve`/`recurring→fixed`. Das Modell speichert die Ableitung nie.
+  - Referenzen: höchstens **eine** der Angaben `categoryId` (vorhandene, nicht archivierte Kategorie vom Typ `expense` oder `both`; auch Oberkategorien, das Ist umfasst Unterkategorien), `bucketId` (`envelopes.buckets`), `goalId` (`goals`), `recurringId` (`ledger.recurring`). `null` zählt als nicht gesetzt. Jede gesetzte Referenz muss auf ein existierendes Objekt zeigen. Je Monat darf eine `categoryId` nur in **einer** Allokation vorkommen (`DUPLICATE`); `bucketId`/`goalId`/`recurringId` dürfen mehrfach vorkommen.
+  - Monatsregel: Eine Allokation verlangt einen `budget.months`-Datensatz mit `limitCents != null` (`REFERENCE` auf `.month`). Σ `amountCents` der Allokationen eines Monats ≤ `limitCents`; Überplanung wird mit `PLAN_OVERALLOCATION` abgewiesen, der nicht verplante Rest ist damit nie negativ speicherbar. Die Summe wird exakt mit `addCents` gebildet. Das bestehende Σ `categoryLimits` ≤ `limitCents` gilt unverändert und unabhängig davon.
+  - Fehlermeldungen dieser Prüfungen sind deutsch; Codes: `UNKNOWN_FIELD`, `ID`, `DUPLICATE`, `STRING`, `ENUM`, `INTEGER`, `MONTH`, `CENTS`, `REFERENCE`, `PLAN_OVERALLOCATION`, `CENTS_OVERFLOW`.
+- **Rechenlogik** (reine Funktionen in `core/distribution.mjs`, nicht Teil des Modells): Ist je Allokation: `categoryId` → gebuchte Ausgaben des Monats dieser Kategorie inklusive Unterkategorien; `recurringId` → Ist-Buchungen des Monats mit dieser `recurringId`; `goalId`/`bucketId`/ohne Referenz → Ist `null` (virtuelle Zielzuweisung zählt nie als Ist). Bereichs-Ist = Summe der vorhandenen Ist-Werte, `partial`, wenn Allokationen ohne Ist-Beleg enthalten sind. Rest je Allokation = `amountCents − Ist` (nur bei vorhandenem Ist; negativ bleibt negativ). Nicht verplant = `limitCents − Σ Allokationen`. Anteile in Basispunkten (Integer). Planvorschläge sind reine Funktionen und speichern nie.
+
 ### Buchungs-Zuordnungen (`annotations[]`)
 
 Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für desktop-seitige Ausgaben- und Buchungs-Metadaten ohne Änderung am mobilen Ledger-v2-JSON. Fehlt `annotations` im v1-Eingang (ältere Backups oder Sync-Dateien), ergänzt `normalizeDesktopData(input)` es kanonisch als `[]`.
@@ -69,6 +93,10 @@ Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für d
 - `location`: optional/nullable; wenn nicht `null`, getrimmter nichtleerer String (`v === v.trim()`), höchstens 120 Zeichen.
 - `tags`: optional (fehlt -> kanonisch als `[]` ergänzt); wenn vorhanden, Array aus höchstens 20 getrimmten nichtleeren Strings (`v === v.trim()`), je höchstens 40 Zeichen, case-insensitiv eindeutig (`t.toLowerCase()`).
 - `note`: optional/nullable; wenn nicht `null`, getrimmter nichtleerer String (`v === v.trim()`), höchstens 500 Zeichen.
+
+Der Editor stellt Tags kommagetrennt dar. Tags mit Komma oder Anführungszeichen werden gequotet, innere Anführungszeichen verdoppelt (z. B. `"Obst, Gemüse"`). Dies ist ausschließlich Ein-/Ausgabeformat für Textfelder; persistiert und synchronisiert wird unverändert das `tags`-Array.
+
+Die Brutto-/Erstattungs-/Nettosummen in der Einzelbuchungsansicht beziehen sich auf die ausgewählten Originalausgaben einschließlich aller verknüpften späteren Erstattungen. Die Monatsstatistik verrechnet weiterhin im Buchungsmonat der Erstattung.
 
 ## Integrität und Persistenz
 

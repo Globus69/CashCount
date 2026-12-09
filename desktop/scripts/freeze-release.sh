@@ -76,13 +76,15 @@ mobile = report.get('mobile-baseline', {})
 counts = node.get('counts', {})
 if (node.get('validPass') is not True or native.get('validPass') is not True
         or not native.get('hostSuiteComplete') or not native.get('githubSuiteComplete')
-        or mobile.get('byteIdentical') is not True
+        or not native.get('journalSuiteComplete')
+        or mobile.get('compatible') is not True
+        or mobile.get('unexpectedChangedPaths') != [] or mobile.get('staleManifestPaths') != []
         or not isinstance(counts, dict) or not isinstance(counts.get('tests'), int)
         or counts['tests'] <= 0 or counts.get('pass') != counts['tests']
         or any(counts.get(k) != 0 for k in ('fail', 'cancelled', 'skipped', 'todo'))
         or not isinstance(native.get('passedAssertions'), int) or native['passedAssertions'] <= 0
         or not isinstance(mobile.get('files'), int) or mobile['files'] <= 0
-        or mobile.get('identicalFiles') != mobile['files']):
+        or mobile.get('identicalFiles', 0) + mobile.get('authorizedChangedFiles', 0) != mobile['files']):
     fail('REPORT_NOT_GREEN', 'Testzählung, Native-Abschluss oder mobile Baseline fehlen')
 before = report_path.parent / 'sources-before.json'
 after = report_path.parent / 'sources-after.json'
@@ -109,6 +111,11 @@ def source_snapshot():
                 continue
             if path.is_symlink() or not path.is_file():
                 fail('SOURCE_UNSAFE', str(path))
+            items[str(path.relative_to(root))] = digest(path)
+    for path in sorted((root / 'src').rglob('*')):
+        if path.is_symlink():
+            fail('SOURCE_UNSAFE', str(path))
+        if path.is_file():
             items[str(path.relative_to(root))] = digest(path)
     return items
 
@@ -203,6 +210,18 @@ try:
     shutil.copytree(app, copied_app, symlinks=False)
     shutil.copy2(report_path, stage / 'verify-report.json')
     shutil.copy2(after, stage / 'verified-sources.json')
+    # Deployable iOS/PWA source, tied to the same verified snapshot as the Mac app.
+    from zipfile import ZipInfo, ZIP_DEFLATED
+    mobile_zip = stage / 'CashCount iOS.zip'
+    with ZipFile(mobile_zip, 'w', compression=ZIP_DEFLATED) as archive:
+        for name in sorted(name for name in expected if name.startswith('src/')):
+            data = (root/name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != expected[name]:
+                fail('SOURCE_CHANGED', name)
+            info = ZipInfo(name[4:], date_time=(1980,1,1,0,0,0))
+            info.compress_type = ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
     zip_path = stage / 'CashCount Budget.zip'
     result = subprocess.run(['ditto', '-c', '-k', '--norsrc', '--keepParent', str(copied_app), str(zip_path)], capture_output=True, text=True)
     if result.returncode:

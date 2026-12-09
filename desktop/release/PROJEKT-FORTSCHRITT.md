@@ -1,19 +1,39 @@
-# CashCount · belegter Projektfortschritt
+# CashCount · technischer Abschluss Mac und iOS
 
-**Stand: 09.12.2026.** Umfang: F01–F11, native Mac-App und Sync mit dem bestehenden iPhone-Kassenbuch. Die Auswahlgrundlage ist [12-ENTSCHEIDUNG](../../docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md); der spätere persönliche Beschluss umfasst alle elf Funktionen. Alle technischen Entwicklungs- und Prüfschritte sind abgeschlossen; die persönliche GUI- und Zwei-Geräte-Freigabe durch Stefan steht aus.
+**Stand: 09.12.2026 · F01–F16.** Die native Mac-App und die angepasste iOS-PWA sind lokal fertiggestellt. Persönliche App-/GPS-/Zwei-Geräte-Abnahme und Veröffentlichung des iOS-Updates stehen aus. Maßgeblicher [Prüfbericht](../build/verify/final-20261209-complete/report.json).
 
-## Technischer Stand
+## Kontokalibrierung
 
-- **F01–F11 implementiert und synthetisch geprüft.** F05 zeigt reale Zieldeckung zum angezeigten lokalen Tag und verteilt den Centrest einer Jahresrate in die zwölfte Rate. F06 bietet den ausdrücklich eingegebenen Teilbetrag im Ist-Abgleich; Plan und Ledger bleiben getrennt. Die fachliche Grenze steht in [FINANCIAL-ACCEPTANCE](../review/FINANCIAL-ACCEPTANCE.md).
-- **Sync-Korrekturen umgesetzt:** repositorygebundene Mehrfach-Checkpoints (B1), Bindung der Konfliktentscheidung an die angezeigten SHAs (B2), privates Recovery-Journal mit bestätigter SHA, gebundenem Budgetkandidaten, strengem Clear, Intentprüfung und sicherem Verwerfen unbestätigter Journale über `discardSyncJournal` (B3). Fehlende Statustexte in `syncDescriptions` (`ui/settings-ui.mjs`) wurden ergänzt. Die synthetische Abnahme und Grenzen stehen in [SYNC-COMPATIBILITY](../review/SYNC-COMPATIBILITY.md) und [SECURITY-DATA-REVIEW](../review/SECURITY-DATA-REVIEW.md).
-- **Node grün:** `npm --prefix desktop test` Exit 0, **227/227** (inkl. aller Integrations-, Acceptance-, Sync-Recovery- und Settings-UI-Tests).
-- **Native-Suite grün:** `desktop/native/test-headless.sh` Exit 0 (inkl. `LocalHTTPServer` und `GitHubTransport`-Mocks, beide Abschlussmarker vorhanden) sowie gezielter `Tests/JournalStorage/main.swift`-Lauf Exit 0 (38 `PASS:`, Abschlussmarker vorhanden).
-- **Release-Verifikation, App-Build & Quellpaket:** `desktop/scripts/verify-release.sh` im Vollmodus (`PASS`, 9/9 Checks Exit 0, mobile Baseline 17/17 bytegleich zu `16cdb72`), `desktop/scripts/build-mac.sh` (`CashCount Budget.app` und `CashCount Budget.zip`), `desktop/scripts/package-source.sh` und `desktop/scripts/freeze-release.sh` laufen auf dem eingefrorenen Quellstand unter `desktop/build/`.
+Unter Einstellungen wird pro Konto ein tatsächlicher Kontostand **zu Beginn des Stichtags** festgelegt. Eine Vorschau zeigt bisherigen Stand, Zielstand und Korrektur. Erst „Kalibrierung speichern“ ändert den Anfangsbestand. Frühere Buchungen/Transfers bleiben unverändert und werden im Anfangsoffset gegengerechnet; Buchungen am Stichtag zählen danach. Die datierte Beleginformation steht optional in `budget.calibrations`. Der normale Ledger-Anfangsbestand wird mit iOS synchronisiert. Kalibrierte Zusatzkonten bleiben nach Neustart mit ihrer ursprünglichen Konfiguration ladbar.
 
-## Quellen- und Paketgrenze
+## Startseite Erfassen
 
-Alle 17 Dateien unter `src/` bleiben bytegleich mit Baseline-Commit `16cdb720bee34ecfd027d1ad892580ab38087472`; `git diff --name-only 16cdb72..HEAD -- src` ist leer. Mobile Quellen, Profile, Keychain, Token und Live-Deployment bleiben unangetastet.
+Die Mac-App öffnet mit „Erfassen“. Ausgaben, Einnahmen und Umbuchungen werden direkt gespeichert; Konto, Kategorie, Datum und Notiz sind normale Formularfelder. Geschäft, Ort, Kostenart, Bereich und Tags sind optional. Neue Kategorien können ausdrücklich angelegt werden. Eine Buchung samt Desktop-Zuordnung wird in einem bestätigten Root gespeichert. Fehler erhalten den Entwurf; der Betrag wird erst nach Erfolg geleert.
 
-## Wirkliche Restgates
+## Kategorienabgleich Mac/iOS
 
-**PERS01:** Stefan prüft App-Start, Fenster, Import, Abbruch, Export und Neustart persönlich anhand [SELBSTTEST](../SELBSTTEST.md). **PERS02:** Er prüft den Sync mit eigenen Sicherungen auf Mac und iPhone persönlich. Keine App-GUI, Live-API, echten Daten oder Token wurden in den automatisierten Läufen verwendet. **Persönliche Gesamtfreigabe offen.**
+Beide Apps verwenden dieselben Kategorie-IDs und Records in `cashcount-data.json`. Ein synchronisiertes v2-Kassenbuch wird auf iOS weder nach Import noch bei Neustart aus CONFIG ergänzt oder als flacher Altbestand umgedeutet. Kategorien ohne Spalte sind in beiden mobilen Auswahloberflächen sichtbar. V2-Import ersetzt alle Stores atomar; Fehler lassen den vorherigen Stand bestehen. Gleichzeitige Änderungen verlangen eine bewusste vollständige Standwahl; Abbrechen schreibt nichts. Änderungen während eines Uploads bleiben für den nächsten Sync vorgemerkt. Referenzverletzende Stände werden sicher abgewiesen, nicht stillschweigend repariert.
+
+## Standort und Vorbelegung auf iOS
+
+Nach Aktivierung von „Standort merken & Auswahl vorbelegen“ und Standortfreigabe speichert eine Ausgabe `place` mit Orts-ID, selbst gewähltem Namen, Koordinaten und Genauigkeit. Beim nächsten Besuch werden **Kategorie, Konto, Buchungsart, Ortsname und Notiz** aus dem letzten Kauf vorgeschlagen. **Betrag bleibt leer, Datum ist heute.** Die übernommene Notiz erscheint rot samt Prüfhinweis; Bearbeiten entfernt die Markierung. Alle Werte bleiben änderbar.
+
+Erkennung im Umkreis von 50 m bei höchstens 75 m gemeldeter Ungenauigkeit. Mehrere ähnlich nahe Orte werden zur Auswahl angezeigt. Bei verweigerter oder ungenauer Position bleiben manuelle Eingabe und Speichern möglich. Keine laufende Positionsüberwachung oder externe Karten-/Geschäftsabfrage. Präzise Koordinaten werden mit dem Backup und beim privaten GitHub-Sync mit übertragen; die Aktivierungsoberfläche erklärt dies. Der Ortsname erscheint nach Sync auch in Desktop-Ausgaben und Auswertungen; eine ausdrückliche Desktop-Zuordnung hat Vorrang.
+
+## Prüfbelege und Pakete
+
+- **Node: 302/302**, Exit 0, keine ausgelassenen Tests.
+- **Native: 272 Assertions**, Exit 0; Host/GitHub 217 und Journal 55, alle drei Abschlussmarker.
+- **Release-Verifikation: PASS**, Vollmodus, alle neun Checks Exit 0 und stabile Quellhashes einschließlich iOS-Quellen.
+- Mobile Grenze: **18 Quellen**, davon **10 bytegleich** mit Baseline `16cdb72`, **8 ausdrücklich beauftragte Änderungen/Ergänzungen** laut [SHA-256-Manifest](mobile-sources.json), keine unerwarteten Änderungen. Ledger-v2-Root und getrennte Desktop-Budgetdatei bleiben erhalten.
+- Browser-Bedienläufe mit erfundenen Daten: Mac-Erfassen, Speichern, Kalibrierungsvorschau/-bestätigung und Auswertungen; iOS mit simulierter Position, leerem Betrag, roter Notiz, Bearbeiten und Lernen der letzten Kategorie. Kein echter Standort, kein Live-Repository.
+- [Mac-App-ZIP](<../build/releases/20261209-complete/CashCount Budget.zip>), [native App](<../build/releases/20261209-complete/CashCount Budget.app>), [iOS-PWA-ZIP](<../build/releases/20261209-complete/CashCount iOS.zip>) und [Freeze-Hashmanifest](../build/releases/20261209-complete/SHA256-MANIFEST.json).
+- Deterministisches Quellpaket und dessen Hashbericht sind im [Übergabeprotokoll](../../docs/UEBERGABE-2026-12-09.md) verlinkt.
+
+F01–F12 (Budgets, Ziele, Planung, Umschläge, Erstattungen, Ausgaben-Zuordnung, Auswertungen und Hilfen) bleiben integriert. Der Tag-Datenverlust bei Kommas/Quotes ist durch drei Regressionstests abgesichert; Einzelbuchungs-Netto und Monats-Netto sind beschriftet unterschieden. Details: [Erfassungs-/iOS-Abnahme](../review/ERFASSUNG-IOS-ABNAHME.md) und [F12-Abnahme](../review/F12-ABNAHME.md).
+
+## Persönliche Restgates
+
+**PERS-01:** Stefan prüft native App-Fenster, Datei-Import/Abbruch/Export und Neustart. **PERS-02 / SYNC-01 / SYNC-02:** Er prüft Mac ↔ iPhone, beide GitHub-Dateien, Kategorien, Konfliktabbruch und Teilabschluss/Retry mit eigenen Sicherungen. **PERS-03:** echter iPhone-Standort, verweigerte Freigabe und erneuter Besuch desselben Orts. **FREIGABE-01:** persönliche Gesamtfreigabe. **DEPLOY-01:** iOS-Update auf der bestehenden Hosting-Adresse veröffentlichen; der lokale Abschluss hat keinen Push/Live-Deploy ausgeführt.
+
+Die Mac-App ist lokal ad hoc signiert; keine Apple-Notarisierung. Keine echten Profile, Zugangsdaten, Koordinaten oder Finanzdaten wurden für die Prüfungen benutzt.

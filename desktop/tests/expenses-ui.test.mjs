@@ -195,6 +195,50 @@ const groups = (root) => descendants(root).filter((node) => node.tagName === 'se
 const cardIds = (root) => cards(root).map((node) => node.dataset.transactionId);
 const findById = (root, id) => descendants(root).find((node) => node.id === id);
 
+test('editing another annotation field and using suggestions preserves tags containing commas and quotes', async () => {
+  const f = createFixture();
+  try {
+    const originalTags = ['Obst, Gemüse', 'Aktion "Bio"'];
+    f.triggerExternalUpdate(next => { next.annotations[0].tags = originalTags; });
+    const cleanup = mount(f.container, f.ctx);
+    const foodCard = cards(f.container).find(c => c.dataset.transactionId === 'tx-food');
+    await button(foodCard, 'Bearbeiten').fire('click');
+    const editor = find(f.container, 'form', n => n.className === 'inline-editor');
+    const tagChips = descendants(editor).find(n => n.dataset?.suggestions === 'tags');
+    await button(tagChips, 'wohnung').fire('click');
+    findById(editor, 'exp-edit-note').value = 'Nur die Notiz geändert';
+    await findById(editor, 'exp-edit-note').fire('input');
+    await button(editor, 'Zuordnung speichern').fire('click');
+    assert.deepEqual(f.state.annotations.find(a => a.transactionId === 'tx-food').tags, [...originalTags, 'wohnung']);
+    assert.equal(f.state.annotations.find(a => a.transactionId === 'tx-food').note, 'Nur die Notiz geändert');
+    cleanup();
+  } finally { f.teardown(); }
+});
+
+test('unfinished quoted tag keeps the draft editable and cannot be saved', async () => {
+  const f = createFixture();
+  try {
+    const cleanup = mount(f.container, f.ctx);
+    await button(cards(f.container).find(c => c.dataset.transactionId === 'tx-food'), 'Bearbeiten').fire('click');
+    let editor = find(f.container, 'form', n => n.className === 'inline-editor');
+    findById(editor, 'exp-edit-tags').value = '"Obst, Gemüse';
+    await findById(editor, 'exp-edit-tags').fire('input');
+    const tagChips = descendants(editor).find(n => n.dataset?.suggestions === 'tags');
+    await button(tagChips, 'wohnung').fire('click');
+    assert.equal(findById(editor, 'exp-edit-tags').value, '"Obst, Gemüse');
+    await button(editor, 'Zuordnung speichern').fire('click');
+    assert.equal(f.updateCalls, 0);
+    editor = find(f.container, 'form', n => n.className === 'inline-editor');
+    assert.equal(findById(editor, 'exp-edit-tags').value, '"Obst, Gemüse');
+    assert.match(editor.textContent, /Anführungszeichen/);
+    findById(editor, 'exp-edit-tags').value = '"Obst, Gemüse"';
+    await findById(editor, 'exp-edit-tags').fire('input');
+    await button(editor, 'Zuordnung speichern').fire('click');
+    assert.deepEqual(f.state.annotations.find(a => a.transactionId === 'tx-food').tags, ['Obst, Gemüse']);
+    cleanup();
+  } finally { f.teardown(); }
+});
+
 test('default shows only expenses in current month, switches to income and all, and never calls updateData on render', async () => {
   const f = createFixture();
   try {

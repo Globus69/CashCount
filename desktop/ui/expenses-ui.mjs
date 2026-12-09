@@ -7,6 +7,8 @@ import {
   enrichTransactions,
   filterTransactions,
   groupTransactions,
+  parseAnnotationTags,
+  formatAnnotationTags,
   summarizeFilteredTransactions,
   upsertTransactionAnnotation,
 } from '../core/expenses.mjs';
@@ -99,28 +101,20 @@ const makeField = (id, labelText, control, { inline = false } = {}) => {
 };
 
 const parseTagList = (raw) => {
-  if (typeof raw !== 'string') return [];
-  const seen = new Set();
-  const out = [];
-  for (const part of raw.split(',')) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    const folded = trimmed.toLowerCase();
-    if (seen.has(folded)) continue;
-    seen.add(folded);
-    out.push(trimmed);
-  }
-  return out;
+  // An unfinished quote while typing must not interrupt input or suggestion chips.
+  try { return parseAnnotationTags(raw); } catch { return []; }
 };
 
 const toggleTagInText = (tagsText, tag) => {
-  const current = parseTagList(tagsText);
+  let current;
+  try { current = parseAnnotationTags(tagsText); }
+  catch { return tagsText; }
   const target = tag.trim().toLowerCase();
   const exists = current.some((item) => item.toLowerCase() === target);
   const next = exists
     ? current.filter((item) => item.toLowerCase() !== target)
     : [...current, tag.trim()];
-  return next.join(', ');
+  return formatAnnotationTags(next);
 };
 
 const buildCategoryOptions = (data, enriched) => {
@@ -185,7 +179,7 @@ const draftFromAnnotation = (annotation) => ({
   scope: annotation?.scope ?? '',
   merchant: annotation?.merchant ?? '',
   location: annotation?.location ?? '',
-  tagsText: Array.isArray(annotation?.tags) ? annotation.tags.join(', ') : '',
+  tagsText: Array.isArray(annotation?.tags) ? formatAnnotationTags(annotation.tags) : '',
   note: annotation?.note ?? '',
 });
 
@@ -202,7 +196,9 @@ const validateDraft = (draft) => {
   if (draft.location.trim().length > 120) {
     return { field: 'location', message: 'Ort darf höchstens 120 Zeichen lang sein.' };
   }
-  const tags = parseTagList(draft.tagsText);
+  let tags;
+  try { tags = parseAnnotationTags(draft.tagsText); }
+  catch (error) { return { field: 'tags', message: error.message }; }
   if (tags.length > 20) {
     return { field: 'tags', message: 'Es sind höchstens 20 Tags pro Buchung erlaubt.' };
   }
@@ -529,6 +525,7 @@ export function mount(container, ctx) {
     tagsInput.disabled = busy;
     controlsByField.tags = tagsInput;
     tagsBlock.append(makeField('exp-edit-tags', 'Freie Tags (kommagetrennt)', tagsInput));
+    tagsBlock.append(el('p', 'Tags mit Komma in Anführungszeichen setzen, z. B. "Obst, Gemüse".', 'muted'));
 
     const tagChips = [];
     if (suggestions.tags.length > 0) {
@@ -936,6 +933,7 @@ export function mount(container, ctx) {
     }
     summaryStrip.append(makeStatCard('Unklassifiziert', String(summary.unclassifiedCount), 'Ohne Zuordnung'));
     root.append(summaryStrip);
+    root.append(el('p', 'Erstattungen und Netto beziehen sich auf die ausgewählten Ausgaben einschließlich späterer Erstattungen. Die Monatsauswertung unter „Auswertungen“ berücksichtigt Erstattungen in deren Buchungsmonat.', 'muted'));
 
     if (enriched.length === 0) {
       const empty = el('section', undefined, 'panel stack');

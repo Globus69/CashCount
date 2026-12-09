@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BUDGET_DESKTOP_VERSION, ModelValidationError, createEmptyDesktopData,
   normalizeDesktopData, validateDesktopData, validateLedger,
-  assertSafeCents, addCents, isCalendarDay, isCalendarMonth, monthOfDay
+  assertSafeCents, addCents, isCalendarDay, isCalendarMonth, monthOfDay,
+  AREA_KINDS, ALLOCATION_PRIORITIES, ALLOCATION_COST_TYPES
 } from '../core/model.mjs';
 
 const fixture = () => {
@@ -52,6 +53,11 @@ test('exports and empty desktop root', () => {
   assert.deepEqual(validateDesktopData(empty), empty);
   assert.deepEqual(empty.ledger.accounts, []);
   assert.deepEqual(empty.annotations, []);
+  assert.deepEqual(empty.budget.areas, []);
+  assert.deepEqual(empty.budget.allocations, []);
+  assert.equal(AREA_KINDS.length, 6);
+  assert.deepEqual([...ALLOCATION_PRIORITIES], ['must', 'should', 'could']);
+  assert.deepEqual([...ALLOCATION_COST_TYPES], ['fixed', 'variable', 'one_off']);
   assert.equal(typeof validateLedger, 'function');
   assert.equal(typeof assertSafeCents, 'function');
 });
@@ -257,6 +263,17 @@ test('legacy v1 input without annotations normalizes backward-compatibly to empt
   assert.deepEqual(legacy, untouched);
   assert.equal('annotations' in legacy, false);
   assert.deepEqual(normalized.annotations, []);
+});
+
+test('legacy v1 budget without areas/allocations normalizes backward-compatibly to empty arrays', () => {
+  const legacy = fixture();
+  delete legacy.budget.areas; delete legacy.budget.allocations;
+  const untouched = structuredClone(legacy);
+  const normalized = normalizeDesktopData(legacy);
+  assert.deepEqual(legacy, untouched);
+  assert.equal('areas' in legacy.budget, false);
+  assert.deepEqual(normalized.budget.areas, []);
+  assert.deepEqual(normalized.budget.allocations, []);
 });
 
 test('valid transaction annotations normalize canonically and deep copy', () => {

@@ -1,4 +1,8 @@
 export const BUDGET_DESKTOP_VERSION = 1;
+// Verteilungsmatrix: budget.areas[] / budget.allocations[] (siehe CONTRACT.md).
+export const AREA_KINDS = Object.freeze(['reserve', 'fixed', 'recurring', 'variable', 'envelope', 'oneoff']);
+export const ALLOCATION_PRIORITIES = Object.freeze(['must', 'should', 'could']);
+export const ALLOCATION_COST_TYPES = Object.freeze(['fixed', 'variable', 'one_off']);
 
 export class ModelValidationError extends Error {
   constructor(code, path, message = code) {
@@ -213,7 +217,7 @@ export function createEmptyDesktopData() {
   return {
     budgetDesktopVersion: BUDGET_DESKTOP_VERSION,
     ledger: { settings: {}, accounts: [], categories: [], transactions: [], transfers: [], recurring: [] },
-    budget: { months: [], templates: [], carryovers: [] },
+    budget: { months: [], templates: [], carryovers: [], areas: [], allocations: [] },
     plans: { events: [], links: [] }, goals: [],
     envelopes: { settings: null, buckets: [], allocations: [] }, refunds: [],
     annotations: []
@@ -234,10 +238,10 @@ export function normalizeDesktopData(input) {
   const copyArea = (value, fallback, p, allowed) => {
     if (value === undefined) return fallback;
     const out = clone(object(value,p),p); fields(out,allowed,p);
-    for (const k of allowed) if (!own(out,k)) out[k] = clone(fallback[k],`${p}.${k}`);
+    for (const k of Object.keys(fallback)) if (!own(out,k)) out[k] = clone(fallback[k],`${p}.${k}`);
     return out;
   };
-  d.budget = copyArea(raw.budget, d.budget, 'budget', ['months','templates','carryovers']);
+  d.budget = copyArea(raw.budget, d.budget, 'budget', ['months','templates','carryovers','calibrations','areas','allocations']);
   d.plans = copyArea(raw.plans, d.plans, 'plans', ['events','links']);
   d.envelopes = copyArea(raw.envelopes, d.envelopes, 'envelopes', ['settings','buckets','allocations']);
   d.goals = raw.goals === undefined ? [] : clone(array(raw.goals,'goals'),'goals');
@@ -247,6 +251,14 @@ export function normalizeDesktopData(input) {
     array(items,p); unique(items,key,p);
     items.forEach((row,i) => { const q = `${p}[${i}]`; object(row,q); fields(row,allowed,q); fn(row,q); });
   };
+  if (d.budget.calibrations !== undefined) {
+    rows(d.budget.calibrations,'budget.calibrations','accountId',
+      ['accountId','date','balanceCents','appliedStartBalanceCents','originalStartBalanceCents'], (r,p) => {
+        ref(id(r.accountId,`${p}.accountId`),accounts,`${p}.accountId`);
+        day(r.date,`${p}.date`);
+        for (const key of ['balanceCents','appliedStartBalanceCents','originalStartBalanceCents']) cents(r[key],`${p}.${key}`);
+      });
+  }
   rows(d.budget.templates,'budget.templates','id',['id','name','limitCents','categoryLimits'],(t,p) => {
     id(t.id,`${p}.id`); name(t.name,`${p}.name`);
     if (t.limitCents !== null) nonnegative(t.limitCents,`${p}.limitCents`);
@@ -373,6 +385,72 @@ export function normalizeDesktopData(input) {
   const allocationTotals = new Map();
   for (const a of d.envelopes.allocations)
     allocationTotals.set(a.month, addCents(allocationTotals.get(a.month) ?? 0, a.amountCents));
+  // Verteilungsmatrix: reine Planmarkierungen, nie Buchungen, Konten, Umschläge oder Ziele.
+  // Eigene deutsche Meldungen; Codes wie im übrigen Modell (UNKNOWN_FIELD, ID, STRING, ENUM, ...).
+  const de = {
+    array: (v,p) => Array.isArray(v) ? v : fail('ARRAY',p,'Liste erforderlich'),
+    object: (v,p) => (v !== null && typeof v === 'object' && !Array.isArray(v)) ? v : fail('OBJECT',p,'Objekt erforderlich'),
+    fields: (o,allowed,p) => { for (const k of Object.keys(o)) if (!allowed.includes(k)) fail('UNKNOWN_FIELD',`${p}.${k}`,'unbekanntes Feld'); },
+    id: (v,p) => typeof v === 'string' && v.trim() && v === v.trim() ? v : fail('ID',p,'gültige ID erforderlich'),
+    text: (max) => (v,p) => (typeof v === 'string' && v.trim() && v === v.trim() && v.length <= max
+      ? v : fail('STRING',p,`getrimmter Text mit 1–${max} Zeichen erforderlich`)),
+    cents: (v,p) => Number.isSafeInteger(v) && v >= 0 ? v : fail('CENTS',p,'nichtnegativer ganzer Centbetrag erforderlich'),
+    enumOf: (v,values,p) => values.includes(v) ? v : fail('ENUM',p,`erlaubt sind: ${values.join(', ')}`),
+    ref: (v,set,p,what) => set.has(v) ? v : fail('REFERENCE',p,`${what} existiert nicht`),
+  };
+  const deRows = (items,p,allowed,fn) => {
+    de.array(items,p);
+    const seen = new Set();
+    items.forEach((row,i) => {
+      const q = `${p}[${i}]`; de.object(row,q); de.fields(row,allowed,q);
+      if (seen.has(row.id)) fail('DUPLICATE',`${q}.id`,'ID doppelt vergeben');
+      de.id(row.id,`${q}.id`); seen.add(row.id); fn(row,q);
+    });
+  };
+  const areaNames = new Set();
+  deRows(d.budget.areas,'budget.areas',['id','name','kind','order'],(a,p) => {
+    de.text(60)(a.name,`${p}.name`);
+    de.enumOf(a.kind,AREA_KINDS,`${p}.kind`);
+    if (own(a,'order') && !(Number.isSafeInteger(a.order) && a.order >= 0))
+      fail('INTEGER',`${p}.order`,'nichtnegative ganze Zahl erforderlich');
+    const folded = a.name.toLowerCase();
+    if (areaNames.has(folded)) fail('DUPLICATE',`${p}.name`,'Bereichsname doppelt (Groß-/Kleinschreibung zählt nicht)');
+    areaNames.add(folded);
+  });
+  const areaIds = new Set(d.budget.areas.map(x => x.id));
+  const monthLimits = new Map(d.budget.months.map(m => [m.month,m.limitCents]));
+  const refKeys = ['categoryId','bucketId','goalId','recurringId'];
+  const refSets = { categoryId: null, bucketId: bucketIds, goalId: goals, recurringId: rules };
+  const refNames = { categoryId: 'Kategorie', bucketId: 'Umschlag', goalId: 'Ziel', recurringId: 'Wiederkehrende Buchung' };
+  const planCategoryUsed = new Set();
+  const planTotals = new Map();
+  deRows(d.budget.allocations,'budget.allocations',
+    ['id','month','areaId','label','amountCents','priority','costType',...refKeys],(a,p) => {
+      if (!isCalendarMonth(a.month)) fail('MONTH',`${p}.month`,'Kalendermonat JJJJ-MM erforderlich');
+      de.ref(de.id(a.areaId,`${p}.areaId`),areaIds,`${p}.areaId`,'Bereich');
+      de.text(80)(a.label,`${p}.label`);
+      de.cents(a.amountCents,`${p}.amountCents`);
+      if (own(a,'priority') && a.priority !== null) de.enumOf(a.priority,ALLOCATION_PRIORITIES,`${p}.priority`);
+      if (own(a,'costType') && a.costType !== null) de.enumOf(a.costType,ALLOCATION_COST_TYPES,`${p}.costType`);
+      const given = refKeys.filter(k => own(a,k) && a[k] !== null);
+      for (const k of given) de.id(a[k],`${p}.${k}`);
+      if (given.length > 1) fail('REFERENCE',`${p}.${given[1]}`,'höchstens eine Referenz (Kategorie, Umschlag, Ziel oder Wiederkehrende) je Allokation');
+      if (given.includes('categoryId')) {
+        const c = cats.get(a.categoryId);
+        if (!c || c.archived === true || !(c.type === 'expense' || c.type === 'both'))
+          fail('REFERENCE',`${p}.categoryId`,'aktive Ausgabe-Kategorie erforderlich');
+        const key = `${a.month}\u0000${a.categoryId}`;
+        if (planCategoryUsed.has(key)) fail('DUPLICATE',`${p}.categoryId`,'Kategorie ist in diesem Monat schon einer anderen Allokation zugeordnet');
+        planCategoryUsed.add(key);
+      }
+      for (const k of given) if (k !== 'categoryId') de.ref(a[k],refSets[k],`${p}.${k}`,refNames[k]);
+      const limit = monthLimits.get(a.month);
+      if (limit === undefined || limit === null)
+        fail('REFERENCE',`${p}.month`,'Allokationen brauchen einen Monatsplan mit Gesamtlimit (zur Verfügung)');
+      const total = addCents(planTotals.get(a.month) ?? 0,a.amountCents);
+      if (total > limit) fail('PLAN_OVERALLOCATION',`${p}.amountCents`,'Summe der Allokationen übersteigt den Betrag zur Verfügung');
+      planTotals.set(a.month,total);
+    });
   rows(d.refunds,'refunds','id',['id','expenseTransactionId','refundTransactionId','amountCents'],(r,p) => {
     id(r.id,`${p}.id`); positive(r.amountCents,`${p}.amountCents`);
     ref(id(r.expenseTransactionId,`${p}.expenseTransactionId`),tx,`${p}.expenseTransactionId`);

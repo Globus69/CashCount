@@ -17,11 +17,11 @@
 
   const groups = () => {
     const seen = [];
-    cats.filter((c) => c.type !== 'income' && !c.parentId && c.group).sort(byOrder)
-      .forEach((c) => { if (!seen.includes(c.group)) seen.push(c.group); });
+    cats.filter((c) => c.type !== 'income' && !c.parentId).sort(byOrder)
+      .forEach((c) => { const group = c.group || 'Weitere Kategorien'; if (!seen.includes(group)) seen.push(group); });
     return seen;
   };
-  const level1 = (g) => cats.filter((c) => c.type !== 'income' && !c.parentId && c.group === g).sort(byOrder);
+  const level1 = (g) => cats.filter((c) => c.type !== 'income' && !c.parentId && (c.group || 'Weitere Kategorien') === g).sort(byOrder);
   const kidsOf = (id) => cats.filter((c) => c.parentId === id).sort(byOrder);
   const incomes = () => cats.filter((c) => c.type === 'income').sort(byOrder);
 
@@ -156,7 +156,7 @@
       'Auch die Sync-Einstellungen dieses Geräts werden entfernt\n' +
       '(die Datei im GitHub-Repo bleibt bestehen).')) return;
     Sync.stopTimer();
-    ['cc-sync-repo', 'cc-sync-token', 'cc-sync-enabled', 'cc-sync-sha', 'cc-sync-last', 'cc-sync-dirty']
+    ['cc-sync-repo', 'cc-sync-token', 'cc-sync-enabled', 'cc-sync-sha', 'cc-sync-last', 'cc-sync-dirty', 'cc-place-enabled']
       .forEach((k) => localStorage.removeItem(k));
     DB.close();
     await new Promise((res) => {

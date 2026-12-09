@@ -1,6 +1,7 @@
-import { normalizeDesktopData } from '../core/model.mjs';
+import { isCalendarDay, normalizeDesktopData } from '../core/model.mjs';
 import { parseDesktopBackup, parseLegacyBackup } from '../core/persistence.mjs';
-import { reconcileAdditionalAccounts } from '../core/accounts.mjs';
+import { accountBalanceAt, previewAccountCalibration, reconcileAdditionalAccounts } from '../core/accounts.mjs';
+import { euroText, parseEuroCents } from '../core/entries.mjs';
 
 const el = (tag, text, parent) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; parent.append(node); return node; };
 const labelled = (parent, text, control) => { const label = el('label', text, parent); label.append(control); return control; };
@@ -60,6 +61,9 @@ export function mount(container, ctx) {
   let accountDraft = { name: '', euro: '', id: newAccountId() };
   let accountFieldError = '';
   let jsonError = ''; 
+  let calibrationDraft = { accountId: '', date: ctx.today(), euro: '' };
+  let calibrationPreview = null;
+  let calibrationError = '';
   const openHelp = new Set();
   const renderHelpToggle = (buttonParent, boxParent, key, label, body) => {
     const expanded = openHelp.has(key);
@@ -98,6 +102,71 @@ export function mount(container, ctx) {
     return ctx.nativeRequest(operation, payload);
   };
   const report = (cause, kind = 'error') => { message = bridgeError(cause); ctx.notify(message, kind); if (alive) render(); };
+  function renderCalibration(data) {
+    const section = el('section', undefined, container); section.className = 'panel entry-details';
+    helpControl(section, 'calibration', 'Konten zum Stichtag kalibrieren',
+      'Gib den tatsächlichen Kontostand zu Beginn des Starttags an. Buchungen an diesem Tag zählen danach. Frühere Buchungen und Umbuchungen bleiben erhalten und werden im Anfangsbestand gegengerechnet. Die Kalibrierung erzeugt keine Einnahme oder Ausgabe. Der geänderte Anfangsbestand wird beim nächsten bewussten GitHub-Sync mit dem iPhone abgeglichen.');
+    el('p', 'Kontostand zu Beginn des Stichtags festlegen. Buchungen am Stichtag zählen anschließend; vorhandene Buchungen bleiben erhalten.', section);
+    const accounts = data.ledger.accounts;
+    if (!accounts.length) { el('p', 'Zuerst ein Konto anlegen oder ein Kassenbuch importieren.', section); return; }
+    if (!accounts.some(row => row.id === calibrationDraft.accountId)) calibrationDraft.accountId = accounts[0].id;
+    const controls = el('div', undefined, section); controls.className = 'filter-grid';
+    const account = document.createElement('select');
+    for (const row of accounts) { const opt = document.createElement('option'); opt.value = row.id; opt.textContent = `${row.name}${row.archived ? ' (archiviert)' : ''}`; account.append(opt); }
+    account.value = calibrationDraft.accountId; account.disabled = busy; labelled(controls, 'Konto kalibrieren ', account);
+    const date = document.createElement('input'); date.type = 'date'; date.value = calibrationDraft.date; date.max = ctx.today(); date.disabled = busy;
+    labelled(controls, 'Startdatum / Stichtag ', date);
+    const amount = document.createElement('input'); amount.type = 'text'; amount.inputMode = 'decimal'; amount.value = calibrationDraft.euro; amount.disabled = busy;
+    labelled(controls, 'Kontostand am Startdatum in Euro ', amount);
+    for (const [control, key] of [[account,'accountId'],[date,'date'],[amount,'euro']]) {
+      const update = () => { calibrationDraft[key] = control.value; calibrationPreview = null; };
+      control.addEventListener('input', update);
+      control.addEventListener('change', () => { update(); if (control === account) render(); });
+    }
+    const saved = data.budget.calibrations?.find(row => row.accountId === calibrationDraft.accountId);
+    if (saved) {
+      el('p', `Gespeicherter Start: ${saved.date}, zu Tagesbeginn ${euroText(saved.balanceCents)}.`, section);
+      const actual = accountBalanceAt(data, saved.accountId, saved.date, { beginning: true });
+      if (actual !== saved.balanceCents) el('p', `Durch spätere Änderungen beträgt der rechnerische Stand am Startdatum jetzt ${euroText(actual)}. Bitte die Kalibrierung prüfen.`, section).setAttribute('role', 'status');
+    }
+    if (calibrationError) el('p', calibrationError, section).setAttribute('role', 'alert');
+    const check = el('button', 'Kalibrierung prüfen', section); check.type = 'button'; check.disabled = busy;
+    check.addEventListener('click', () => {
+      if (busy) return;
+      try {
+        calibrationError = '';
+        if (!isCalendarDay(calibrationDraft.date) || calibrationDraft.date > ctx.today()) throw new Error('Bitte ein gültiges Startdatum wählen, das nicht in der Zukunft liegt.');
+        const base = ctx.getData();
+        const result = previewAccountCalibration(base, { accountId: calibrationDraft.accountId, date: calibrationDraft.date, balanceCents: parseEuroCents(calibrationDraft.euro) });
+        calibrationPreview = { ...result, base: JSON.stringify(base), draft: JSON.stringify(calibrationDraft) };
+      } catch (cause) { calibrationPreview = null; calibrationError = cause.message || String(cause); }
+      render();
+    });
+    if (calibrationPreview) {
+      const panel = el('div', undefined, section); panel.className = 'calibration-preview stack';
+      el('h4', 'Kalibrierung bestätigen', panel);
+      el('p', `Bisher zu Tagesbeginn: ${euroText(calibrationPreview.previousBalanceCents)} · Neu: ${euroText(calibrationPreview.calibration.balanceCents)} · Korrektur des Anfangsbestands: ${euroText(calibrationPreview.adjustmentCents)}.`, panel);
+      const save = el('button', 'Kalibrierung speichern', panel); save.type = 'button'; save.className = 'primary'; save.disabled = busy;
+      save.addEventListener('click', async () => {
+        if (busy) return;
+        if (!calibrationPreview) { calibrationError = 'Eingaben geändert. Bitte die Kalibrierung erneut prüfen.'; render(); return; }
+        try {
+          const current = ctx.getData();
+          if (JSON.stringify(current) !== calibrationPreview.base || JSON.stringify(calibrationDraft) !== calibrationPreview.draft) {
+            calibrationPreview = null; throw new Error('Daten oder Eingaben haben sich geändert. Bitte die Kalibrierung erneut prüfen.');
+          }
+          const next = calibrationPreview.data;
+          busy = true; render();
+          await ctx.updateData(Object.assign(current, next));
+          calibrationPreview = null; calibrationError = '';
+          message = 'Kontostand zum Startdatum kalibriert.'; ctx.notify(message, 'success');
+        } catch (cause) { calibrationError = cause.message || String(cause); ctx.notify(calibrationError, 'error'); }
+        finally { busy = false; if (alive) render(); }
+      });
+      const cancel = el('button', 'Kalibrierung abbrechen', panel); cancel.type = 'button'; cancel.disabled = busy;
+      cancel.addEventListener('click', () => { calibrationPreview = null; calibrationError = ''; render(); });
+    }
+  }
   async function loadConfig() {
     try {
       const result = await native('loadAccountConfig', null);
@@ -156,12 +225,13 @@ export function mount(container, ctx) {
     helpControl(
       container,
       'existing-accounts',
-      'Bestehende Konten (nur Anzeige)',
-      'Diese Konten stammen aus deinem mobilen Kassenbuch (z. B. iPhone-Backup oder Sync). Sie bleiben mit ID, Name und Anfangsbestand unverändert, damit der Geräteabgleich kompatibel bleibt.',
+      'Bestehende Konten',
+      'Diese Konten stammen aus deinem Kassenbuch. IDs und Buchungen bleiben erhalten. Einen Startbestand änderst du ausdrücklich über die Kontokalibrierung mit Stichtag und Vorschau.',
     );
     const accounts = el('ul', undefined, container);
     for (const account of data.ledger.accounts) el('li', `${account.name} · ${account.id} · Startwert ${centsText(account.startBalanceCents)}`, accounts);
     if (!data.ledger.accounts.length) el('li', 'Keine Konten vorhanden.', accounts);
+    renderCalibration(data);
 
     helpControl(
       container,

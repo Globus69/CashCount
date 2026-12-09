@@ -8,6 +8,7 @@ if (typeof globalThis.structuredClone !== 'function') {
 }
 
 const pages = [
+  ['entries', 'Erfassen', './entries-ui.mjs'],
   ['budget', 'Budget', './budgets-ui.mjs'],
   ['expenses', 'Ausgaben', './expenses-ui.mjs'],
   ['analytics', 'Auswertungen', './analytics-ui.mjs'],
@@ -109,7 +110,7 @@ export function mountApp(root = document) {
   const syncDecision = root.getElementById('sync-decision');
   if (!navigation || !view || !title || !status || !notice || !syncDecision) throw new Error('App-Shell unvollständig');
   const store = createAppStore(nativeRequest, () => notify('Der Bereich konnte nicht aktualisiert werden. Bitte erneut öffnen.', 'error'));
-  let page = 'budget';
+  let page = 'entries';
   let cleanup = null;
   let loading = true;
   let loadError = null;
@@ -428,6 +429,8 @@ export function mountApp(root = document) {
     subscribe: store.subscribe,
     getSyncStatus,
     syncNow,
+    navigate: select,
+    importBackup: importFirstBackup,
   };
   function card(heading, description) {
     const element = node('div', undefined, 'state-card');
@@ -471,7 +474,7 @@ export function mountApp(root = document) {
     }
     if (loading) { view.append(node('p', 'Lade lokale Daten …')); return; }
     if (loadError) { showError(); return; }
-    if (initialEmpty && page !== 'settings') { showEmpty(); return; }
+    if (initialEmpty && page !== 'settings' && page !== 'entries') { showEmpty(); return; }
     try {
       const module = await import(selected[2]);
       if (id !== renderId) return;

@@ -48,6 +48,14 @@ function cloneAnnotation(annotation) {
   return copy;
 }
 
+/** Shared iOS place is a display default; explicit desktop annotation wins. */
+export function annotationForTransaction(tx, annotation) {
+  const placeName = typeof tx.place?.name === 'string' ? tx.place.name.trim() : '';
+  if (!placeName) return cloneAnnotation(annotation);
+  return { transactionId: tx.id, ...cloneAnnotation(annotation),
+    merchant: annotation?.merchant ?? placeName, location: annotation?.location ?? placeName };
+}
+
 function hasClassification(annotation) {
   if (!annotation) return false;
   if (nonEmptyTrimmed(annotation.costType)) return true;
@@ -148,7 +156,7 @@ export function enrichTransactions(canonicalRoot) {
     const note = typeof tx.note === 'string' ? tx.note : '';
     const recurringId = tx.recurringId ?? null;
     const isRecurring = Boolean(tx.recurringId);
-    const annotation = cloneAnnotation(annotationsByTxId.get(tx.id) ?? null);
+    const annotation = annotationForTransaction(tx, annotationsByTxId.get(tx.id) ?? null);
     const isUnclassified = !hasClassification(annotation);
 
     const envMatch = envelopeByCategoryId.get(tx.categoryId) ?? null;
@@ -519,7 +527,11 @@ function finalizeSuggestions(map) {
  * merchants, locations, and tags sorted by frequency descending then German locale.
  */
 export function collectAnnotationSuggestions(canonicalRoot) {
-  const annotations = Array.isArray(canonicalRoot?.annotations) ? canonicalRoot.annotations : [];
+  const raw = Array.isArray(canonicalRoot?.annotations) ? canonicalRoot.annotations : [];
+  const byId = new Map(raw.map(row => [row.transactionId,row]));
+  const transactions = canonicalRoot?.ledger?.transactions ?? [];
+  const annotations = [...raw.filter(row => !transactions.some(tx=>tx.id===row.transactionId)),
+    ...transactions.map(tx=>annotationForTransaction(tx,byId.get(tx.id))).filter(Boolean)];
   const merchants = new Map();
   const locations = new Map();
   const tags = new Map();
@@ -555,13 +567,50 @@ function normalizePatchOptionalText(value, fieldName) {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** Comma-separated editor text; quoted tags preserve commas and doubled quotes. */
+export function parseAnnotationTags(text) {
+  if (typeof text !== 'string') throw new TypeError('Tag-Liste muss Text sein.');
+  const tags = [];
+  const seen = new Set();
+  let index = 0;
+  while (index < text.length) {
+    while (/\s/.test(text[index] ?? '') && index < text.length) index++;
+    let tag = '';
+    if (text[index] === '"') {
+      index++;
+      let closed = false;
+      while (index < text.length) {
+        const char = text[index++];
+        if (char !== '"') tag += char;
+        else if (text[index] === '"') { tag += '"'; index++; }
+        else { closed = true; break; }
+      }
+      while (/\s/.test(text[index] ?? '') && index < text.length) index++;
+      if (!closed || (index < text.length && text[index] !== ',')) {
+        throw new Error('Tags mit Komma bitte vollständig in Anführungszeichen setzen; innere Anführungszeichen verdoppeln.');
+      }
+    } else {
+      while (index < text.length && text[index] !== ',') tag += text[index++];
+    }
+    tag = tag.trim();
+    const folded = tag.toLowerCase();
+    if (tag && !seen.has(folded)) { seen.add(folded); tags.push(tag); }
+    if (text[index] === ',') index++;
+  }
+  return tags;
+}
+
+export function formatAnnotationTags(tags) {
+  return tags.map(tag => /[",]/.test(tag) ? `"${tag.replaceAll('"', '""')}"` : tag).join(', ');
+}
+
 function normalizePatchTags(value) {
   if (value === null || value === undefined || value === '') return [];
   let rawItems;
   if (Array.isArray(value)) {
     rawItems = value;
   } else if (typeof value === 'string') {
-    rawItems = value.split(',');
+    rawItems = parseAnnotationTags(value);
   } else {
     throw new TypeError('tags must be an array of strings or a comma-separated string');
   }

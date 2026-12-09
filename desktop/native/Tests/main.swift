@@ -11,6 +11,17 @@ func rejects(_ label: String, _ body: () throws -> Void) {
     catch { fatalError("FAIL: \(label): \(error)") }
 }
 
+/// Wie `rejects`, aber der Fehlertext muss `fragment` enthalten, damit der Test
+/// trennscharf die beabsichtigte Regel belegt und nicht irgendeine andere.
+func rejects(_ label: String, message fragment: String, _ body: () throws -> Void) {
+    do { try body(); fatalError("FAIL: \(label)") }
+    catch let error as NativeError {
+        guard error.message.contains(fragment) else { fatalError("FAIL: \(label): falsche Ursache: \(error.message)") }
+        print("PASS: \(label)")
+    }
+    catch { fatalError("FAIL: \(label): \(error)") }
+}
+
 let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("cashcount-native-tests-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: sandbox) }
@@ -105,9 +116,11 @@ let legacyV1Imported = try NativeJSON.backupRoot(from: exported)
 check(legacyV1Imported["budgetDesktopVersion"] as? Int == 1 && legacyV1Imported["annotations"] == nil, "älteres v1-Backup ohne annotations bleibt importierbar")
 
 var withAnnotations = empty
+var annotatedLedger = empty["ledger"] as! [String: Any]
+annotatedLedger["transactions"] = [["id": "tx-1"], ["id": "tx-2"]]
+withAnnotations["ledger"] = annotatedLedger
 let sampleAnnotations: [[String: Any]] = [
     [
-        "id": "ann-1",
         "transactionId": "tx-1",
         "costType": "fixed",
         "scope": "private",
@@ -117,14 +130,13 @@ let sampleAnnotations: [[String: Any]] = [
         "note": "Abschlag Strom"
     ],
     [
-        "id": "ann-2",
         "transactionId": "tx-2",
         "costType": "variable",
-        "scope": "work",
+        "scope": "business",
         "merchant": "Bäckerei Nord",
-        "location": "Hamburg",
+        "location": NSNull(),
         "tags": [],
-        "note": ""
+        "note": NSNull()
     ]
 ]
 withAnnotations["annotations"] = sampleAnnotations
@@ -132,7 +144,6 @@ try store.save(withAnnotations)
 let loadedAnnotated = try store.load()
 let loadedAnnotations = loadedAnnotated?["annotations"] as? [[String: Any]]
 check(loadedAnnotations?.count == 2 &&
-      loadedAnnotations?[0]["id"] as? String == "ann-1" &&
       loadedAnnotations?[0]["transactionId"] as? String == "tx-1" &&
       loadedAnnotations?[0]["costType"] as? String == "fixed" &&
       loadedAnnotations?[0]["scope"] as? String == "private" &&
@@ -141,11 +152,11 @@ check(loadedAnnotations?.count == 2 &&
       (loadedAnnotations?[0]["tags"] as? [String]) == ["energie", "monatlich"] &&
       loadedAnnotations?[0]["note"] as? String == "Abschlag Strom" &&
       loadedAnnotations?[1]["costType"] as? String == "variable" &&
-      loadedAnnotations?[1]["scope"] as? String == "work" &&
+      loadedAnnotations?[1]["scope"] as? String == "business" &&
       loadedAnnotations?[1]["merchant"] as? String == "Bäckerei Nord" &&
-      loadedAnnotations?[1]["location"] as? String == "Hamburg" &&
+      loadedAnnotations?[1]["location"] is NSNull &&
       (loadedAnnotations?[1]["tags"] as? [String]) == [] &&
-      loadedAnnotations?[1]["note"] as? String == "",
+      loadedAnnotations?[1]["note"] is NSNull,
       "Root mit annotations verlustfrei gespeichert und geladen")
 
 let exportedAnnotated = try NativeJSON.exportBackup(withAnnotations)
@@ -164,40 +175,112 @@ try store.save(mobileRoot)
 let savedMobileRoot = try store.load()
 check((savedMobileRoot?["annotations"] as? [Any])?.isEmpty == true, "importierter Mobile-v2-Root mit annotations[] speicher- und ladbar")
 
-var badAnnotations = empty
+var badAnnotations = withAnnotations
+let structural = "Ungültige Zuordnung"
 badAnnotations["annotations"] = ["not": "an-array"]
-rejects("annotations als Objekt abgewiesen") { try store.save(badAnnotations) }
+rejects("annotations als Objekt abgewiesen", message: structural) { try store.save(badAnnotations) }
 badAnnotations["annotations"] = "keine-liste"
-rejects("annotations als String abgewiesen") { try store.save(badAnnotations) }
+rejects("annotations als String abgewiesen", message: structural) { try store.save(badAnnotations) }
 badAnnotations["annotations"] = 42
-rejects("annotations als Zahl abgewiesen") { try store.save(badAnnotations) }
+rejects("annotations als Zahl abgewiesen", message: structural) { try store.save(badAnnotations) }
 badAnnotations["annotations"] = NSNull()
-rejects("annotations als null abgewiesen") { try store.save(badAnnotations) }
+rejects("annotations als null abgewiesen", message: structural) { try store.save(badAnnotations) }
 badAnnotations["annotations"] = ["kein-objekt"]
-rejects("annotations mit Nicht-Objekt-Element abgewiesen") { try store.save(badAnnotations) }
-badAnnotations["annotations"] = [["id": "ok"], 123]
-rejects("annotations mit gemischtem Nicht-Objekt-Element abgewiesen") { try store.save(badAnnotations) }
+rejects("annotations mit Nicht-Objekt-Element abgewiesen", message: structural) { try store.save(badAnnotations) }
+badAnnotations["annotations"] = [["transactionId": "tx-1"], 123]
+rejects("annotations mit gemischtem Nicht-Objekt-Element abgewiesen", message: structural) { try store.save(badAnnotations) }
 
-var secretAnnotation = empty
-secretAnnotation["annotations"] = [["id": "ann-s", "costType": "fixed", "apiToken": "synthetisch"]]
-rejects("Geheimfeld direkt in annotations beim Speichern abgewiesen") { try store.save(secretAnnotation) }
-rejects("Geheimfeld direkt in annotations beim Export abgewiesen") { _ = try NativeJSON.exportBackup(secretAnnotation) }
+// F12-Lücke: strenge Feldregeln wie core/model.mjs auf dem Pfad save/replaceState/Export/Import.
+// Kontrolle: ein einzelner gültiger Eintrag wird akzeptiert, jede Abweichung unten ändert genau ein Feld.
+func annotated(_ rows: [[String: Any]]) -> [String: Any] { var root = withAnnotations; root["annotations"] = rows; return root }
+func row(_ overrides: [String: Any] = [:], remove: [String] = []) -> [String: Any] {
+    var value: [String: Any] = ["transactionId": "tx-1", "costType": "fixed", "scope": "private",
+                                "merchant": "Stadtwerke", "location": "Berlin", "tags": ["energie"], "note": "Notiz"]
+    for (key, item) in overrides { value[key] = item }
+    for key in remove { value.removeValue(forKey: key) }
+    return value
+}
+try store.save(annotated([row()]))
+try store.save(annotated([row(remove: ["costType", "scope", "merchant", "location", "tags", "note"])]))
+check(true, "Kontrolle: gültiger und minimaler Eintrag (nur transactionId) akzeptiert")
+try store.save(annotated([row(["merchant": String(repeating: "m", count: 120), "location": String(repeating: "ö", count: 120),
+                               "note": String(repeating: "n", count: 500),
+                               "tags": (0..<20).map { "t\($0)" } + []])]))
+check(true, "Grenzwerte exakt erlaubt: 120/120/500 Zeichen, 20 Tags")
+try store.save(annotated([row(["tags": [String(repeating: "x", count: 40)]])]))
+check(true, "Tag mit genau 40 Zeichen erlaubt")
+
+let cases: [(String, [[String: Any]])] = [
+    ("unbekanntes Feld (id) abgewiesen", [row(["id": "ann-1"])]),
+    ("transactionId fehlt abgewiesen", [row(remove: ["transactionId"])]),
+    ("transactionId Zahl abgewiesen", [row(["transactionId": 7])]),
+    ("transactionId leer abgewiesen", [row(["transactionId": ""])]),
+    ("transactionId nur Leerzeichen abgewiesen", [row(["transactionId": "  "])]),
+    ("transactionId mit führendem Leerzeichen abgewiesen", [row(["transactionId": " tx-1"])]),
+    ("transactionId null abgewiesen", [row(["transactionId": NSNull()])]),
+    ("doppelte transactionId abgewiesen", [row(), row(["merchant": "Anders"])]),
+    ("Referenz auf unbekannte Buchung abgewiesen", [row(["transactionId": "tx-gibt-es-nicht"])]),
+    ("costType außerhalb Enum abgewiesen", [row(["costType": "bogus"])]),
+    ("costType Zahl abgewiesen", [row(["costType": 1])]),
+    ("costType Großschreibung abgewiesen", [row(["costType": "Fixed"])]),
+    ("scope außerhalb Enum abgewiesen", [row(["scope": "work"])]),
+    ("scope leerer String abgewiesen", [row(["scope": ""])]),
+    ("merchant führendes Leerzeichen abgewiesen", [row(["merchant": " Stadtwerke"])]),
+    ("merchant nachgestelltes Leerzeichen abgewiesen", [row(["merchant": "Stadtwerke "])]),
+    ("merchant leer abgewiesen", [row(["merchant": ""])]),
+    ("merchant Zahl abgewiesen", [row(["merchant": 5])]),
+    ("merchant 121 Zeichen abgewiesen", [row(["merchant": String(repeating: "m", count: 121)])]),
+    ("location 121 Zeichen abgewiesen", [row(["location": String(repeating: "l", count: 121)])]),
+    ("location leer abgewiesen", [row(["location": ""])]),
+    ("note 501 Zeichen abgewiesen", [row(["note": String(repeating: "n", count: 501)])]),
+    ("note leer abgewiesen", [row(["note": ""])]),
+    ("note nachgestelltes Zeilenende abgewiesen", [row(["note": "Notiz\n"])]),
+    ("tags kein Array abgewiesen", [row(["tags": "energie"])]),
+    ("tags null abgewiesen", [row(["tags": NSNull()])]),
+    ("Tag kein String abgewiesen", [row(["tags": [1]])]),
+    ("Tag leer abgewiesen", [row(["tags": [""]])]),
+    ("Tag mit Leerzeichen am Rand abgewiesen", [row(["tags": [" energie"]])]),
+    ("Tag 41 Zeichen abgewiesen", [row(["tags": [String(repeating: "x", count: 41)]])]),
+    ("doppelter Tag abgewiesen", [row(["tags": ["energie", "energie"]])]),
+    ("Tag-Duplikat nur in Großschreibung abgewiesen", [row(["tags": ["Energie", "energie"]])]),
+    ("21 Tags abgewiesen", [row(["tags": (0..<21).map { "t\($0)" }])])
+]
+for (label, rows) in cases {
+    rejects(label, message: structural) { try store.save(annotated(rows)) }
+}
+rejects("Referenzfehler auch bei replaceState abgewiesen", message: "verweist auf keine Buchung") { try store.replaceState(annotated([row(["transactionId": "tx-9"])])) }
+rejects("ungültiger costType auch beim Export abgewiesen", message: structural) { _ = try NativeJSON.exportBackup(annotated([row(["costType": "bogus"])])) }
+let invalidAnnotationBackup = try JSONSerialization.data(withJSONObject: ["meta": ["app": "CashCountDesktop", "version": 1], "data": annotated([row(["scope": "work"])])])
+rejects("ungültiger scope auch beim Backup-Import abgewiesen", message: structural) { _ = try NativeJSON.backupRoot(from: invalidAnnotationBackup) }
+rejects("Annotation auf Buchung, die im Root fehlt, beim Import abgewiesen", message: "verweist auf keine Buchung") {
+    var orphan = empty; orphan["annotations"] = [row()]
+    _ = try NativeJSON.backupRoot(from: try JSONSerialization.data(withJSONObject: ["meta": ["app": "CashCountDesktop", "version": 1], "data": orphan]))
+}
+check(try store.load()?["annotations"] as? [[String: Any]] != nil, "abgewiesene Annotations ändern den gespeicherten Root nicht")
+let afterRejects = try store.load()?["annotations"] as? [[String: Any]]
+check(afterRejects?.count == 1 && afterRejects?[0]["tags"] as? [String] == [String(repeating: "x", count: 40)], "gespeicherter Root nach allen Ablehnungen unverändert")
+
+let secretText = "Zugangsdaten"
+var secretAnnotation = withAnnotations
+secretAnnotation["annotations"] = [row(["apiToken": "synthetisch"])]
+rejects("Geheimfeld direkt in annotations beim Speichern abgewiesen", message: secretText) { try store.save(secretAnnotation) }
+rejects("Geheimfeld direkt in annotations beim Export abgewiesen", message: secretText) { _ = try NativeJSON.exportBackup(secretAnnotation) }
 let secretAnnotationBackup = try JSONSerialization.data(withJSONObject: ["meta": ["app": "CashCountDesktop", "version": 1], "data": secretAnnotation])
-rejects("Geheimfeld direkt in annotations beim Backup-Import abgewiesen") { _ = try NativeJSON.backupRoot(from: secretAnnotationBackup) }
-secretAnnotation["annotations"] = [["id": "ann-s2", "meta": ["password": "synthetisch"]]]
-rejects("verschachteltes Geheimfeld in annotations abgewiesen") { try store.save(secretAnnotation) }
+rejects("Geheimfeld direkt in annotations beim Backup-Import abgewiesen", message: secretText) { _ = try NativeJSON.backupRoot(from: secretAnnotationBackup) }
+secretAnnotation["annotations"] = [row(["meta": ["password": "synthetisch"]])]
+rejects("verschachteltes Geheimfeld in annotations abgewiesen", message: secretText) { try store.save(secretAnnotation) }
 
 var deepAnnotationValue: Any = "ende"
 for _ in 0..<40 { deepAnnotationValue = ["nested": deepAnnotationValue] }
-var deepAnnotation = empty
-deepAnnotation["annotations"] = [["id": "ann-deep", "extra": deepAnnotationValue]]
-rejects("übermäßig tief verschachtelte annotations abgewiesen") { try store.save(deepAnnotation) }
+var deepAnnotation = withAnnotations
+deepAnnotation["annotations"] = [row(["extra": deepAnnotationValue])]
+rejects("übermäßig tief verschachtelte annotations abgewiesen", message: "zu tief") { try store.save(deepAnnotation) }
 
-var invalidTypeAnnotation = empty
-invalidTypeAnnotation["annotations"] = [["id": "ann-nan", "extra": Double.nan]]
-rejects("ungültige Zahl in annotations abgewiesen") { try store.save(invalidTypeAnnotation) }
-invalidTypeAnnotation["annotations"] = [["id": "ann-date", "extra": Date()]]
-rejects("ungültiger JSON-Typ in annotations abgewiesen") { try store.save(invalidTypeAnnotation) }
+var invalidTypeAnnotation = withAnnotations
+invalidTypeAnnotation["annotations"] = [row(["extra": Double.nan])]
+rejects("ungültige Zahl in annotations abgewiesen", message: "Ungültige Zahl") { try store.save(invalidTypeAnnotation) }
+invalidTypeAnnotation["annotations"] = [row(["extra": Date()])]
+rejects("ungültiger JSON-Typ in annotations abgewiesen", message: "Ungültiger JSON-Wert") { try store.save(invalidTypeAnnotation) }
 
 try store.save(empty)
 
@@ -334,6 +417,155 @@ rejects("Operation außerhalb Allowlist") { _ = try BridgeValidation.parse(badCa
 check(BridgeValidation.validFrame(isMainFrame: true, scheme: "http", host: "127.0.0.1", port: 4321, expectedPort: 4321), "lokaler Hauptframe")
 check(!BridgeValidation.validFrame(isMainFrame: false, scheme: "http", host: "127.0.0.1", port: 4321, expectedPort: 4321), "Subframe abgewiesen")
 check(!BridgeValidation.validFrame(isMainFrame: true, scheme: "https", host: "example.com", port: 443, expectedPort: 4321), "Remote-Origin abgewiesen")
+
+// Verteilungsmatrix: budget.areas[] / budget.allocations[] (Pfade save, replaceState, exportBackup, backupRoot, load).
+let matrixText = "Ungültige Verteilungsmatrix"
+func matrixBase() -> [String: Any] {
+    var root = empty
+    root["ledger"] = ["settings": [:], "accounts": [], "transactions": [], "transfers": [],
+        "categories": [["id": "c-food", "name": "Essen", "type": "expense"],
+                       ["id": "c-fun", "name": "Freizeit", "type": "expense"],
+                       ["id": "c-both", "name": "Misch", "type": "both"],
+                       ["id": "c-inc", "name": "Lohn", "type": "income"],
+                       ["id": "c-old", "name": "Alt", "type": "expense", "archived": true]],
+        "recurring": [["id": "r-1"]]]
+    root["goals"] = [["id": "g-1", "name": "Urlaub"]]
+    root["envelopes"] = ["settings": NSNull(), "buckets": [["id": "b-1", "name": "Umschlag"]], "allocations": []]
+    root["budget"] = ["months": [["month": "2026-12", "limitCents": 100000, "categoryLimits": []],
+                                 ["month": "2027-01", "limitCents": 50000, "categoryLimits": []],
+                                 ["month": "2027-02", "limitCents": NSNull(), "categoryLimits": []],
+                                 ["month": "2027-03", "limitCents": 0, "categoryLimits": []]],
+                      "templates": [], "carryovers": []]
+    return root
+}
+func areaRow(_ overrides: [String: Any] = [:], remove: [String] = []) -> [String: Any] {
+    var value: [String: Any] = ["id": "a-res", "name": "Rücklagen", "kind": "reserve", "order": 0]
+    for (key, item) in overrides { value[key] = item }
+    for key in remove { value.removeValue(forKey: key) }
+    return value
+}
+func allocRow(_ overrides: [String: Any] = [:], remove: [String] = []) -> [String: Any] {
+    var value: [String: Any] = ["id": "al-1", "month": "2026-12", "areaId": "a-res", "label": "Urlaub", "amountCents": 40000,
+                                "priority": "must", "costType": "fixed", "goalId": "g-1"]
+    for (key, item) in overrides { value[key] = item }
+    for key in remove { value.removeValue(forKey: key) }
+    return value
+}
+func matrixRoot(areas: Any? = [areaRow(), areaRow(["id": "a-var", "name": "Variabel", "kind": "variable"], remove: ["order"])],
+                allocations: Any? = [allocRow()], mutate: ((inout [String: Any]) -> Void)? = nil) -> [String: Any] {
+    var root = matrixBase()
+    var budget = root["budget"] as! [String: Any]
+    if let areas { budget["areas"] = areas }
+    if let allocations { budget["allocations"] = allocations }
+    root["budget"] = budget
+    mutate?(&root)
+    return root
+}
+// Positivfälle: Altdaten und gültige Matrix auf allen Pfaden.
+try store.save(matrixBase())
+check(try store.load() != nil, "Matrix: Altdaten ohne areas/allocations bleiben gültig")
+try store.save(matrixRoot(areas: [], allocations: []))
+check(true, "Matrix: leere Arrays gültig")
+try store.save(matrixRoot(areas: nil, allocations: nil))
+let matrixValid = matrixRoot()
+try store.save(matrixValid)
+let matrixLoaded = try store.load()
+let matrixAllocs = (matrixLoaded?["budget"] as? [String: Any])?["allocations"] as? [[String: Any]]
+check(matrixAllocs?.count == 1 && matrixAllocs?[0]["amountCents"] as? Int == 40000 && matrixAllocs?[0]["goalId"] as? String == "g-1",
+      "Matrix: gültige Matrix verlustfrei gespeichert und geladen")
+try store.replaceState(matrixValid)
+check(try NativeJSON.backupRoot(from: NativeJSON.exportBackup(matrixValid))["budgetDesktopVersion"] as? Int == 1, "Matrix: exportBackup/backupRoot-Rundlauf")
+try store.save(matrixRoot(areas: [areaRow(["name": String(repeating: "r", count: 60)]), areaRow(["id": "a-2", "name": String(repeating: "\u{1F600}", count: 30), "kind": "oneoff"]),
+    areaRow(["id": "a-3", "name": "Fix", "kind": "fixed", "order": 9_007_199_254_740_991]), areaRow(["id": "a-4", "name": "Wied", "kind": "recurring"]),
+    areaRow(["id": "a-5", "name": "Umschl", "kind": "envelope"])], allocations: []))
+check(true, "Matrix: Bereiche mit 60 Einheiten, 30 Emojis (60 UTF-16-Einheiten), order 0 und 2^53-1, alle sechs Arten gültig")
+let okCases: [(String, [[String: Any]])] = [
+    ("Betrag 0 und Label mit genau 80 Einheiten", [allocRow(["amountCents": 0, "label": String(repeating: "l", count: 80)])]),
+    ("priority/costType null und fehlend, keine Referenz", [allocRow(["priority": NSNull(), "costType": NSNull()], remove: ["goalId"]), allocRow(["id": "al-2"], remove: ["priority", "costType", "goalId"])]),
+    ("Kategorie (expense, both) mit Verweis", [allocRow(["categoryId": "c-food"], remove: ["goalId"]), allocRow(["id": "al-2", "categoryId": "c-both"], remove: ["goalId"])]),
+    ("dieselbe Kategorie in verschiedenen Monaten", [allocRow(["categoryId": "c-food"], remove: ["goalId"]), allocRow(["id": "al-2", "month": "2027-01", "categoryId": "c-food"], remove: ["goalId"])]),
+    ("Umschlag- und Wiederkehrend-Verweis", [allocRow(["bucketId": "b-1"], remove: ["goalId"]), allocRow(["id": "al-2", "recurringId": "r-1"], remove: ["goalId"])]),
+    ("Summe genau gleich Limit", [allocRow(["amountCents": 60000]), allocRow(["id": "al-2", "amountCents": 40000], remove: ["goalId"])]),
+    ("Limit 0 mit Allokation 0", [allocRow(["month": "2027-03", "amountCents": 0])]),
+    ("Dezimalschreibweise 400.0 als ganzer Cent-Wert", [allocRow(["amountCents": 400.0])])
+]
+for (label, rows) in okCases {
+    try store.save(matrixRoot(allocations: rows))
+    check(true, "Matrix: \(label) gültig")
+}
+// Negativfälle: jede Abweichung ändert genau eine Regel; Ursache über den Fehlertext belegt.
+let longName = String(repeating: "n", count: 61)
+let areaBad: [(String, Any)] = [
+    ("areas kein Array (Objekt)", ["a": 1]), ("areas null", NSNull()), ("areas String", "x"),
+    ("area kein Objekt", ["x"]), ("area unbekanntes Feld", [areaRow(["color": "red"])]),
+    ("area id fehlt", [areaRow(remove: ["id"])]), ("area id leer", [areaRow(["id": ""])]), ("area id mit Leerzeichen", [areaRow(["id": " a-res"])]),
+    ("area id Zahl", [areaRow(["id": 7])]),
+    ("area doppelte id", [areaRow(), areaRow(["name": "Anders"])]),
+    ("area name fehlt", [areaRow(remove: ["name"])]), ("area name leer", [areaRow(["name": ""])]), ("area name 61 Zeichen", [areaRow(["name": longName])]),
+    ("area name 31 Emojis (62 UTF-16-Einheiten)", [areaRow(["name": String(repeating: "\u{1F600}", count: 31)])]),
+    ("area name mit führendem Leerzeichen", [areaRow(["name": " Rücklagen"])]), ("area name mit Zeilenumbruch am Ende", [areaRow(["name": "Rücklagen\n"])]),
+    ("area name doppelt (Groß/Klein)", [areaRow(), areaRow(["id": "a-2", "name": "RÜCKLAGEN"])]),
+    ("area kind fehlt", [areaRow(remove: ["kind"])]), ("area kind außerhalb Enum", [areaRow(["kind": "savings"])]), ("area kind Großschreibung", [areaRow(["kind": "Reserve"])]),
+    ("area order negativ", [areaRow(["order": -1])]), ("area order Dezimal", [areaRow(["order": 1.5])]), ("area order unsicher", [areaRow(["order": 9_007_199_254_740_992])]),
+    ("area order String", [areaRow(["order": "1"])]), ("area order Bool", [areaRow(["order": true])]), ("area order null", [areaRow(["order": NSNull()])])
+]
+for (label, value) in areaBad {
+    rejects("Matrix: \(label) abgewiesen", message: "\(matrixText) (areas)") { try store.save(matrixRoot(areas: value, allocations: [])) }
+}
+let allocBad: [(String, Any, String)] = [
+    ("allocations kein Array", ["a": 1], "kein Array"), ("allocations null", NSNull(), "kein Array"), ("allocations String", "x", "kein Array"),
+    ("Allokation kein Objekt", [42], "kein Objekt"), ("Allokation unbekanntes Feld", [allocRow(["note": "x"])], "unbekanntes Feld"),
+    ("Allokation id fehlt", [allocRow(remove: ["id"])], "id"), ("Allokation id untrimmed", [allocRow(["id": "al-1 "])], "id"),
+    ("Allokation doppelte id", [allocRow(), allocRow(["amountCents": 1])], "doppelte id"),
+    ("month fehlt", [allocRow(remove: ["month"])], "month"), ("month 2026-13", [allocRow(["month": "2026-13"])], "month"), ("month 2026-00", [allocRow(["month": "2026-00"])], "month"),
+    ("month Tagesformat", [allocRow(["month": "2026-12-01"])], "month"), ("month 2026-1", [allocRow(["month": "2026-1"])], "month"), ("month Zahl", [allocRow(["month": 202612])], "month"),
+    ("areaId fehlt", [allocRow(remove: ["areaId"])], "areaId"), ("areaId unbekannt", [allocRow(["areaId": "a-x"])], "areaId verweist auf keinen Bereich"),
+    ("label fehlt", [allocRow(remove: ["label"])], "label"), ("label leer", [allocRow(["label": ""])], "label"), ("label 81 Zeichen", [allocRow(["label": String(repeating: "l", count: 81)])], "label"),
+    ("label untrimmed", [allocRow(["label": "Urlaub "])], "label"),
+    ("amountCents fehlt", [allocRow(remove: ["amountCents"])], "amountCents"), ("amountCents negativ", [allocRow(["amountCents": -1])], "amountCents"),
+    ("amountCents Dezimal", [allocRow(["amountCents": 10.5])], "Ungültiger Centbetrag"), ("amountCents String", [allocRow(["amountCents": "100"])], "Ungültiger Centbetrag"),
+    ("amountCents Bool", [allocRow(["amountCents": true])], "Ungültiger Centbetrag"), ("amountCents unsicher", [allocRow(["amountCents": 9_007_199_254_740_992])], "Ungültiger Centbetrag"),
+    ("amountCents null", [allocRow(["amountCents": NSNull()])], "Ungültiger Centbetrag"),
+    ("priority außerhalb Enum", [allocRow(["priority": "high"])], "priority"), ("priority Zahl", [allocRow(["priority": 1])], "priority"),
+    ("costType außerhalb Enum", [allocRow(["costType": "oneoff"])], "costType"), ("costType Zahl", [allocRow(["costType": 1])], "costType"),
+    ("zwei Referenzen (goal + category)", [allocRow(["categoryId": "c-food"])], "höchstens eine Referenz"),
+    ("zwei Referenzen (bucket + recurring)", [allocRow(["bucketId": "b-1", "recurringId": "r-1"], remove: ["goalId"])], "höchstens eine Referenz"),
+    ("Referenz null zählt als vorhanden und ist ungültig", [allocRow(["bucketId": NSNull()], remove: ["goalId"])], "bucketId"),
+    ("Referenz leer", [allocRow(["goalId": ""])], "goalId"),
+    ("categoryId unbekannt", [allocRow(["categoryId": "c-x"], remove: ["goalId"])], "categoryId verweist auf keine aktive Ausgabe-Kategorie"),
+    ("categoryId Einnahme-Kategorie", [allocRow(["categoryId": "c-inc"], remove: ["goalId"])], "categoryId verweist auf keine aktive Ausgabe-Kategorie"),
+    ("categoryId archiviert", [allocRow(["categoryId": "c-old"], remove: ["goalId"])], "categoryId verweist auf keine aktive Ausgabe-Kategorie"),
+    ("bucketId unbekannt", [allocRow(["bucketId": "b-x"], remove: ["goalId"])], "bucketId verweist auf keinen Umschlag"),
+    ("goalId unbekannt", [allocRow(["goalId": "g-x"])], "goalId verweist auf kein Ziel"),
+    ("recurringId unbekannt", [allocRow(["recurringId": "r-x"], remove: ["goalId"])], "recurringId verweist auf keine Wiederkehrende"),
+    ("categoryId im Monat doppelt", [allocRow(["categoryId": "c-food"], remove: ["goalId"]), allocRow(["id": "al-2", "categoryId": "c-food", "label": "Zweite"], remove: ["goalId"])], "categoryId je Monat doppelt"),
+    ("Summe über Limit (100001 > 100000)", [allocRow(["amountCents": 60000]), allocRow(["id": "al-2", "amountCents": 40001], remove: ["goalId"])], "überplant"),
+    ("einzelne Allokation über Limit", [allocRow(["amountCents": 100001])], "überplant"),
+    ("Monat ohne Datensatz", [allocRow(["month": "2030-01"])], "kein Gesamtlimit"),
+    ("Monat mit limitCents null", [allocRow(["month": "2027-02"])], "kein Gesamtlimit"),
+    ("Limit 0, Allokation 1", [allocRow(["month": "2027-03", "amountCents": 1])], "überplant"),
+    ("Summe nicht sicher darstellbar", [allocRow(["amountCents": 9_007_199_254_740_991]), allocRow(["id": "al-2", "amountCents": 1], remove: ["goalId"])], "Summe nicht sicher")
+]
+for (label, value, fragment) in allocBad {
+    rejects("Matrix: \(label) abgewiesen", message: fragment) { try store.save(matrixRoot(allocations: value)) }
+}
+rejects("Matrix: Allokation ohne vorhandene areas abgewiesen", message: "areaId verweist auf keinen Bereich") { try store.save(matrixRoot(areas: nil)) }
+check(try store.load() != nil, "Matrix: abgewiesene Wurzeln lassen den gespeicherten Root unberührt")
+let matrixStored = try Data(contentsOf: store.stateURL)
+let matrixOver = matrixRoot(allocations: [allocRow(["amountCents": 100001])])
+rejects("Matrix: Überplanung bei replaceState abgewiesen", message: "überplant") { try store.replaceState(matrixOver) }
+rejects("Matrix: Überplanung bei exportBackup abgewiesen", message: "überplant") { _ = try NativeJSON.exportBackup(matrixOver) }
+check(try Data(contentsOf: store.stateURL) == matrixStored, "Matrix: replaceState/Export-Fehler ohne Schreibzugriff")
+let overBackup = try JSONSerialization.data(withJSONObject: ["meta": ["app": "CashCountDesktop", "version": 1], "data": matrixOver] as [String: Any])
+rejects("Matrix: Überplanung beim Backup-Import abgewiesen", message: "überplant") { _ = try NativeJSON.backupRoot(from: overBackup) }
+let goodBackup = try JSONSerialization.data(withJSONObject: ["meta": ["app": "CashCountDesktop", "version": 1], "data": matrixValid] as [String: Any])
+check(((try NativeJSON.backupRoot(from: goodBackup)["budget"] as? [String: Any])?["areas"] as? [Any])?.count == 2, "Matrix: gültiges Backup-Import erhält areas")
+// Laden: eine bereits auf der Platte liegende ungültige Datei wird ebenfalls abgewiesen.
+let matrixOverBytes = try JSONSerialization.data(withJSONObject: matrixOver)
+try matrixOverBytes.write(to: store.stateURL)
+try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.stateURL.path)
+rejects("Matrix: load() weist ungültige Platte ab", message: "überplant") { _ = try store.load() }
+try store.save(empty)
 
 let webroot = sandbox.appendingPathComponent("web")
 try FileManager.default.createDirectory(at: webroot, withIntermediateDirectories: true)

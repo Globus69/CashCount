@@ -1,5 +1,7 @@
 # Headless Screen-Abnahme · 09.12.2026
 
+> Historischer Reviewstand. Aktuelle technische Abnahme einschließlich F12, korrigierter Befunde und Prüfzahlen: [Projektfortschritt](../release/PROJEKT-FORTSCHRITT.md) und [F12-Abnahme](F12-ABNAHME.md). Frühere Testzahlen und Socket-Sperren unten gelten für die jeweils damaligen Läufe. Persönliche Freigabe bleibt offen.
+
 ## Vertrags- und Quellstand
 
 Maßgeblich sind `desktop/CONTRACT.md` (Desktop-Root `budgetDesktopVersion: 1`), `desktop/UI-CONTRACT.md`, `desktop/native/BRIDGE.md` (Bridge v1) und die elf Abnahmekriterien aus `docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md`. Laufzeit: Node `v26.11.0`, npm `11.20.0`. Die Prüfungen verwenden nur künstliche Finanzwerte, den minimalen Test-DOM und eine Native-Bridge als Mock. Keine GUI, Profile, Schlüssel, Tokens oder Live-Daten wurden benutzt.

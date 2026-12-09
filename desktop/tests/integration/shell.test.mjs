@@ -177,6 +177,8 @@ test('all six screen modules expose a mount function', async () => {
 
 test('empty first start pulls a synthetic mobile ledger through the native sync bridge', async () => {
   const { root, ids } = fakeRoot();
+  const previousDocument = globalThis.document;
+  globalThis.document = root;
   const ledger = { meta: { app: 'CashCount', version: 2 }, ...createEmptyDesktopData().ledger };
   ledger.accounts.push({ id: 'synthetic', name: 'Testkonto', startBalanceCents: 5000 });
   const calls = [];
@@ -197,7 +199,7 @@ test('empty first start pulls a synthetic mobile ledger through the native sync 
     const app = mountApp(root);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(app.store.wasMissing, true);
-    assert.match(ids.get('view').textContent, /Noch keine Desktop-Daten/);
+    assert.match(ids.get('view').textContent, /Zuerst ein Konto einrichten/);
     const result = await app.syncNow();
     assert.equal(result.status, 'synced');
     assert.equal(app.store.getData().ledger.accounts[0].name, 'Testkonto');
@@ -205,6 +207,7 @@ test('empty first start pulls a synthetic mobile ledger through the native sync 
     assert.equal(calls.filter(([operation]) => operation === 'saveSyncState').length, 2);
     assert.equal(calls.filter(([operation, payload]) => operation === 'github' && payload.action === 'write').length, 0);
   } finally {
+    globalThis.document = previousDocument;
     delete globalThis.cashCountNative;
   }
 });

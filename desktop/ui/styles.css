@@ -7,6 +7,10 @@
 .help-button[aria-expanded="true"]{background:#176c5c;border-color:#176c5c;color:#fff}
 .help-box{background:#f1f7f5;border-left:4px solid #176c5c;border-radius:8px;padding:10px 14px;margin:8px 0 12px;color:#1b3b44;font-size:14px}
 .help-box p{margin:0}
+.entry-amount{font-size:26px;font-weight:750;font-variant-numeric:tabular-nums}
+.entry-details{margin-top:16px}
+.entry-screen details>summary{cursor:pointer;font-weight:650}
+.calibration-preview{margin:14px 0;padding:16px;border:1px solid #aac5bf;border-radius:12px;background:#eef8f3}
 .stat-card{display:grid;gap:4px}
 .stat-label{margin:0;font-size:13px;font-weight:700;color:#526870;text-transform:uppercase;letter-spacing:.04em}
 .stat-value{margin:0;font-size:24px;font-weight:750;font-variant-numeric:tabular-nums;color:#142d37}

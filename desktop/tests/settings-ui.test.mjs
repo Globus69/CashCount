@@ -165,7 +165,7 @@ test('new account form saves UUID and euro cents while preserving original ledge
   const root = new Node(); let data = desktopSnapshot();
   const original = JSON.stringify(data.ledger);
   const calls = [];
-  const ctx = { getData: () => structuredClone(data), updateData: async next => { data = next; return next; }, notify() {},
+  const ctx = { getData: () => structuredClone(data), updateData: async next => { data = next; return next; }, today: () => '2026-03-15', notify() {},
     nativeRequest: async (operation, payload) => { calls.push({ operation, payload }); return operation === 'loadAccountConfig' ? { additionalAccounts: [] } : { saved: true }; }, subscribe: () => () => {} };
   mount(root, ctx); await tick();
   const name = inputAfter(root, 'Neuer Kontoname '), euro = inputAfter(root, 'Startwert in Euro '), id = inputAfter(root, 'Konto-ID ');
@@ -183,7 +183,7 @@ test('new account form saves UUID and euro cents while preserving original ledge
 test('duplicate account name and invalid euro preserve draft without native save', async () => {
   globalThis.document = { createElement: tag => new Node(tag) };
   const root = new Node(); const calls = [];
-  const ctx = { getData: desktopSnapshot, updateData: async () => { throw new Error('unexpected'); }, notify() {},
+  const ctx = { getData: desktopSnapshot, updateData: async () => { throw new Error('unexpected'); }, today: () => '2026-03-15', notify() {},
     nativeRequest: async (operation, payload) => { calls.push({ operation, payload }); return { additionalAccounts: [] }; }, subscribe: () => () => {} };
   mount(root, ctx); await tick();
   const name = inputAfter(root, 'Neuer Kontoname '), euro = inputAfter(root, 'Startwert in Euro ');
@@ -204,7 +204,7 @@ test('duplicate account name and invalid euro preserve draft without native save
 test('blank config loads empty and repository draft survives status while token stays out of export', async () => {
   globalThis.document = { createElement: tag => new Node(tag) };
   const root = new Node(); const calls = [];
-  const ctx = { getData: desktopSnapshot, updateData: async () => {}, notify() {},
+  const ctx = { getData: desktopSnapshot, updateData: async () => {}, today: () => '2026-03-15', notify() {},
     nativeRequest: async (operation, payload) => { calls.push({ operation, payload }); return operation === 'loadAccountConfig' ? { additionalAccounts: [] } : { exported: true }; },
     getSyncStatus: async () => 'Lokale und entfernte Daten stimmen überein.', subscribe: () => () => {} };
   mount(root, ctx); await tick();
@@ -221,7 +221,7 @@ test('blank config loads empty and repository draft survives status while token 
 test('new account native failure keeps form draft and does not claim success', async () => {
   globalThis.document = { createElement: tag => new Node(tag) };
   const root = new Node(); const notices = []; let writes = 0;
-  const ctx = { getData: desktopSnapshot, updateData: async () => { writes++; }, notify: (...args) => notices.push(args),
+  const ctx = { getData: desktopSnapshot, updateData: async () => { writes++; }, today: () => '2026-03-15', notify: (...args) => notices.push(args),
     nativeRequest: async operation => operation === 'loadAccountConfig' ? { additionalAccounts: [] } : Promise.reject(new Error('synthetic native failure')),
     subscribe: () => () => {} };
   mount(root, ctx); await tick();
@@ -238,7 +238,7 @@ test('new account native failure keeps form draft and does not claim success', a
 test('sync error replaces earlier success status and failed config retains token only in input closure', async () => {
   globalThis.document = { createElement: tag => new Node(tag) };
   const root = new Node(); let failSync = false;
-  const ctx = { getData: desktopSnapshot, updateData: async () => {}, notify() {},
+  const ctx = { getData: desktopSnapshot, updateData: async () => {}, today: () => '2026-03-15', notify() {},
     nativeRequest: async operation => operation === 'loadAccountConfig' ? { additionalAccounts: [] } : Promise.reject(new Error('synthetic auth failure')),
     syncNow: async () => failSync ? Promise.reject(new Error('partial')) : { status: 'synced' }, subscribe: () => () => {} };
   const cleanup = mount(root, ctx); await tick();
@@ -305,7 +305,7 @@ test('help buttons appear on each setting option and toggle inline help cleanly'
     nativeRequest: async () => ({ additionalAccounts: [] }), subscribe: () => () => {} };
   const cleanup = mount(root, ctx); await tick();
   const helpButtons = all(root, 'button').filter(node => node.textContent === '? Hilfe');
-  assert.equal(helpButtons.length, 8);
+  assert.equal(helpButtons.length, 9);
   for (const btn of helpButtons) {
     assert.equal(btn['aria-expanded'], 'false');
     assert.match(btn['aria-label'], /^Hilfe zu /);
@@ -313,7 +313,7 @@ test('help buttons appear on each setting option and toggle inline help cleanly'
   await helpButtons[0].fire('click');
   const openBoxes = all(root, 'div').filter(node => node.className === 'help-box');
   assert.equal(openBoxes.length, 1);
-  assert.match(all(openBoxes[0], 'p').map(node => node.textContent).join(' '), /mobilen Kassenbuch/);
+  assert.match(all(openBoxes[0], 'p').map(node => node.textContent).join(' '), /Kassenbuch/);
   const closeBtn = all(root, 'button').find(node => node.textContent === '? Hilfe schließen');
   assert.ok(closeBtn);
   assert.equal(closeBtn['aria-expanded'], 'true');

@@ -9,6 +9,8 @@ import {
   enrichTransactions,
   filterTransactions,
   groupTransactions,
+  parseAnnotationTags,
+  formatAnnotationTags,
   summarizeFilteredTransactions,
   upsertTransactionAnnotation,
 } from '../core/expenses.mjs';
@@ -17,6 +19,17 @@ import {
   createEmptyDesktopData,
   normalizeDesktopData,
 } from '../core/model.mjs';
+
+test('tag editor text roundtrips commas, quotes and Unicode without changing tag identity', () => {
+  const tags = ['Obst, Gemüse', 'Aktion "Bio"', 'Äpfel 🍎', '"Sonderangebot"', 'Zeile\nZwei'];
+  assert.deepEqual(parseAnnotationTags(formatAnnotationTags(tags)), tags);
+  assert.deepEqual(parseAnnotationTags(' Bio, bio, , "Obst, Gemüse", "Aktion ""Bio""" '), ['Bio', 'Obst, Gemüse', 'Aktion "Bio"']);
+  assert.throws(() => parseAnnotationTags('"offen'), /Anführungszeichen/);
+  assert.throws(() => parseAnnotationTags('"Tag"Rest'), /Anführungszeichen/);
+  const root = sampleData();
+  const saved = upsertTransactionAnnotation(root, 'tx-salary', { tags: formatAnnotationTags(tags) });
+  assert.deepEqual(saved.annotations.find(a => a.transactionId === 'tx-salary').tags, tags);
+});
 
 function sampleData() {
   const d = createEmptyDesktopData();

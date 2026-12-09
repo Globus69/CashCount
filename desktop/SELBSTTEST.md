@@ -1,6 +1,6 @@
 # CashCount Budget für Mac – persönlicher Selbsttest
 
-**Stand: 9. Dezember 2026.** Die folgenden Schritte sind eine Anleitung für einen späteren persönlichen Test. Ein Agent hat die App-Oberfläche, echte Profile, echte Finanzdaten und den Sync zwischen zwei Geräten **nicht** geöffnet oder geprüft. Das bisherige App-Artefakt ist ein Zwischenstand; der unveränderliche Release-Pfad folgt nach der technischen Freigabe. Für diesen Test muss ein **fertiger regulärer Build** vorliegen; ein Host-Platzhalter ist keine fertige App.
+**Stand: 9. Dezember 2026.** Die folgenden Schritte sind eine Anleitung für einen späteren persönlichen Test. Die Desktop-Oberfläche wurde ergänzend in einer lokalen Browser-Demo mit synthetischen Daten und Speicher-Mock bedient. Native App-Fenster, Dateidialoge, echte Profile und der Sync zwischen zwei Geräten bleiben persönlich zu prüfen. Der [technisch geprüfte Release](release/PROJEKT-FORTSCHRITT.md) liegt unter `desktop/build/releases/20261209-complete/`. Für diesen Test muss ein **fertiger regulärer Build** vorliegen; ein Host-Platzhalter ist keine fertige App.
 
 ## Nur mit erfundenen Daten beginnen
 
@@ -65,3 +65,15 @@ Vor diesem Schritt muss die technische Abnahme die nativen `loadAccountConfig`-/
 5. Nach App-Neustart den Status erneut abrufen. Eine erneute Token-Eingabe kann nötig sein, weil der Token nur im laufenden Prozess gehalten wird. Bei einem Teilabschluss muss der repositorygebundene Checkpoint `version: 1` und `pendingBudget: true` bewahren, damit der Budget-Upload fortgesetzt werden kann; nach vollständigem Abschluss entfällt `pendingBudget`. Prüfen, dass `cashcount-data.json` weiter das iPhone-Ledger-v2-Format hat und die Budgetdaten separat vorliegen. Zusätzlich prüfen, dass ein Desktop-Backup weder Token noch Sync-Checkpoint enthält.
 
 **Noch nicht als bestanden markieren:** persönlicher App-Start, Fensterschließen und Wiederöffnen, Datei-Import und -Export, die F12-Prüfschritte („Ausgaben & Zuordnung“) sowie der Sync zwischen zwei Geräten. Automatische Unit- und Headless-Prüfungen ersetzen diese Bedien- und Geräteprüfung nicht.
+
+
+## Neue Abnahmeschritte F13–F16
+
+1. Mac mit synthetischen Daten öffnen: **Erfassen** muss die erste Seite sein. Ausgabe, Einnahme und Umbuchung speichern; letzter bestätigter Stand, Kontensummen und Sync-Buchungsreferenzen prüfen. Ein Speicherfehler darf den Entwurf nicht leeren.
+2. In Einstellungen ein Konto zu Beginn eines Testtags kalibrieren. Vorschau zunächst abbrechen (kein Write), danach bewusst speichern. Vorherige Buchungen unverändert, Stichtag korrekt und Buchung am selben Tag anschließend wirksam. Neustart mit einem kalibrierten Zusatzkonto prüfen.
+3. In isoliertem privatem Test-Repository am Mac eine Kategorie anlegen, am iPhone synchronisieren und neu öffnen. IDs/Name/Typ unverändert, keine zusätzlichen CONFIG-Kategorien. Am iPhone umbenennen/archivieren und zum Mac zurücksynchronisieren. Beidseitige Änderung testweise abbrechen: keine Seite überschreiben.
+4. Auf dem iPhone **Standort merken & Auswahl vorbelegen** aktivieren. Erst Freigabe ablehnen: Buchung muss manuell möglich bleiben. Danach freigeben, einen erfundenen Testort benennen und eine Testausgabe speichern. Keine echten Koordinaten in Berichte kopieren.
+5. Am selben Ort erneut erfassen: Ort/Kategorie/Konto/Notiz entsprechend dem letzten Kauf, Datum heute, **Betrag leer**. Notiz rot samt Prüfhinweis; Bearbeiten entfernt die rote Hervorhebung. Eine andere Kategorie speichern (z. B. Bäckerei: Lebensmittel → Kaffee); beim nächsten Besuch muss diese letzte Wahl erscheinen. Eng benachbarte Orte müssen bei Mehrdeutigkeit auswählbar bleiben.
+6. Nach dem privaten Test-Sync Ortsname in Desktop-Ausgaben/Auswertungen prüfen. JSON-Backup muss Ortsmetadaten enthalten; weder Standortfreigabe noch Zugangsdaten werden als Root-Einstellung gespeichert. iOS-Cacheversion v14 nach Veröffentlichung prüfen.
+
+Die Browser-Demo nutzt einen simulierten Standort und ersetzt keine dieser physischen Geräteprüfungen. Live-Veröffentlichung und persönliche Freigabe bleiben getrennte offene Schritte.

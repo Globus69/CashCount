@@ -51,7 +51,19 @@
 
         <div class="row">
           <input type="date" id="dateInput" class="field field--date" aria-label="Datum">
-          <input type="text" id="noteInput" class="field" placeholder="Notiz (optional)">
+          <input type="text" id="noteInput" class="field" placeholder="Notiz (optional)" aria-label="Notiz (optional)" aria-describedby="placeNoteHint">
+        </div>
+        <p id="placeNoteHint" class="place-note-hint" hidden>Notiz aus letztem Kauf – bitte prüfen und gegebenenfalls ändern.</p>
+
+        <div class="card place-capture" id="placeCapture">
+          <label class="fieldlabel">Ort / Geschäft
+            <input id="placeName" class="field" maxlength="120" placeholder="z. B. Lidl, Tankstelle, Bäckerei">
+          </label>
+          <label class="check"><input type="checkbox" id="placeEnabled"> Standort merken &amp; Auswahl vorbelegen</label>
+          <button type="button" class="btn" id="locatePlaceBtn">Aktuellen Ort erkennen</button>
+          <p class="muted" id="placeStatus" role="status" aria-live="polite">Ortsname kann auch ohne Standortfreigabe gespeichert werden.</p>
+          <div class="place-suggestions" id="placeSuggestions"></div>
+          <p class="muted">Nach Standortfreigabe werden Koordinaten mit der Ausgabe gespeichert und beim privaten GitHub-Sync mit übertragen. Beim nächsten Besuch werden Kategorie, Konto, Notiz und Ort aus dem letzten Kauf übernommen; Datum: heute. Der Betrag bleibt leer. Vor dem Speichern alles prüfen.</p>
         </div>
 
         <!-- bleibt beim Scrollen immer sichtbar; opake Leiste, nichts scheint durch -->
@@ -70,7 +82,7 @@
     <!-- VERLAUF -->
     <section class="view" data-view="history" hidden>
       <div class="filterbar">
-        <input id="searchInput" class="field" placeholder="🔍 Suche (Notiz / Kategorie)">
+        <input id="searchInput" class="field" placeholder="🔍 Suche (Ort / Notiz / Kategorie)">
         <div class="row">
           <select id="filterType" class="field">
             <option value="all">Alle</option>
@@ -330,6 +342,7 @@
   <script src="js/db.js"></script>
   <script src="js/exporter.js"></script>
   <script src="js/sync.js"></script>
+  <script src="js/places.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

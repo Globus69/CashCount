@@ -1,0 +1,19 @@
+/* Klassen für die Verteilungsmatrix-Diagramme (charts.mjs). Einbindung durch das UI-Terminal. */
+.distribution-svg{max-width:100%}
+.distribution-seg-text{font-size:12px;font-weight:650;pointer-events:none}
+.distribution-summary{margin:0;font-size:14px}
+.distribution-over{color:#a02f23;font-weight:700}
+.distribution-legend .legend-name{overflow-wrap:anywhere}
+.legend-swatch-dashed{background:transparent;box-sizing:border-box}
+.plan-actual-name{font-size:13px;font-weight:650;fill:#142d37}
+.plan-actual-value{font-size:12px;fill:#526870}
+.plan-actual-over{fill:#a02f23;font-weight:700}
+.heatmap-head{font-size:12px;font-weight:650;fill:#142d37}
+.heatmap-row-label{font-size:13px;font-weight:650;fill:#142d37}
+.heatmap-value{font-size:13px;font-weight:750}
+.heatmap-count{font-size:11px}
+.small-multiples-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.small-multiple{min-width:0;display:grid;gap:4px}
+.small-multiple h4{margin:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.small-multiple-svg{max-width:100%}
+@media(max-width:600px){.small-multiples-grid{grid-template-columns:1fr}}

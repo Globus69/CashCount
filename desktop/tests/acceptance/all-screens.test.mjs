@@ -69,7 +69,8 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
   try {
     await settle();
     assert.deepEqual(f.app.store.getData().ledger.accounts, []);
-    assert.match(f.view.textContent, /Noch keine Desktop-Daten/);
+    assert.match(f.view.textContent, /Zuerst ein Konto einrichten/);
+    assert.equal(f.ids.get('page-title').textContent, 'Erfassen');
     assert.ok(f.calls.some(call => call.operation === 'loadAccountConfig' && call.payload === null));
     assert.equal(f.calls.filter(call => call.operation === 'saveState').length, 0);
     await click(f.view, 'Backup importieren');
@@ -78,6 +79,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.deepEqual(Object.keys(replacements[0].payload), ['data']);
     assert.deepEqual(f.beforeImport, null);
     assert.deepEqual(f.app.store.getData().ledger, parseLegacyBackup(mobile).ledger);
+    assert.match(f.view.textContent, /Buchung erfassen/);
     const originalLedger = structuredClone(f.app.store.getData().ledger);
     const originalLedgerJson = JSON.stringify(originalLedger);
 

@@ -3,6 +3,7 @@ import { nextMonth } from './budgets.mjs';
 import { refundAdjustments } from './refunds.mjs';
 import { summarizeDesktopGoals } from './goals.mjs';
 import { forecastDesktop } from './forecast.mjs';
+import { annotationForTransaction } from './expenses.mjs';
 
 const previousMonth = month => {
   if (!isCalendarMonth(month)) throw new RangeError(`Ungültiger Monat: ${month}`);
@@ -150,7 +151,7 @@ export function summarizeAnnotationBreakdowns(data, { month, asOfDate, topLimit 
     totalExpenseCount += 1;
     totalExpenseCents = addCents(totalExpenseCents, tx.amountCents);
 
-    const ann = annotationByTxId.get(tx.id) ?? null;
+    const ann = annotationForTransaction(tx, annotationByTxId.get(tx.id) ?? null);
     const costTypeKey = ann && VALID_COST_TYPES.has(ann.costType) ? ann.costType : 'none';
     const scopeKey = ann && VALID_SCOPES.has(ann.scope) ? ann.scope : 'none';
     const merchant = typeof ann?.merchant === 'string' ? ann.merchant.trim() : '';

@@ -38,6 +38,11 @@ for folder, dirs, names in os.walk(base, followlinks=False):
         if path.is_symlink() or not path.is_file():
             raise SystemExit(f'SNAPSHOT_UNSAFE_PATH: {path.relative_to(root)}')
         items[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+for path in sorted((root / 'src').rglob('*')):
+    if path.is_symlink():
+        raise SystemExit('MOBILE_SOURCE_SYMLINK')
+    if path.is_file():
+        items[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
 output.write_text(json.dumps(items, sort_keys=True, indent=2) + '\n')
 print(f'SNAPSHOT_FILES={len(items)}')
 PY
@@ -75,15 +80,27 @@ try:
             b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
     changed = sorted(k for k in expected.keys() | current.keys()
                      if expected.get(k) != current.get(k))
-    report = {'baselineCommit': commit, 'files': len(expected),
-              'identicalFiles': len(expected) - len(changed), 'changedPaths': changed,
-              'byteIdentical': not changed}
+    manifest = json.loads((root / 'desktop/release/mobile-sources.json').read_text())
+    if manifest.get('format') != 'CashCountMobileSourceManifest' or manifest.get('baseline') != baseline:
+        raise ValueError('MOBILE_MANIFEST_INVALID')
+    allowed = manifest.get('files', {})
+    if not isinstance(allowed, dict) or any(not name.startswith('src/') or '..' in Path(name).parts for name in allowed):
+        raise ValueError('MOBILE_MANIFEST_INVALID')
+    unexpected = [name for name in changed if name not in allowed or not (root/name).is_file() or
+                  hashlib.sha256((root/name).read_bytes()).hexdigest() != allowed[name]]
+    stale = [name for name, value in allowed.items() if name not in changed or not (root/name).is_file() or
+             hashlib.sha256((root/name).read_bytes()).hexdigest() != value]
+    identical = sum(expected.get(name) == value for name,value in current.items())
+    report = {'baselineCommit': commit, 'baselineFiles': len(expected), 'files': len(current),
+              'identicalFiles': identical, 'changedPaths': changed, 'authorizedChangedFiles': len(changed)-len(unexpected),
+              'unexpectedChangedPaths': unexpected, 'staleManifestPaths': stale,
+              'compatible': not unexpected and not stale, 'byteIdentical': not changed}
     output.write_text(json.dumps(report, indent=2) + '\n')
-    print(f'MOBILE_FILES={len(expected)} MOBILE_IDENTICAL={len(expected)-len(changed)}')
-    if changed:
-        print('MOBILE_BASELINE_CHANGED: ' + ', '.join(changed), file=sys.stderr)
+    print(f'MOBILE_FILES={len(current)} MOBILE_IDENTICAL={identical} AUTHORIZED_CHANGES={len(changed)-len(unexpected)}')
+    if unexpected or stale:
+        print('MOBILE_MANIFEST_MISMATCH: ' + ', '.join(unexpected+stale), file=sys.stderr)
         raise SystemExit(1)
-except (subprocess.CalledProcessError, ValueError) as error:
+except (subprocess.CalledProcessError, ValueError, OSError) as error:
     print(f'MOBILE_BASELINE_ERROR: {error}', file=sys.stderr)
     raise SystemExit(2)
 PY
@@ -134,6 +151,11 @@ check_syntax() {
     node --check "$file" || exit 1
   done
   test "$?" -eq 0 || result=1
+  find "$root/src/js" -type f -name '*.js' -print | while IFS= read -r file; do
+    node --check "$file" || exit 1
+  done
+  test "$?" -eq 0 || result=1
+  node --check "$root/src/service-worker.js" || result=1
   find "$root/desktop/scripts" "$root/desktop/native" -maxdepth 1 -type f -name '*.sh' -print | while IFS= read -r file; do
     if head -n 1 "$file" | grep -q '^#!/bin/zsh'; then
       zsh -n "$file" || exit 1
@@ -180,9 +202,10 @@ raise SystemExit(0 if valid else 1)
 PY
   record NODE_TESTS all-including-acceptance "$?"
   native_fixture="$run_dir/fixture/desktop/native"
-  mkdir -p "$native_fixture/Tests"
+  mkdir -p "$native_fixture/Tests/JournalStorage"
   cp "$root/desktop/native/"*.swift "$root/desktop/native/test-headless.sh" "$native_fixture/" \
-    && cp "$root/desktop/native/Tests/"*.swift "$native_fixture/Tests/"
+    && cp "$root/desktop/native/Tests/"*.swift "$native_fixture/Tests/" \
+    && cp "$root/desktop/native/Tests/JournalStorage/main.swift" "$native_fixture/Tests/JournalStorage/"
   fixture_exit=$?
   if [ "$fixture_exit" -eq 0 ]; then
     "$native_fixture/test-headless.sh" > "$run_dir/native-tests.log" 2>&1
@@ -196,18 +219,20 @@ import json, re, sys
 from pathlib import Path
 log, output, code = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
 text = log.read_text(errors='replace')
-# Both Swift binaries print one PASS line per assertion and distinct final markers.
+# All three Swift binaries print PASS assertions and distinct final markers.
 count = len(re.findall(r'^PASS: ', text, re.M))
 host = text.count('Alle nativen Headless-Tests bestanden') == 1
 github = text.count('Alle GitHub-Transporttests bestanden') == 1
-valid = code == 0 and count > 0 and host and github and not re.search(r'^FAIL:', text, re.M)
+journal = text.count('Journal-Storage-Tests bestanden') == 1
+valid = code == 0 and count > 0 and host and github and journal and not re.search(r'^FAIL:', text, re.M)
 output.write_text(json.dumps({'processExit': code, 'passedAssertions': count,
                               'hostSuiteComplete': host, 'githubSuiteComplete': github,
+                              'journalSuiteComplete': journal,
                               'validPass': valid}, indent=2) + '\n')
-print(f'NATIVE_PASS_ASSERTIONS={count} HOST_COMPLETE={host} GITHUB_COMPLETE={github} PROCESS_EXIT={code}')
+print(f'NATIVE_PASS_ASSERTIONS={count} HOST_COMPLETE={host} GITHUB_COMPLETE={github} JOURNAL_COMPLETE={journal} PROCESS_EXIT={code}')
 raise SystemExit(0 if valid else 1)
 PY
-  record NATIVE_TESTS host-and-github-mocks "$?"
+  record NATIVE_TESTS host-github-journal "$?"
 else
   record NODE_TESTS deferred 77
   record NATIVE_TESTS deferred 77

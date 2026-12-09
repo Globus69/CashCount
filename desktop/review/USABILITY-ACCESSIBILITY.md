@@ -1,5 +1,7 @@
 # Bedienbarkeit bei leeren Daten und Barrierearmut
 
+> Historischer Reviewstand. Aktuelle technische Abnahme einschließlich F12, korrigierter Befunde und Prüfzahlen: [Projektfortschritt](../release/PROJEKT-FORTSCHRITT.md) und [F12-Abnahme](F12-ABNAHME.md). Frühere Testzahlen und Socket-Sperren unten gelten für die jeweils damaligen Läufe. Persönliche Freigabe bleibt offen.
+
 **Stand: 09.12.2026.** Lesende Codeprüfung der sechs produktiven Screenmodule, `ui/main.mjs`, `ui/styles.css` und `index.html`; keine App-GUI geöffnet. Zeilen beziehen sich auf den geprüften Arbeitsstand. Tests sind Code-Evidenz, keine persönliche GUI-Abnahme. Zuständig sind T9 (Shell), T2 (Budget), T3 (Ziele), T4 (Planung), T5 (Umschläge) und T6 (Erstattungen/Einstellungen).
 
 ## Ergebnis gegen die Bedienkriterien

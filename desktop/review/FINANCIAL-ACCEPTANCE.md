@@ -1,8 +1,10 @@
 # Unabhängige Finanzabnahme (synthetische Daten)
 
+> Historischer Reviewstand. Aktuelle technische Abnahme einschließlich F12, korrigierter Befunde und Prüfzahlen: [Projektfortschritt](../release/PROJEKT-FORTSCHRITT.md) und [F12-Abnahme](F12-ABNAHME.md). Frühere Testzahlen und Socket-Sperren unten gelten für die jeweils damaligen Läufe. Persönliche Freigabe bleibt offen.
+
 Historischer Einzelteststand: 2026-12-09. Quelle der Sollregeln: `desktop/CONTRACT.md` und `docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md`. Einzeltest: `node --test desktop/tests/acceptance/financial-invariants.test.mjs`.
 
-## Aktueller Abnahmestand · 09.12.2026, 10:57 EET
+## Damaliger Abnahmestand · 09.12.2026, 10:57 EET
 
 **F01–F11 synthetisch implementiert und geprüft; keine App-/persönliche Releasefreigabe.** Die frühere 8/8-Finanzabnahme und 18/18-Nachprüfung unten sind gezielte ältere Belege. Der jüngste belegte Node-Gesamtlauf nach QS-03-Fix ist `npm --prefix desktop test`, **Exit 0, 222/222**; der gezielte Sechs-Screen-Test ist **Exit 0, 2/2** (`desktop/build/chef-round/all-screens-fix/review.md`). Der vorherige Vollverifikationsbericht mit 221/222 ist Altstand.
 

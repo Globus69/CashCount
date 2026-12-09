@@ -7,6 +7,16 @@ func rejects(_ label: String, _ operation: () throws -> Void) {
     catch { fatalError("\(label): \(error)") }
 }
 
+/// Wie `rejects`, aber der Fehlertext muss `fragment` enthalten (trennscharfe Ursache).
+func rejects(_ label: String, message fragment: String, _ operation: () throws -> Void) {
+    do { try operation(); fatalError(label) }
+    catch let error as NativeError {
+        guard error.message.contains(fragment) else { fatalError("\(label): falsche Ursache: \(error.message)") }
+        print("PASS: \(label)")
+    }
+    catch { fatalError("\(label): \(error)") }
+}
+
 let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("cashcount-journal-\(UUID().uuidString)")
 try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: temporary) }
@@ -212,19 +222,193 @@ deepAnnotatedCandidate["annotations"] = [["transactionId": "tx-deep", "extra": n
 deepAnnotated["candidate"] = deepAnnotatedCandidate
 rejects("Bridge sperrt tiefe Verschachtelung in annotations[] im Journal") { _ = try BridgeValidation.parse(request(deepAnnotated), expectedNonce: nonce) }
 
-// Geheimfeld-Ablehnung in annotations[]-Journal-Nutzdaten im NativeStore.
-// Hinweis: Storage.swift (außerhalb des exklusiven Scopes dieses Checks) sperrt
-// derzeit zusätzlich alle candidate-Objekte mit annotations[] über die feste
-// 5-Key-Allowlist in validateJournal (Zeile 437); nach dessen Freigabe greift
-// für die folgenden beiden Fälle weiterhin validateJournalSecrets.
-var secretAnnotated = annotatedJournal
-var secretAnnotatedCandidate = candidate
-secretAnnotatedCandidate["annotations"] = [["transactionId": "tx-sec", "costType": "fixed", "apiToken": "synthetic"]]
-secretAnnotated["candidate"] = secretAnnotatedCandidate
-rejects("Geheimfeld direkt in annotations[]-Journal-Nutzdaten abgewiesen") { try store.beginSyncJournal(secretAnnotated, repo: "ann-sec/repo") }
-secretAnnotatedCandidate["annotations"] = [["transactionId": "tx-sec-2", "meta": ["password": "synthetic"]]]
-secretAnnotated["candidate"] = secretAnnotatedCandidate
-rejects("verschachteltes Geheimfeld in annotations[]-Journal-Nutzdaten abgewiesen") { try store.beginSyncJournal(secretAnnotated, repo: "ann-sec/repo") }
+// F12: positiver NativeStore-Durchlauf mit gültigen annotations[] (Hash aus dem JS-Fingerprint).
+try store.beginSyncJournal(annotatedJournal, repo: "ann-ok/repo")
+let reloadedAnnotated = try store.loadSyncJournal(repo: "ann-ok/repo")
+let reloadedAnnotations = (reloadedAnnotated?["candidate"] as? [String: Any])?["annotations"] as? [[String: Any]]
+check(reloadedAnnotations?.count == 2 &&
+      reloadedAnnotations?[0]["transactionId"] as? String == "tx-syn-1" &&
+      reloadedAnnotations?[0]["costType"] as? String == "fixed" &&
+      (reloadedAnnotations?[0]["tags"] as? [String]) == ["Energie", "Monatlich"] &&
+      reloadedAnnotations?[1]["scope"] as? String == "business" &&
+      reloadedAnnotations?[1]["merchant"] is NSNull &&
+      reloadedAnnotated?["budgetHash"] as? String == annotatedHash,
+      "beginSyncJournal mit gültigen annotations[] persistiert und lädt verlustfrei")
+try store.confirmSyncJournal(file: "budget", sha: shaB, repo: "ann-ok/repo")
+check(try store.loadSyncJournal(repo: "ann-ok/repo")?["confirmedBudgetSha"] as? String == shaB, "annotierter Journal-Durchlauf bestätigt Budget-SHA")
+
+// F12: Negativtests für validateBudgetCandidate über beginSyncJournal. Jede Abweichung ändert
+// genau ein Feld; die Ursache wird über den Fehlertext belegt (nicht über den Hashvergleich).
+let structural = "Ungültige Zuordnung (annotations)"
+func annotatedJournal(_ rows: [[String: Any]]) -> [String: Any] {
+    var c = candidate; c["annotations"] = rows
+    return ["version": 1, "base": base, "candidate": c, "ledgerHash": hash, "budgetHash": annotatedHash, "writesLedger": false]
+}
+func row(_ overrides: [String: Any] = [:], remove: [String] = []) -> [String: Any] {
+    var value: [String: Any] = ["transactionId": "tx-syn-1", "costType": "fixed", "scope": "private",
+                                "merchant": "Stadtwerke Muster", "location": "Berlin", "tags": ["Energie"], "note": "Notiz"]
+    for (key, item) in overrides { value[key] = item }
+    for key in remove { value.removeValue(forKey: key) }
+    return value
+}
+let journalCases: [(String, [[String: Any]])] = [
+    ("Journal: unbekanntes Feld abgewiesen", [row(["id": "ann-1"])]),
+    ("Journal: transactionId fehlt abgewiesen", [row(remove: ["transactionId"])]),
+    ("Journal: transactionId mit Leerzeichen abgewiesen", [row(["transactionId": "tx-syn-1 "])]),
+    ("Journal: doppelte transactionId abgewiesen", [row(), row(["merchant": "Anders"])]),
+    ("Journal: costType außerhalb Enum abgewiesen", [row(["costType": "bogus"])]),
+    ("Journal: scope außerhalb Enum abgewiesen", [row(["scope": "work"])]),
+    ("Journal: merchant mit führendem Leerzeichen abgewiesen", [row(["merchant": " Stadtwerke"])]),
+    ("Journal: merchant leer abgewiesen", [row(["merchant": ""])]),
+    ("Journal: merchant 121 Zeichen abgewiesen", [row(["merchant": String(repeating: "m", count: 121)])]),
+    ("Journal: location 121 Zeichen abgewiesen", [row(["location": String(repeating: "l", count: 121)])]),
+    ("Journal: note 501 Zeichen abgewiesen", [row(["note": String(repeating: "n", count: 501)])]),
+    ("Journal: tags kein Array abgewiesen", [row(["tags": "Energie"])]),
+    ("Journal: Tag 41 Zeichen abgewiesen", [row(["tags": [String(repeating: "x", count: 41)]])]),
+    ("Journal: Tag-Duplikat (Groß/Klein) abgewiesen", [row(["tags": ["Energie", "energie"]])]),
+    ("Journal: 21 Tags abgewiesen", [row(["tags": (0..<21).map { "t\($0)" }])])
+]
+for (label, rows) in journalCases {
+    rejects(label, message: structural) { try store.beginSyncJournal(annotatedJournal(rows), repo: "ann-bad/repo") }
+}
+check(try store.loadSyncJournal(repo: "ann-bad/repo") == nil, "abgewiesene annotations-Journale ohne Persistenz")
+rejects("Journal: Grenzwerte exakt erlaubt, scheitert erst am Hashvergleich (Beleg: kein Zuordnungsfehler)", message: "Budgethash") {
+    try store.beginSyncJournal(annotatedJournal([row(["merchant": String(repeating: "m", count: 120), "note": String(repeating: "n", count: 500),
+        "tags": (0..<20).map { "t\($0)" }])]), repo: "ann-bad/repo")
+}
+
+// Geheimfeld-Ablehnung trennscharf: ein ansonsten gültiger Eintrag, nur das Feld ist verdächtig;
+// der Fehler stammt aus validateJournalSecrets (vor der Feldprüfung), nicht aus der Allowlist.
+rejects("Geheimfeld direkt in annotations[]-Journal-Nutzdaten abgewiesen", message: "Geheimfeld im Sync-Journal") {
+    try store.beginSyncJournal(annotatedJournal([row(["apiToken": "synthetic"])]), repo: "ann-sec/repo")
+}
+rejects("verschachteltes Geheimfeld in annotations[]-Journal-Nutzdaten abgewiesen", message: "Geheimfeld im Sync-Journal") {
+    try store.beginSyncJournal(annotatedJournal([row(["meta": ["password": "synthetic"]])]), repo: "ann-sec/repo")
+}
 check(try store.loadSyncJournal(repo: "ann-sec/repo") == nil, "abgewiesenes annotations-Geheimfeld-Journal ohne Persistenz")
+
+// Verteilungsmatrix im Sync-Journal (validateBudgetCandidate): Feldregeln identisch zu NativeJSON.validate;
+// Kategorie-/Wiederkehrend-Verweise entfallen (kein Ledger), Ziele und Umschläge stehen im Kandidaten.
+let matrixHash = "cfe39a9b4d8bc8577f6f56b027b35495db3f49014b9840ac0ce9e46192e7ac99" // SHA-256 der kanonischen Darstellung, unabhängig mit Python berechnet
+let matrixText = "Ungültige Verteilungsmatrix"
+func areaRow(_ overrides: [String: Any] = [:], remove: [String] = []) -> [String: Any] {
+    var value: [String: Any] = ["id": "area-res", "name": "Rücklagen", "kind": "reserve", "order": 0]
+    for (key, item) in overrides { value[key] = item }
+    for key in remove { value.removeValue(forKey: key) }
+    return value
+}
+func allocRow(_ overrides: [String: Any] = [:], remove: [String] = []) -> [String: Any] {
+    var value: [String: Any] = ["id": "al-1", "month": "2026-12", "areaId": "area-res", "label": "Urlaub", "amountCents": 40000,
+                                "priority": "must", "goalId": "goal-1"]
+    for (key, item) in overrides { value[key] = item }
+    for key in remove { value.removeValue(forKey: key) }
+    return value
+}
+let matrixAreas: [[String: Any]] = [areaRow(), areaRow(["id": "area-var", "name": "Variabel", "kind": "variable"], remove: ["order"])]
+let matrixAllocations: [[String: Any]] = [allocRow(),
+    ["id": "al-2", "month": "2026-12", "areaId": "area-var", "label": "Essen", "amountCents": 60000, "priority": NSNull(), "costType": "variable", "bucketId": "bucket-1"]]
+func matrixJournal(areas: Any? = matrixAreas, allocations: Any? = matrixAllocations, hash budgetHash: String = matrixHash,
+                   months: [[String: Any]]? = nil) -> [String: Any] {
+    var budget: [String: Any] = ["months": months ?? [["month": "2026-12", "limitCents": 100000, "categoryLimits": []]], "templates": [], "carryovers": []]
+    if let areas { budget["areas"] = areas }
+    if let allocations { budget["allocations"] = allocations }
+    var c = candidate
+    c["budget"] = budget
+    c["goals"] = [["id": "goal-1", "name": "Urlaub", "targetCents": 100000, "monthlyContributionCents": 0]]
+    c["envelopes"] = ["settings": NSNull(), "buckets": [["id": "bucket-1", "name": "Essen", "categoryIds": []]], "allocations": []]
+    return ["version": 1, "base": base, "candidate": c, "ledgerHash": hash, "budgetHash": budgetHash, "writesLedger": false]
+}
+try store.beginSyncJournal(matrixJournal(), repo: "matrix-ok/repo")
+let matrixReloaded = ((try store.loadSyncJournal(repo: "matrix-ok/repo")?["candidate"] as? [String: Any])?["budget"] as? [String: Any])
+check((matrixReloaded?["areas"] as? [Any])?.count == 2 && (matrixReloaded?["allocations"] as? [[String: Any]])?[1]["bucketId"] as? String == "bucket-1",
+      "Matrix-Journal: gültige areas/allocations persistiert und lädt verlustfrei (Hash passt)")
+let matrixBridge = try BridgeValidation.parse(request(matrixJournal()), expectedNonce: nonce)
+check(matrixBridge.operation == "beginSyncJournal", "Matrix-Journal: Bridge erlaubt beginSyncJournal mit areas/allocations")
+// Altdaten: Journal ohne areas/allocations bleibt gültig (bestehende Journal-Tests oben); Hash-Beleg, dass der Fehler erst am Hash scheitert:
+rejects("Matrix-Journal: gültiger Inhalt mit falschem Hash scheitert erst am Hashvergleich", message: "Budgethash") {
+    try store.beginSyncJournal(matrixJournal(hash: hash), repo: "matrix-hash/repo")
+}
+rejects("Matrix-Journal: leere Arrays mit falschem Hash scheitern erst am Hashvergleich (leer gültig)", message: "Budgethash") {
+    try store.beginSyncJournal(matrixJournal(areas: [], allocations: [], hash: hash), repo: "matrix-hash/repo")
+}
+let journalAreaBad: [(String, Any)] = [
+    ("areas kein Array", ["a": 1]), ("areas null", NSNull()), ("area kein Objekt", ["x"]), ("area unbekanntes Feld", [areaRow(["color": "red"])]),
+    ("area id fehlt", [areaRow(remove: ["id"])]), ("area id untrimmed", [areaRow(["id": "area-res "])]), ("area doppelte id", [areaRow(), areaRow(["name": "Anders"])]),
+    ("area name leer", [areaRow(["name": ""])]), ("area name 61 Zeichen", [areaRow(["name": String(repeating: "n", count: 61)])]),
+    ("area name 31 Emojis", [areaRow(["name": String(repeating: "\u{1F600}", count: 31)])]), ("area name untrimmed", [areaRow(["name": "Rücklagen "])]),
+    ("area name doppelt (Groß/Klein)", [areaRow(), areaRow(["id": "a2", "name": "RÜCKLAGEN"])]),
+    ("area kind außerhalb Enum", [areaRow(["kind": "savings"])]), ("area kind fehlt", [areaRow(remove: ["kind"])]),
+    ("area order negativ", [areaRow(["order": -1])]), ("area order Dezimal", [areaRow(["order": 1.5])]), ("area order unsicher", [areaRow(["order": 9_007_199_254_740_992])]),
+    ("area order null", [areaRow(["order": NSNull()])])
+]
+for (label, value) in journalAreaBad {
+    rejects("Matrix-Journal: \(label) abgewiesen", message: "\(matrixText) (areas)") {
+        try store.beginSyncJournal(matrixJournal(areas: value, allocations: []), repo: "matrix-bad/repo")
+    }
+}
+let journalAllocBad: [(String, Any, String)] = [
+    ("allocations kein Array", ["a": 1], "kein Array"), ("Allokation unbekanntes Feld", [allocRow(["note": "x"])], "unbekanntes Feld"),
+    ("Allokation doppelte id", [allocRow(), allocRow(["amountCents": 1])], "doppelte id"), ("month 2026-13", [allocRow(["month": "2026-13"])], "month"),
+    ("areaId unbekannt", [allocRow(["areaId": "area-x"])], "areaId verweist auf keinen Bereich"),
+    ("label leer", [allocRow(["label": ""])], "label"), ("label 81 Zeichen", [allocRow(["label": String(repeating: "l", count: 81)])], "label"),
+    ("amountCents negativ", [allocRow(["amountCents": -1])], "amountCents"), ("amountCents Dezimal", [allocRow(["amountCents": 1.5])], "amountCents"),
+    ("amountCents unsicher", [allocRow(["amountCents": 9_007_199_254_740_992])], "amountCents"), ("amountCents Bool", [allocRow(["amountCents": true])], "amountCents"),
+    ("priority außerhalb Enum", [allocRow(["priority": "high"])], "priority"), ("costType außerhalb Enum", [allocRow(["costType": "oneoff"])], "costType"),
+    ("zwei Referenzen", [allocRow(["bucketId": "bucket-1"])], "höchstens eine Referenz"),
+    ("goalId unbekannt", [allocRow(["goalId": "goal-x"])], "goalId verweist auf kein Ziel"),
+    ("bucketId unbekannt", [allocRow(["bucketId": "bucket-x"], remove: ["goalId"])], "bucketId verweist auf keinen Umschlag"),
+    ("categoryId im Monat doppelt", [allocRow(["categoryId": "c-1"], remove: ["goalId"]), allocRow(["id": "al-2", "categoryId": "c-1"], remove: ["goalId"])], "categoryId je Monat doppelt"),
+    ("Summe über Limit", [allocRow(["amountCents": 60000]), allocRow(["id": "al-2", "amountCents": 40001], remove: ["goalId"])], "überplant"),
+    ("Monat ohne Datensatz", [allocRow(["month": "2030-01"])], "kein Gesamtlimit"),
+    ("Summe nicht sicher darstellbar", [allocRow(["amountCents": 9_007_199_254_740_991]), allocRow(["id": "al-2", "amountCents": 1], remove: ["goalId"])], "Summe nicht sicher")
+]
+for (label, value, fragment) in journalAllocBad {
+    rejects("Matrix-Journal: \(label) abgewiesen", message: fragment) {
+        try store.beginSyncJournal(matrixJournal(allocations: value), repo: "matrix-bad/repo")
+    }
+}
+rejects("Matrix-Journal: Monat mit limitCents null abgewiesen", message: "kein Gesamtlimit") {
+    try store.beginSyncJournal(matrixJournal(months: [["month": "2026-12", "limitCents": NSNull(), "categoryLimits": []]]), repo: "matrix-bad/repo")
+}
+rejects("Matrix-Journal: Allokation ohne areas abgewiesen", message: "areaId verweist auf keinen Bereich") {
+    try store.beginSyncJournal(matrixJournal(areas: nil), repo: "matrix-bad/repo")
+}
+// Kategorie-/Wiederkehrend-Referenz: im Journal ohne Ledger nicht prüfbar, die Feldregeln gelten trotzdem (Fehler erst am Hash = Beleg, dass nur die Ledger-Prüfung entfällt).
+rejects("Matrix-Journal: categoryId/recurringId ohne Ledger nicht referenzgeprüft (scheitert erst am Hash)", message: "Budgethash") {
+    try store.beginSyncJournal(matrixJournal(allocations: [allocRow(["categoryId": "c-ledger"], remove: ["goalId"]), allocRow(["id": "al-2", "recurringId": "r-ledger"], remove: ["goalId"])], hash: hash), repo: "matrix-bad/repo")
+}
+check(try store.loadSyncJournal(repo: "matrix-bad/repo") == nil, "Matrix-Journal: abgewiesene Kandidaten ohne Persistenz")
+// Grenzfall exakt: Summe == Limit und Label/Name an den Längengrenzen sind gültig (Fehler erst am Hash).
+rejects("Matrix-Journal: Grenzwerte (Summe == Limit, 80/60 Einheiten) gültig, scheitert erst am Hash", message: "Budgethash") {
+    try store.beginSyncJournal(matrixJournal(areas: [areaRow(["name": String(repeating: "n", count: 60)])],
+        allocations: [allocRow(["amountCents": 100000, "label": String(repeating: "l", count: 80)])], hash: hash), repo: "matrix-bad/repo")
+}
+
+// Datierte, vorzeichenbehaftete Kontokalibrierung gehört nur in das Budget.
+let calibration: [String: Any] = ["accountId": "synthetic-bank", "date": "2026-03-10",
+    "balanceCents": -1234, "appliedStartBalanceCents": -1500, "originalStartBalanceCents": 0]
+var calibratedBudget = candidate["budget"] as! [String: Any]
+calibratedBudget["calibrations"] = [calibration]
+var calibratedCandidate = candidate
+calibratedCandidate["budget"] = calibratedBudget
+var calibratedJournal = journal
+calibratedJournal["candidate"] = calibratedCandidate
+calibratedJournal["budgetHash"] = "98cb5bd95ede98bb46e16e9f7991bb8813bc498c45e55f5d6e5face55cac936b"
+try store.beginSyncJournal(calibratedJournal, repo: "calibration/repo")
+let reloadedCalibration = try NativeStore(directory: store.directory).loadSyncJournal(repo: "calibration/repo")
+check(reloadedCalibration != nil, "Kalibrierung mit negativen Centwerten über Neustart erhalten")
+for (label, replacement) in [("ungültiger Tag", ["date": "2026-02-30"] as [String: Any]),
+    ("unsicherer Centwert", ["balanceCents": 9_007_199_254_740_992] as [String: Any]),
+    ("unbekanntes Feld", ["extra": true] as [String: Any])] {
+    var row = calibration; for (key,value) in replacement { row[key] = value }
+    var budget = calibratedBudget; budget["calibrations"] = [row]
+    var payload = calibratedCandidate; payload["budget"] = budget
+    var invalid = calibratedJournal; invalid["candidate"] = payload
+    rejects("Kalibrierung: \(label) abgewiesen") { try store.beginSyncJournal(invalid, repo: "invalid/calibration") }
+}
+var duplicateBudget = calibratedBudget; duplicateBudget["calibrations"] = [calibration,calibration]
+var duplicateCandidate = calibratedCandidate; duplicateCandidate["budget"] = duplicateBudget
+var duplicateCalibration = calibratedJournal; duplicateCalibration["candidate"] = duplicateCandidate
+rejects("Doppelte Kontokalibrierung abgewiesen") { try store.beginSyncJournal(duplicateCalibration, repo: "duplicate/calibration") }
 
 print("Journal-Storage-Tests bestanden")
