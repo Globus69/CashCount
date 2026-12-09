@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -83,6 +83,11 @@ test('native Save/Load keeps the real pendingBudget boolean for a Core retry aft
       input: JSON.stringify({ data: local, checkpoint: partial.checkpoint }), encoding: 'utf8',
     });
     assert.equal(saved.status, 0, saved.stderr || saved.error?.message);
+    const persisted = JSON.parse(await readFile(join(temporary, 'state', 'sync-state.json'), 'utf8'));
+    assert.equal(persisted.version, 1);
+    assert.equal(persisted.repo, 'synthetic/repo');
+    assert.equal(persisted.pendingBudget, true);
+    assert.equal(persisted.budgetHash, partial.checkpoint.budgetHash);
     const loaded = JSON.parse(saved.stdout);
     assert.deepEqual(loaded.data, local);
     assert.equal(loaded.otherRepo, null);

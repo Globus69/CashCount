@@ -293,6 +293,8 @@ final class NativeStore {
         guard state["repo"] as? String == repo else { return nil }
         var result = state
         result.removeValue(forKey: "repo")
+        // Checkpoints written before the explicit v1 field remain readable.
+        result["version"] = 1
         return result
     }
 
@@ -300,6 +302,7 @@ final class NativeStore {
         var stored = state
         stored["repo"] = repo
         try Self.validateSyncState(stored)
+        stored["version"] = 1
         let bytes = try JSONSerialization.data(withJSONObject: stored, options: [.sortedKeys])
         try prepareDirectory()
         try Self.atomicWrite(bytes, to: syncURL)
@@ -308,7 +311,11 @@ final class NativeStore {
     private static func validateSyncState(_ state: [String: Any]) throws {
         let required: Set<String> = ["repo", "ledgerSha", "budgetSha", "ledgerHash", "budgetHash", "budgetRevision"]
         let keys = Set(state.keys)
-        guard (keys == required || keys == required.union(["pendingBudget"])),
+        guard required.isSubset(of: keys),
+              keys.subtracting(required).isSubset(of: ["version", "pendingBudget"]),
+              (state["version"] == nil || (state["version"] is NSNumber &&
+                CFGetTypeID(state["version"] as! NSNumber) != CFBooleanGetTypeID() &&
+                (state["version"] as! NSNumber).doubleValue == 1)),
               (state["pendingBudget"] == nil || (state["pendingBudget"] is NSNumber &&
                 CFGetTypeID(state["pendingBudget"] as! NSNumber) == CFBooleanGetTypeID())),
               let repo = state["repo"] as? String,

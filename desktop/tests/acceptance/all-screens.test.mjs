@@ -27,18 +27,23 @@ const mobile = {
 function fixture() {
   const { ids, document } = makeDocument();
   const previous = { document: globalThis.document, bridge: globalThis.cashCountNative };
-  let disk = null; let failSave = false; const calls = [];
+  let disk = null; let beforeImport = null; let failSave = false;
+  let accountConfig = { additionalAccounts: [] }; let syncState = null; const calls = [];
   globalThis.document = document;
   globalThis.cashCountNative = { request: async (operation, payload) => {
     calls.push({ operation, payload });
     if (operation === 'loadState') return structuredClone(disk);
     if (operation === 'importBackup') return parseLegacyBackup(structuredClone(mobile));
-    if (operation === 'saveState') {
+    if (operation === 'saveState' || operation === 'replaceState') {
       if (failSave) throw new Error('Synthetischer Speicherfehler');
+      if (operation === 'replaceState') beforeImport = structuredClone(disk);
       disk = structuredClone(payload.data); return { saved: true };
     }
     if (operation === 'exportBackup') return { exported: true };
-    if (operation === 'loadAccountConfig') return { additionalAccounts: [] };
+    if (operation === 'loadAccountConfig') return structuredClone(accountConfig);
+    if (operation === 'saveAccountConfig') { accountConfig = structuredClone(payload.config); return { saved: true }; }
+    if (operation === 'loadSyncState') return structuredClone(syncState);
+    if (operation === 'saveSyncState') { syncState = structuredClone(payload.state); return { saved: true }; }
     if (operation === 'github' && payload.action === 'getConfig') return { configured: false };
     throw new Error(`Unerwartete Native-Operation: ${operation}`);
   } };
@@ -52,7 +57,7 @@ function fixture() {
     assert.equal(ids.get('page-title').textContent, label);
     assert.doesNotMatch(view.textContent, /Bereich konnte nicht geöffnet werden/);
   }
-  return { app, ids, view, calls, navigate, set failSave(value) { failSave = value; }, get disk() { return structuredClone(disk); }, close() { globalThis.document = previous.document; globalThis.cashCountNative = previous.bridge; } };
+  return { app, ids, view, calls, navigate, set failSave(value) { failSave = value; }, get disk() { return structuredClone(disk); }, get beforeImport() { return structuredClone(beforeImport); }, close() { globalThis.document = previous.document; globalThis.cashCountNative = previous.bridge; } };
 }
 function requireButton(root, label) { const result = button(root, label); assert.ok(result, `Schaltfläche ${label}`); return result; }
 function requireField(root, label) { const result = field(root, label); assert.ok(result, `Feld ${label}`); return result; }
@@ -60,12 +65,18 @@ async function click(root, label) { await requireButton(root, label).fire('click
 
 test('real six-screen journey through native mock retains mobile ledger and IDs', async () => {
   const f = fixture();
+  const sourceValues = structuredClone(mobile);
   try {
     await settle();
     assert.deepEqual(f.app.store.getData().ledger.accounts, []);
     assert.match(f.view.textContent, /Noch keine Desktop-Daten/);
+    assert.ok(f.calls.some(call => call.operation === 'loadAccountConfig' && call.payload === null));
     assert.equal(f.calls.filter(call => call.operation === 'saveState').length, 0);
     await click(f.view, 'Backup importieren');
+    const replacements = f.calls.filter(call => call.operation === 'replaceState');
+    assert.equal(replacements.length, 1);
+    assert.deepEqual(Object.keys(replacements[0].payload), ['data']);
+    assert.deepEqual(f.beforeImport, null);
     assert.deepEqual(f.app.store.getData().ledger, parseLegacyBackup(mobile).ledger);
     const originalLedger = structuredClone(f.app.store.getData().ledger);
 
@@ -77,6 +88,22 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.equal(f.app.store.getData().budget.months[0].limitCents, 50000);
     assert.equal(f.app.store.getData().budget.months[0].categoryLimits[0].limitCents, 30000);
     assert.match(f.view.textContent, /140,00/);
+    requireField(f.view, 'Vorlagenname').value = 'Testmonat';
+    requireField(f.view, 'Gesamtlimit der Vorlage in Euro').value = '500,00';
+    requireField(f.view, 'Lebensmittel · Vorlagenlimit').value = '300,00';
+    await click(f.view, 'Vorlage anlegen');
+    assert.equal(f.app.store.getData().budget.templates.length, 1);
+    await click(f.view, 'Folgemonat →');
+    assert.match(f.view.textContent, /Ein neuer Monat übernimmt nichts automatisch/);
+    assert.equal(f.app.store.getData().budget.months.length, 1);
+    await click(f.view, 'Vorlage auf diesen Monat anwenden');
+    const nextMonth = f.app.store.getData().budget.months.find(row => row.month !== month);
+    assert.equal(nextMonth.limitCents, 50000);
+    const carry = find(f.view, 'select', node => node.attributes['aria-label'] === 'Übertragsregel');
+    assert.ok(carry); carry.value = 'positive';
+    await click(f.view, 'Übertragsregel speichern');
+    assert.equal(f.app.store.getData().budget.carryovers[0].mode, 'positive');
+    assert.match(f.view.textContent, /640,00/);
 
     await f.navigate('Ziele');
     requireField(f.view, 'Name').value = 'Jahresversicherung';
@@ -127,12 +154,18 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     await click(f.view, 'Umschläge aktivieren');
     assert.deepEqual(f.app.store.getData().envelopes.settings.fundingAccountIds, [IDs.account]);
     requireField(f.view, 'Neuer Umschlag').value = 'Lebensmittel';
+    requireField(f.view, 'Zielbezug (optional)').value = f.app.store.getData().goals[0].id;
     await click(f.view, 'Umschlag anlegen');
+    assert.equal(f.app.store.getData().envelopes.buckets[0].goalId, f.app.store.getData().goals[0].id);
     requireField(f.view, 'Umschlag').value = f.app.store.getData().envelopes.buckets[0].id;
     requireField(f.view, 'Eurobetrag').value = '60,00';
     await requireField(f.view, 'Eurobetrag').fire('input');
     await click(f.view, 'Jetzt zuweisen');
     assert.equal(f.app.store.getData().envelopes.allocations[0].amountCents, 6000);
+    assert.match(f.view.textContent, /Noch unzugewiesen[\s\S]*630,00/);
+    await f.navigate('Ziele');
+    assert.match(f.view.textContent, /Durch Umschlag für dieses Ziel nachgewiesen[\s\S]*60,00/);
+    assert.match(f.view.textContent, /Virtuell zugewiesen[\s\S]*50,00/);
 
     await f.navigate('Erstattungen');
     const refundForm = find(f.view, 'form', () => true); assert.ok(refundForm);
@@ -149,6 +182,8 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     await click(f.view, 'Desktop-Backup als JSON exportieren');
     const exported = f.calls.find(call => call.operation === 'exportBackup');
     assert.deepEqual(exported.payload.data.ledger, originalLedger);
+    assert.deepEqual(mobile, sourceValues);
+    assert.doesNotMatch(JSON.stringify({ disk: f.disk, exported: exported.payload }), /"(?:token|password|secret|authorization)"\s*:/i);
     await f.app.reload(); await settle();
     assert.deepEqual(f.app.store.getData(), f.disk);
     assert.deepEqual(f.app.store.getData().ledger, originalLedger);

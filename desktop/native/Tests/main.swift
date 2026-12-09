@@ -105,12 +105,32 @@ try store.saveAccountConfig(config)
 check(try (store.loadAccountConfig()["additionalAccounts"] as? [Any])?.count == 1, "Konto-Config Rundlauf")
 check(((try FileManager.default.attributesOfItem(atPath: store.configURL.path)[.posixPermissions]) as? NSNumber)?.intValue == 0o600, "Konto-Config 0600")
 rejects("doppelte Konto-ID") { try store.saveAccountConfig(["additionalAccounts": [["id": "x", "name": "A", "startBalanceCents": 1], ["id": "x", "name": "B", "startBalanceCents": 2]]]) }
-let checkpoint: [String: Any] = ["ledgerSha": NSNull(), "budgetSha": NSNull(), "ledgerHash": "hash-a", "budgetHash": "hash-b", "budgetRevision": 0]
+let checkpoint: [String: Any] = ["version": 1, "ledgerSha": NSNull(), "budgetSha": NSNull(), "ledgerHash": "hash-a", "budgetHash": "hash-b", "budgetRevision": 0]
 check(try store.loadSyncState(repo: "owner/repo") == nil, "fehlender Checkpoint null")
 try store.saveSyncState(checkpoint, repo: "owner/repo")
 check(try store.loadSyncState(repo: "owner/repo")?["ledgerHash"] as? String == "hash-a", "Checkpoint Rundlauf")
+check(try store.loadSyncState(repo: "owner/repo")?["version"] as? Int == 1, "Core-Checkpoint-Version 1 nach Neustart")
+let persistedCheckpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: store.syncURL)) as! [String: Any]
+check(persistedCheckpoint["version"] as? Int == 1 && persistedCheckpoint["repo"] as? String == "owner/repo", "Version und Repository privat persistiert")
 check(((try FileManager.default.attributesOfItem(atPath: store.syncURL.path)[.posixPermissions]) as? NSNumber)?.intValue == 0o600, "Checkpoint 0600")
 check(try store.loadSyncState(repo: "other/repo") == nil, "fremdes Repository kein Checkpoint")
+var oldCheckpoint = checkpoint
+oldCheckpoint.removeValue(forKey: "version")
+try NativeStore.atomicWrite(JSONSerialization.data(withJSONObject: oldCheckpoint.merging(["repo": "owner/repo"]) { _, new in new }), to: store.syncURL)
+check(try store.loadSyncState(repo: "owner/repo")?["version"] as? Int == 1, "Altmetadaten ohne Version als v1 gelesen")
+try store.saveSyncState(oldCheckpoint, repo: "owner/repo")
+check((try JSONSerialization.jsonObject(with: Data(contentsOf: store.syncURL)) as! [String: Any])["version"] as? Int == 1, "neue Writes enthalten v1 auch bei altem Eingang")
+var wrongCheckpoint = checkpoint
+wrongCheckpoint["version"] = 2
+rejects("fremde Checkpoint-Version abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
+try NativeStore.atomicWrite(JSONSerialization.data(withJSONObject: wrongCheckpoint.merging(["repo": "owner/repo"]) { _, new in new }), to: store.syncURL)
+rejects("persistierte fremde Version beim Lesen abgewiesen") { _ = try store.loadSyncState(repo: "owner/repo") }
+try store.saveSyncState(checkpoint, repo: "owner/repo")
+wrongCheckpoint["version"] = true
+rejects("boolesche Checkpoint-Version abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
+wrongCheckpoint = checkpoint
+wrongCheckpoint["unexpected"] = "value"
+rejects("unbekannter Checkpoint-Key abgewiesen") { try store.saveSyncState(wrongCheckpoint, repo: "owner/repo") }
 var pending = checkpoint
 pending["pendingBudget"] = true
 try store.saveSyncState(pending, repo: "owner/repo")

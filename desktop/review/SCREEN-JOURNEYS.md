@@ -1,19 +1,41 @@
-# Headless Screen Journeys
+# Headless Screen-Abnahme · 09.12.2026
 
-## Ausgangssnapshot, 09.12.2026
+## Vertrags- und Quellstand
 
-Vor Beginn der neuen Abnahme: `desktop/` ist im Git-Status untracked; keine fremden Dateien werden verändert. UI-Prüfsummen (SHA-1): `main a10a7453`, `budgets e2e4495b`, `goals b89ec337`, `planning 55c8c43b`, `envelopes bb6f948a`, `refunds 869bb6fb`, `settings cb72de36`. Die sechs Module existieren; T9/Main-UI und T8/Mac-Host sind parallel in Bearbeitung.
+Maßgeblich sind `desktop/CONTRACT.md` (Desktop-Root `budgetDesktopVersion: 1`), `desktop/UI-CONTRACT.md`, `desktop/native/BRIDGE.md` (Bridge v1) und die elf Abnahmekriterien aus `docs/budget-planung-2026-12-09/12-ENTSCHEIDUNG.md`. Laufzeit: Node `v26.11.0`, npm `11.20.0`. Die Prüfungen verwenden nur künstliche Finanzwerte, den minimalen Test-DOM und eine Native-Bridge als Mock. Keine GUI, Profile, Schlüssel, Tokens oder Live-Daten wurden benutzt.
 
-Die Abnahme benutzt ausschließlich künstliche Konten, Kategorien und Buchungen, einen minimalen Test-DOM und eine gemockte Native-Bridge. Sie öffnet keine GUI und liest keine privaten Daten. Testdatei: `desktop/tests/acceptance/all-screens.test.mjs`.
+Quell-Snapshot als SHA-256 (gekürzt auf zwölf Hex-Zeichen, Stand der Prüfläufe):
 
-## Bedienkette und Grenzen
+| Datei | SHA-256-Anfang |
+| --- | --- |
+| `ui/main.mjs` | `740f4140fa2e` |
+| `ui/budgets-ui.mjs` | `b2e2f2f9f8d0` |
+| `ui/goals-ui.mjs` | `05b0c307c3a4` |
+| `ui/planning-ui.mjs` | `48b84d3c489e` |
+| `ui/envelopes-ui.mjs` | `05e4d89b267f` |
+| `ui/refunds-ui.mjs` | `ba94aad3ee6c` |
+| `ui/settings-ui.mjs` | `062ab47b8a8cb` |
+| `core/model.mjs` | `818538836f9c` |
+| `core/funding.mjs` | `bcc2adc5d697` |
+| `core/sync.mjs` | `042f9c99c03d` |
+| `native/BRIDGE.md` | `617b791254d8` |
+| `tests/acceptance/all-screens.test.mjs` | `7ea57b7b8d28` |
+| `tests/acceptance/test-dom.mjs` | `7b2dff6b02d5` |
 
-Die Prüfung startet mit leerem Desktop-Root, importiert ein bewusst gewähltes Ledger-v2-Backup und bedient alle sechs Bereiche über die Shell-Navigation. Danach prüft sie Monats- und Kategorielimit, Ziel mit virtueller Zuweisung, Planposten und Ist-Abgleich, 30/90-Tage-Prognose mit Szenario-Rücksetzung, gedeckten Umschlag und explizite Erstattung. Sie vergleicht Ledger und IDs nach allen Planaktionen mit dem importierten Original. Ein gesonderter Pfad prüft fehlgeschlagenes Speichern, ungültige Formulare und Backup-Export/Reload.
+## Echte DOM-Bedienkette
 
-Die Native-Bridge ist ein Mock. Damit sind echte macOS-Dateidialoge, Authentifizierung, GitHub-Transport und WebKit-Verhalten außerhalb dieser Prüfung; dafür sind Host- und Core-Tests zuständig.
+`all-screens.test.mjs` startet mit leerem Desktop-Root, lädt `loadAccountConfig(null)` und importiert bewusst ein synthetisches mobiles Ledger-v2-Backup. Die Shell ruft `replaceState({data})` mit nativer Vorsicherung des vorherigen Roots auf. Gewöhnliche Edits laufen über `saveState`; Export und Reload prüfen den bestätigten Snapshot. Der Mock unterstützt auch `saveAccountConfig`, `loadSyncState(null)` und `saveSyncState({state})` für das Bridge-v1-Protokoll. Die Checkpoint-Datei gehört zum Repository und führt `pendingBudget` als Boolean; ein Core-`version`-Feld wird nicht nativ gespeichert. Die eigentliche Sync-Wiederaufnahme prüft die gesonderte Acceptance-Suite.
 
-## Prüfergebnis
+Die sechs Screens werden über Navigation bedient. Die Kette prüft Gesamt- und Kategorielimit samt Ist/Rest (1–3), explizit angelegte Vorlage, neuen Monat ohne stillen Plan und bewusste Übernahme (4), Ziel mit rein virtueller 50-€-Zuweisung (5), Planposten und Ist-Abgleich (6), 30/90-Tage-Prognose (7), positiven Übertrag aus 140 € Vormonatsrest in den Folgemonat (8), nur temporäres Szenario (9), aus echtem Istbestand gedeckten 60-€-Umschlag mit ausdrücklichem Zielbezug (10) und Teil-Erstattung (11). Der Prognose-Gesamtwert beträgt 677,50 € vor dem Abgleich und 690,00 € danach. Die 50-€-Planrate erzeugt keine reale Reserve: Nach 60 € Umschlagzuweisung sind bei 690 € Istbestand noch 630 € unzugewiesen; die Zielansicht zeigt die 60 € als nachgewiesene Deckung getrennt von der virtuellen Zuweisung.
 
-- `node --test desktop/tests/acceptance/all-screens.test.mjs`: 2/2 bestanden. Die Bedienkette erreicht alle sechs Screens und bestätigt die exakt erwarteten Prognosewerte 677,50 € vor und 690,00 € nach dem Ist-Abgleich; 30 und 90 Tage sind bedient. Der Zielbetrag von 50,00 € ist eine virtuelle Zuweisung und verändert den Ledger nicht.
-- `npm test --prefix desktop`: 132/132 bestanden.
-- `node --test desktop/tests/acceptance/*.test.mjs`: 15/16 bestanden. Der einzige verbleibende rote Fall gehört zu `desktop/tests/acceptance/sync-compatibility.test.mjs:78` (T7). Reproduktion: Testdatei direkt mit `node --test desktop/tests/acceptance/sync-compatibility.test.mjs` starten; `empty first Mac start explicitly pulls existing mobile v2` erwartet bei `c.push(empty, inspection.checkpoint, { confirmed: true })` den Status `synced`, erhält `invalid`. Der aktuelle Sync-Core weist das Veröffentlichen eines leeren Roots ab. T7/CHEF sollte Vertrag und Testerwartung abgleichen; ich habe weder Test noch Core in fremder Zuständigkeit geändert.
+Das importierte Ledger mit IDs, Buchungen und Quellwerten bleibt nach allen Aktionen und nach dem Reload gleich. Keine Geheimfeldnamen erscheinen im gespeicherten oder exportierten Root. Ungültige Formulare und ein synthetischer nativer Speicherfehler lassen den letzten bestätigten Root unverändert.
+
+## Ergebnis und Grenzen
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| `node --test desktop/tests/acceptance/all-screens.test.mjs` | 2/2 bestanden |
+| `node --test desktop/tests/acceptance/*.test.mjs` | 27/27 bestanden |
+| `npm test --prefix desktop` | 189/189 bestanden |
+
+Beide vollständigen Läufe wurden nach der letzten Teständerung erneut grün ausgeführt. Die vollständige Suite prüft unter anderem die synthetische `pendingBudget`-Wiederaufnahme über nativen Save/Load, Sync-Konflikte und die getrennte Budgetdatei. Reale macOS-Dateidialoge, WebKit und persönlicher GitHub-Abgleich sind damit nicht abgenommen. In dieser Screen-Abnahme blieb kein reproduzierbarer Produktfehler offen.
