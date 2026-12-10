@@ -17,6 +17,7 @@
 - [x] Regulärer Mac-Build mit Ressourcenmanifest und strenger Codesign-Prüfung.
 - [x] Deterministisches Quellpaket sowie unveränderlicher App-/iOS-[Freeze](../build/releases/20261210-matrix-v4/SHA256-MANIFEST.json) auf gleichem Quellstand.
 - [x] Browser-Bedienläufe mit synthetischen Daten und simulierter Position.
+- [x] **Live-PWA geprüft (10.12.2026, 13:25 Uhr):** `https://globus69.github.io/CashCount/` liefert HTTP 200 (HTTPS erzwungen, HSTS), `last-modified` 10.12.2026 11:24:37 GMT aus dem Pages-Run `48535038983` (success, 24 s; Deployment-Record `github-pages`, SHA `f5992367`). Alle **18/18** Dateien aus `src/` sind online **bytegleich** (SHA-256, 0 Abweichungen, 0 HTTP-Fehler), die Cache-Version ist lokal wie online `cashcount-v14`, alle **16/16** App-Shell-Einträge liefern HTTP 200, ein unbekannter Pfad liefert HTTP 404 (kein SPA-Fallback). Manifest: „CashCount — Kassenbuch“, `start_url` `./index.html`, `display` standalone, 3 Icons, Theme `#0f766e`; Apple-Metadaten und Service-Worker-Registrierung vorhanden. Der ausgelieferte Inhalt ist unverändert gegenüber dem vorherigen Deployment, weil `src/` zwischen beiden Deployments bytegleich ist.
 
 ## Persönliche und externe Gates
 
@@ -24,6 +25,6 @@
 - [ ] **PERS-02 / SYNC-01 / SYNC-02:** Mac/iPhone, beide Dateien, identische Kategorien und referenzierte Buchungen, Konfliktwahl/-abbruch, Repository-Wechsel, Teilabschluss/Retry.
 - [ ] **PERS-03:** echter iPhone-Standort, Freigabe/Ablehnung, zweiter Besuch, leeres Betragsfeld, rote Notiz.
 - [ ] **FREIGABE-01:** persönliche Gesamtentscheidung nach [SELBSTTEST](../SELBSTTEST.md).
-- [ ] **DEPLOY-01:** iOS-Update nach bewusster Freigabe veröffentlichen. Die bestehende Live-Seite wurde hier nicht aktualisiert.
+- [ ] **DEPLOY-01:** iOS-Update nach bewusster Freigabe veröffentlichen. Push und Pages-Deploy sind technisch durch (10.12.2026); da `src/` unverändert ist, wurde kein neuer iOS-Stand veröffentlicht.
 
 Lokale Ad-hoc-Signatur, keine Apple-Notarisierung. Synthetische Prüfungen ersetzen weder native Dateidialoge noch echten GPS-/Zwei-Geräte-Betrieb.
