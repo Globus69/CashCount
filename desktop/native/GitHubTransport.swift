@@ -142,8 +142,16 @@ final class GitHubTransport {
             case .success(let (status, body, response)):
                 if status == 404 { completion(.success(["missing": true])); return }
                 guard status == 200 else { completion(.failure(self.statusError(status, response))); return }
-                guard let sha = body["sha"] as? String, Self.validSHA(sha),
-                      body["encoding"] as? String == "base64", let encoded = body["content"] as? String,
+                guard let sha = body["sha"] as? String, Self.validSHA(sha) else {
+                    completion(.failure(GitHubTransportError("GITHUB_FORMAT", "GitHub-Datei ist ungültig"))); return
+                }
+                // GitHub liefert Dateien groesser als 1 MB nicht base64-kodiert.
+                // Der Rohinhalt kommt aus derselben Contents-Adresse; JavaScript
+                // bestimmt weiterhin nur den Dateinamen, nie eine URL.
+                if body["encoding"] as? String != "base64" {
+                    self.readRaw(url: url, token: token, sha: sha, completion: completion); return
+                }
+                guard let encoded = body["content"] as? String,
                       let bytes = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
                       bytes.count <= 32 * 1024 * 1024, let content = String(data: bytes, encoding: .utf8) else {
                     completion(.failure(GitHubTransportError("GITHUB_FORMAT", "GitHub-Datei ist ungültig"))); return
@@ -151,6 +159,26 @@ final class GitHubTransport {
                 completion(.success(["sha": sha, "content": content]))
             }
         }
+    }
+    private func readRaw(url: URL, token: String, sha: String, completion: @escaping (Result<[String: Any], Error>) -> Void) {
+        var req = request(url, token: token, method: "GET")
+        req.setValue("application/vnd.github.raw", forHTTPHeaderField: "Accept")
+        session.dataTask(with: req) { data, response, error in
+            if error != nil {
+                completion(.failure(GitHubTransportError("GITHUB_NETWORK", "GitHub ist nicht erreichbar"))); return
+            }
+            guard let response = response as? HTTPURLResponse else {
+                completion(.failure(GitHubTransportError("GITHUB_NETWORK", "Keine GitHub-Antwort"))); return
+            }
+            guard response.url?.scheme == "https", response.url?.host == "api.github.com", response.url == req.url else {
+                completion(.failure(GitHubTransportError("GITHUB_NETWORK", "GitHub-Umleitung abgewiesen"))); return
+            }
+            guard response.statusCode == 200, let data = data, data.count <= 32 * 1024 * 1024,
+                  let content = String(data: data, encoding: .utf8) else {
+                completion(.failure(GitHubTransportError("GITHUB_FORMAT", "GitHub-Datei ist ungültig"))); return
+            }
+            completion(.success(["sha": sha, "content": content]))
+        }.resume()
     }
     private func verifyPrivateAndWrite(repo: String, generation requestedGeneration: Int, url: URL,
                                        file: String, content: String, sha: String?, token: String,

@@ -118,12 +118,17 @@
   }
   async function del(cat) {
     const kids = kidsOf(cat.id);
+    // Regeln ohne Kategorie wuerden das gemeinsame Ledger ungueltig machen
+    // und damit den Geraeteabgleich mit der Desktop-App blockieren.
+    const rules = (await DB.listRecurring()).filter((r) => r.categoryId === cat.id || kids.some((k) => k.id === r.categoryId));
+    const ruleNote = rules.length
+      ? `\n${rules.length} wiederkehrende Regel(n) dieser Kategorie werden mitgelöscht.`
+      : '';
     const msg = kids.length
-      ? `„${cat.name}" und ${kids.length} Unterkategorie(n) löschen?\nBuchungen bleiben erhalten, zeigen aber „Unbekannt".`
-      : `„${cat.name}" löschen?\nBuchungen bleiben erhalten, zeigen aber „Unbekannt".`;
+      ? `„${cat.name}" und ${kids.length} Unterkategorie(n) löschen?\nBuchungen bleiben erhalten, zeigen aber „Unbekannt".${ruleNote}`
+      : `„${cat.name}" löschen?\nBuchungen bleiben erhalten, zeigen aber „Unbekannt".${ruleNote}`;
     if (!window.confirm(msg)) return;
-    for (const k of kids) await DB.deleteCategory(k.id);
-    await DB.deleteCategory(cat.id);
+    await DB.deleteCategoryTree(cat.id);
     Sync.markDirty();
     await reload();
   }

@@ -164,6 +164,27 @@ function validateBudgetStructure(v) {
 function conflict(reason, localChanged, remoteChanged, files) {
   return { reason, localChanged, remoteChanged, files: copy(files), choices: ['useRemote', 'useLocal', 'cancel'] };
 }
+// Ursache statt Genericum: der Pfad benennt nur Schema und Index, keine Nutzdaten.
+const REMOTE_HINTS = {
+  REFERENCE: 'Verweis auf einen nicht vorhandenen Eintrag',
+  DUPLICATE: 'doppelte ID im Bestand',
+  UNKNOWN_FIELD: 'unbekanntes Feld',
+  DATE: 'ungültiges Datum', MONTH: 'ungültiger Monat', DATE_RANGE: 'ungültiger Zeitraum',
+  CENTS: 'ungültiger Betrag', CENTS_OVERFLOW: 'Betrag zu groß',
+  ID: 'ungültige ID', NAME: 'ungültiger Name', ENUM: 'ungültiger Wert',
+  INTEGER: 'ungültiger Zahlenwert', BOOLEAN: 'ungültiger Wahrheitswert',
+  ARRAY: 'unerwartete Liste', OBJECT: 'unerwarteter Datensatz',
+  CATEGORY_CYCLE: 'zyklische Kategoriehierarchie', JSON: 'ungültiger JSON-Wert',
+};
+const invalidRemote = (error) => ({
+  status: 'invalid',
+  error: {
+    code: 'SYNC_FORMAT',
+    message: 'Remote-Daten sind ungültig' + (error?.code && REMOTE_HINTS[error.code]
+      ? ': ' + REMOTE_HINTS[error.code] + (error.path ? ' (' + error.path + ')' : '')
+      : ''),
+  },
+});
 async function remoteState(transport) {
   const [ledgerRead, budgetRead] = await Promise.all([transport.readFile(LEDGER_FILE), transport.readFile(BUDGET_FILE)]);
   const ledgerFile = ledgerRead?.missing ? null : ledgerRead;
@@ -220,14 +241,14 @@ export function createSyncClient(transport) {
     let remote;
     try { remote = await remoteState(transport); }
     catch (error) {
-      if (error.code === 'SYNC_FORMAT' || error instanceof SyntaxError || error.name === 'ModelValidationError') return { status: 'invalid', error: { code: 'SYNC_FORMAT', message: 'Remote-Daten sind ungültig' } };
+      if (error.code === 'SYNC_FORMAT' || error instanceof SyntaxError || error.name === 'ModelValidationError') return invalidRemote(error);
       throw error;
     }
     const base = checkpoint ? checkPoint(checkpoint) : remote.combinationError ? null : await baseCheckpoint(remote);
     if (remote.combinationError && base?.pendingBudget && (base.ledgerSha !== remote.files.ledgerSha || base.budgetSha !== remote.files.budgetSha || base.budgetRevision !== remote.budgetRevision))
       return { status: 'conflict', checkpoint: base, conflict: conflict('remoteChanged', true, true, remote.files) };
     if (remote.combinationError && !base?.pendingBudget)
-      return { status: 'invalid', error: { code: 'SYNC_FORMAT', message: 'Remote-Daten sind ungültig' } };
+      return invalidRemote(remote.combinationError);
     if (base?.pendingBudget && base.ledgerSha === remote.files.ledgerSha && base.budgetSha === remote.files.budgetSha && base.budgetRevision === remote.budgetRevision) {
       lastInspection = copy(remote.files);
       return { status: 'ready', remote: remote.data ?? null, checkpoint: base, remoteCheckpoint: base, pendingBudget: true, localChanged: true, remoteChanged: false, importReport: remote.importReport };
@@ -268,7 +289,7 @@ export function createSyncClient(transport) {
     let remote;
     try { remote = await remoteState(transport); }
     catch (error) {
-      if (error.code === 'SYNC_FORMAT' || error instanceof SyntaxError || error.name === 'ModelValidationError') return { status: 'invalid', error: { code: 'SYNC_FORMAT', message: 'Remote-Daten sind ungültig' }, checkpoint };
+      if (error.code === 'SYNC_FORMAT' || error instanceof SyntaxError || error.name === 'ModelValidationError') return { ...invalidRemote(error), checkpoint };
       throw error;
     }
     if (emptyLedger(local.ledger) && remote.rawLedger && !emptyLedger(remote.rawLedger))
@@ -295,7 +316,7 @@ export function createSyncClient(transport) {
         return { status: 'partial', checkpoint, error: { code: error.code ?? 'SYNC_WRITE', message: 'Budget-Sync unbestätigt; Remote erneut prüfen' } };
       }
     }
-    if (remote.combinationError) return { status: 'invalid', error: { code: 'SYNC_FORMAT', message: 'Remote-Daten sind ungültig' }, checkpoint };
+    if (remote.combinationError) return { ...invalidRemote(remote.combinationError), checkpoint };
     const delta = await changes(local, remote, checkpoint);
     const selectedRemote = expectedRemote ?? checkpoint.selectedRemote;
     const explicitLocal = resolution === 'useLocal' && plain(selectedRemote) &&

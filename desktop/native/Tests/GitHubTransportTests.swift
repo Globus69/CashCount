@@ -9,6 +9,7 @@ final class FakeGitHubProtocol: URLProtocol {
     static var requests: [URLRequest] = []
     static var metadataStatus: Int?
     static var metadataBody: [String: Any]?
+    static var rawBody: Data?
     static var pauseNextMetadata = false
     static let metadataEntered = DispatchSemaphore(value: 0)
     static let releaseMetadata = DispatchSemaphore(value: 0)
@@ -31,6 +32,14 @@ final class FakeGitHubProtocol: URLProtocol {
         } else { Self.lastBody = nil }
         if Self.outage {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        if request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.raw", let raw = Self.rawBody {
+            let rawResponse = HTTPURLResponse(url: request.url!, statusCode: Self.responseStatus, httpVersion: nil,
+                                              headerFields: ["Content-Type": "text/plain; charset=utf-8"])!
+            client?.urlProtocol(self, didReceive: rawResponse, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: raw)
+            client?.urlProtocolDidFinishLoading(self)
             return
         }
         let isMetadata = request.url?.path == "/repos/owner/repo" && request.httpMethod == "GET"
@@ -112,6 +121,19 @@ let read = try call("read", first).get()
 check(read["sha"] as? String == oldSHA && read["content"] as? String == "{\"synthetic\":true}", "200 Base64 gelesen")
 check(FakeGitHubProtocol.lastRequest?.url?.absoluteString == "https://api.github.com/repos/owner/repo/contents/cashcount-data.json", "feste HTTPS-Origin")
 check(FakeGitHubProtocol.lastRequest?.value(forHTTPHeaderField: "Authorization") == "Bearer \(token)", "Token nur im HTTP-Header")
+// Dateien groesser als 1 MB liefert GitHub ohne base64-Kodierung. Der Host liest
+// den Rohinhalt ueber dieselbe Contents-Adresse (anderer Accept-Header).
+FakeGitHubProtocol.responseStatus = 200
+FakeGitHubProtocol.responseBody = ["sha": oldSHA, "encoding": "none", "content": ""]
+FakeGitHubProtocol.rawBody = Data("{\"synthetic\":true}".utf8)
+let rawRead = try call("read", first).get()
+check(rawRead["sha"] as? String == oldSHA && rawRead["content"] as? String == "{\"synthetic\":true}",
+      "Rohinhalt ohne base64 gelesen")
+let rawRequests = FakeGitHubProtocol.requests.filter { $0.value(forHTTPHeaderField: "Accept") == "application/vnd.github.raw" }
+check(rawRequests.count == 1 &&
+      rawRequests[0].url?.absoluteString == "https://api.github.com/repos/owner/repo/contents/cashcount-data.json",
+      "Rohinhalt ueber dieselbe Contents-Adresse")
+FakeGitHubProtocol.rawBody = nil
 FakeGitHubProtocol.responseStatus = 404
 check(try call("read", first).get()["missing"] as? Bool == true, "404 Datei fehlt")
 for (status, header, expected) in [(401, [:], "GITHUB_AUTH"), (403, [:], "GITHUB_FORBIDDEN"), (403, ["X-RateLimit-Remaining": "0"], "GITHUB_RATE_LIMIT"), (429, [:], "GITHUB_RATE_LIMIT")] {

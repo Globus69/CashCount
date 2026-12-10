@@ -1008,14 +1008,18 @@
   }
   async function deleteCat() {
     const id = state.cat.id; if (!id) return;
-    // Untergeordnete Kategorien mitlöschen.
-    const kids = state.categories.filter((c) => c.parentId === id);
-    for (const k of kids) await DB.deleteCategory(k.id);
-    await DB.deleteCategory(id);
+    // Untergeordnete Kategorien und die darauf zeigenden wiederkehrenden
+    // Regeln werden mitgelöscht (DB.deleteCategoryTree): eine Regel ohne
+    // Kategorie macht das gemeinsame Ledger ungültig und blockiert damit den
+    // Geräteabgleich mit der Desktop-App.
+    const removed = await DB.deleteCategoryTree(id);
     state.categories = await DB.listCategories();
+    state.recurring = await DB.listRecurring();
     Sync.markDirty();
     closeCat(); renderCapture(); renderHistory(); renderMore(); populateFilterCats();
-    toast('Kategorie gelöscht');
+    toast(removed.removedRules
+      ? `Kategorie gelöscht · ${removed.removedRules} wiederkehrende Regel(n) mitgelöscht`
+      : 'Kategorie gelöscht');
   }
 
   // ---------- Wiederkehrend-CRUD ----------

@@ -18,6 +18,8 @@ const Sync = (() => {
   };
   const INTERVAL_MS = 5 * 60 * 1000;  // automatischer Abgleich
   const DEBOUNCE_MS = 8 * 1000;       // Push kurz nach einer Änderung
+  // Die sechs Abschnitte des Ledger-v2-Formats (siehe Desktop/SYNC.md).
+  const LEDGER_SECTIONS = ['settings', 'accounts', 'categories', 'transactions', 'transfers', 'recurring'];
 
   let _config = null;   // CONFIG (für importAll/ensureSeed)
   let _hooks = {};      // { afterPull, onStatus }
@@ -66,10 +68,36 @@ const Sync = (() => {
     if (res.status === 401 || res.status === 403) throw new Error('Token ungültig oder ohne Zugriff');
     if (!res.ok) throw new Error('GitHub: HTTP ' + res.status);
     const body = await res.json();
+    if (body.encoding && body.encoding !== 'base64') {
+      // GitHub liefert Dateien groesser als 1 MB nicht base64-kodiert. Der
+      // Rohinhalt kommt aus derselben Contents-Adresse (anderer Accept-Header).
+      const raw = await fetch(apiUrl(), {
+        headers: Object.assign({}, headers(), { Accept: 'application/vnd.github.raw' }),
+        cache: 'no-store',
+      });
+      if (!raw.ok) throw new Error('GitHub: HTTP ' + raw.status);
+      return { data: JSON.parse(await raw.text()), sha: body.sha };
+    }
     return { data: JSON.parse(b64decode(body.content)), sha: body.sha };
   }
-  async function push(sha) {
+  // Kanonischer Vergleich: Objekt-Schluessel sortiert, Listen in ihrer Reihenfolge.
+  function stable(value) {
+    if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
+    if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+      .map((key) => JSON.stringify(key) + ':' + stable(value[key])).join(',') + '}';
+    return JSON.stringify(value === undefined ? null : value);
+  }
+  async function push(sha, remote) {
     const data = await DB.exportAll();
+    // Nur bei tatsaechlicher Aenderung schreiben: der Zeitstempel in
+    // meta.exportedAt wuerde sonst jede Datei veraendern und damit eine neue
+    // Git-SHA erzeugen. Die Desktop-App wertet eine geaenderte SHA als
+    // "Remote hat sich geaendert" und meldete dann faelschlich den Konflikt
+    // "beide geaendert", obwohl nur eine Seite geaendert hatte.
+    if (sha && remote && LEDGER_SECTIONS.every((key) => stable(data[key]) === stable(remote[key]))) {
+      set(LS.sha, sha);
+      return;
+    }
     const payload = {
       message: 'CashCount Sync ' + new Date().toISOString(),
       content: b64encode(JSON.stringify(data)),
@@ -103,7 +131,7 @@ const Sync = (() => {
       if (!remote) {
         await push(null); // erste Initialisierung des Repos
       } else if (remote.sha === get(LS.sha)) {
-        if (dirty) await push(remote.sha); // nur wir haben Neues
+        if (dirty) await push(remote.sha, remote.data); // nur wir haben Neues
       } else if (!dirty) {
         await pullImport(remote); // nur die Cloud hat Neues
       } else {
@@ -113,7 +141,7 @@ const Sync = (() => {
           'OK = Cloud-Stand übernehmen (lokale Änderungen verwerfen)\n' +
           'Abbrechen = weitere Auswahl (noch keine Daten ändern)');
         if (useRemote) await pullImport(remote);
-        else if (window.confirm('Lokalen Stand einschließlich aller Kategorien wirklich veröffentlichen und den Cloud-Stand ersetzen?\n\nOK = lokal veröffentlichen\nAbbrechen = Synchronisierung ohne Änderungen beenden')) await push(remote.sha);
+        else if (window.confirm('Lokalen Stand einschließlich aller Kategorien wirklich veröffentlichen und den Cloud-Stand ersetzen?\n\nOK = lokal veröffentlichen\nAbbrechen = Synchronisierung ohne Änderungen beenden')) await push(remote.sha, remote.data);
         else { status('Synchronisierung abgebrochen. Keine Daten geändert.', 'info'); return; }
       }
       const completedAt = new Date().toISOString();

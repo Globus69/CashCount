@@ -239,6 +239,21 @@ const DB = (() => {
     }
   }
 
+  // Löscht eine Kategorie mit ihren Unterkategorien UND den wiederkehrenden
+  // Regeln, die darauf zeigen. Eine Regel ohne Kategorie macht das gemeinsame
+  // Ledger ungültig: die Desktop-App weist dann den gesamten Bestand ab und
+  // der Geräteabgleich ist blockiert, bis die Regel auf dem iPhone weg ist.
+  // Buchungen bleiben erhalten (die Historie darf auf gelöschte Kategorien
+  // zeigen) und werden hier nicht angefasst.
+  async function deleteCategoryTree(id) {
+    const categories = await listCategories();
+    const removed = new Set([id, ...categories.filter((c) => c.parentId === id).map((c) => c.id)]);
+    const rules = (await listRecurring()).filter((r) => removed.has(r.categoryId));
+    for (const key of removed) await deleteCategory(key);
+    for (const rule of rules) await deleteRecurring(rule.id);
+    return { removedCategories: [...removed], removedRules: rules.length };
+  }
+
   // --- Export / Import (Backup) ---
   async function exportAll() {
     return {
@@ -315,7 +330,7 @@ const DB = (() => {
     uuid, open, close, ensureSeed,
     getSettings, setSettings,
     listAccounts, putAccount, deleteAccount,
-    listCategories, putCategory, deleteCategory,
+    listCategories, putCategory, deleteCategory, deleteCategoryTree,
     putTransaction, listTransactions, deleteTransaction,
     listTransfers, putTransfer, deleteTransfer,
     listRecurring, putRecurring, deleteRecurring,
