@@ -98,7 +98,7 @@ export function mount(container, ctx) {
     const root = el('div'); root.className = 'envelopes-screen'; root.style.fontSize = '1rem'; root.style.lineHeight = '1.5';
     const fields = new Map();
     const track = (key, control) => { if (control) fields.set(key, control); return control; };
-    append(root, el('h1', 'Gedecktes Umschlagbudget'), el('p', 'Virtuelle Zuweisungen aus bereits vorhandenem Geld. Kontostände und Buchungen bleiben unverändert.'));
+    append(root, el('h2', 'Gedecktes Umschlagbudget', 'screen-title'), el('p', 'Virtuelle Zuweisungen aus bereits vorhandenem Geld. Kontostände und Buchungen bleiben unverändert.'));
     const alert = el('p', error, 'form-error'); alert.setAttribute('role', 'alert'); root.appendChild(alert);
     const settings = data.envelopes.settings;
     const setup = section('Modus und Finanzierung');

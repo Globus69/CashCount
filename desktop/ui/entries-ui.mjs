@@ -52,7 +52,7 @@ export function mount(container, ctx) {
     const data = ctx.getData();
     const accounts = data.ledger.accounts.filter(row => !row.archived);
     const root = el('section', undefined, 'stack entry-screen');
-    root.append(el('h1', 'Buchung erfassen'), el('p', 'Ausgaben, Einnahmen und Umbuchungen direkt ins Kassenbuch eintragen.', 'muted'));
+    root.append(el('h2', 'Buchung erfassen', 'screen-title'), el('p', 'Ausgaben, Einnahmen und Umbuchungen direkt ins Kassenbuch eintragen.', 'muted'));
     if (error) { const node = el('p', error, 'error'); node.setAttribute('role', 'alert'); root.append(node); }
     if (!accounts.length) {
       const setup = el('section', undefined, 'panel stack');

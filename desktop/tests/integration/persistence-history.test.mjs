@@ -63,7 +63,7 @@ test('Altes Backup importiert nur den synthetischen Ledger und verlangt gültige
   const legacy = { meta: { app: 'CashCount', version: 2 }, ...ledger };
   const imported = parseLegacyBackup(JSON.stringify(legacy));
   assert.deepEqual(imported.ledger, ledger);
-  assert.deepEqual(imported.budget, { months: [], templates: [], carryovers: [] });
+  assert.deepEqual(imported.budget, { months: [], templates: [], carryovers: [], areas: [], allocations: [] });
   legacy.transactions[0].accountId = 'unbekannt';
   assert.throws(() => parseLegacyBackup(legacy), ModelValidationError);
 });

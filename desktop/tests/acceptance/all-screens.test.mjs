@@ -91,6 +91,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.equal(f.app.store.getData().budget.months[0].limitCents, 50000);
     assert.equal(f.app.store.getData().budget.months[0].categoryLimits[0].limitCents, 30000);
     assert.match(f.view.textContent, /140,00/);
+
     requireField(f.view, 'Vorlagenname').value = 'Testmonat';
     requireField(f.view, 'Gesamtlimit der Vorlage in Euro').value = '500,00';
     requireField(f.view, 'Lebensmittel · Vorlagenlimit').value = '300,00';
@@ -107,6 +108,40 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     await click(f.view, 'Übertragsregel speichern');
     assert.equal(f.app.store.getData().budget.carryovers[0].mode, 'positive');
     assert.match(f.view.textContent, /640,00/);
+
+    // Verteilung: reiner Plan, keine Buchung. Der Betrag „zur Verfügung“ stammt aus dem
+    // Budgetlimit des Monats und ist im Screen änderbar.
+    await f.navigate('Verteilung');
+    assert.match(f.view.textContent, /Verteilen Sie den Betrag/);
+    assert.match(f.view.textContent, /500,00/);
+    await click(f.view, 'Betrag ändern');
+    const limitField = requireField(f.view, 'Betrag zur Verfügung in Euro');
+    limitField.value = '500,00';
+    await limitField.fire('input');
+    await click(f.view, 'Betrag speichern');
+    assert.equal(f.app.store.getData().budget.months[0].limitCents, 50000);
+    await click(f.view, 'Standardbereiche anlegen');
+    assert.equal(f.app.store.getData().budget.areas.length, 5);
+    assert.deepEqual(f.app.store.getData().budget.allocations, []);
+    assert.equal(f.app.store.getData().ledger.transactions.length, 3);
+    assert.match(f.view.textContent, /Rücklagen/);
+    // Der Bereichszusatz steht screenreader-only im Text; der sichtbare Buttontext zaehlt.
+    const addPosten = descendants(f.view).find(node => node.tagName === 'button' && node.textContent.startsWith('Posten hinzufügen'));
+    assert.ok(addPosten, 'Bereich bietet „Posten hinzufügen“');
+    await addPosten.fire('click'); await settle();
+    const labelField = requireField(f.view, 'Bezeichnung');
+    labelField.value = 'Miete';
+    await labelField.fire('input');
+    const amountField = requireField(f.view, 'Betrag in Euro');
+    amountField.value = '450,00';
+    await amountField.fire('input');
+    await click(f.view, 'Posten anlegen');
+    assert.equal(f.app.store.getData().budget.allocations.length, 1);
+    assert.equal(f.app.store.getData().budget.allocations[0].amountCents, 45000);
+    assert.equal(f.app.store.getData().budget.allocations[0].priority, undefined);
+    assert.equal(f.app.store.getData().budget.allocations[0].costType, undefined);
+    assert.match(f.view.textContent, /450,00/);
+    assert.deepEqual(f.app.store.getData().ledger.transactions.map(row => row.amountCents), [26000, 10000, 5000]);
 
     await f.navigate('Ziele');
     requireField(f.view, 'Name').value = 'Jahresversicherung';

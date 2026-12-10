@@ -20,6 +20,47 @@ const htmlEl = (tag, text, className) => {
 
 export const chartColor = index => PALETTE[index % PALETTE.length];
 
+// Farben der Verteilungs-Bereiche: stabil nach der Bereichsart, nicht nach der Position.
+// Die Werte entsprechen den Bereichsart-Tokens des Entwurfs (--cc-area-*); jeder Wert
+// hat mindestens 3:1 Kontrast gegen die Flaeche (WCAG 1.4.11) und ist untereinander
+// unterscheidbar. Die Index-Farbe (PALETTE) bleibt der Default aller anderen Diagramme.
+export const AREA_KIND_CHART_COLORS = Object.freeze({
+  reserve: '#176c5c',   // Ruecklage
+  fixed: '#2c6faa',     // Fixkosten
+  recurring: '#8c4a82', // Wiederkehrend
+  variable: '#b35a14',  // Variabel
+  envelope: '#5b6f76',  // Umschlag
+  oneoff: '#9a2f63',    // Einmalig
+});
+
+/**
+ * Farbe einer Bereichsart. Die Zuordnung haengt nur an der Art, nie an der Reihenfolge:
+ * ein umbenannter oder einsortierter Bereich behaelt seine Farbe.
+ * Unbekannte Arten bekommen eine stabile Farbe aus der Palette.
+ */
+export function chartColorForKind(kind) {
+  const key = typeof kind === 'string' ? kind : '';
+  if (Object.hasOwn(AREA_KIND_CHART_COLORS, key)) return AREA_KIND_CHART_COLORS[key];
+  let hash = 0;
+  for (const ch of key) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  return PALETTE[hash % PALETTE.length];
+}
+
+/**
+ * Farbe je Eintrag aus einer optionalen Angabe: Funktion (Eintrag, Index) oder Farbliste.
+ * Ohne Angabe bleibt die Index-Farbe (PALETTE) erhalten.
+ */
+const resolveColor = (colors, item, index) => {
+  if (typeof colors === 'function') {
+    const value = colors(item, index);
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  } else if (Array.isArray(colors)) {
+    const value = colors[index];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return chartColor(index);
+};
+
 /** Builds an SVG donut chart with an accessible legend list. */
 export function buildDonutChart(segments, { title, totalLabel, formatValue, emptyText = 'Keine Ausgaben vorhanden.' } = {}) {
   const wrapper = htmlEl('div', undefined, 'chart-card');
@@ -265,7 +306,7 @@ const chartLegendItem = (color, text, dashed = false) => {
  * übergebenen (festen) Reihenfolge plus Segment „nicht verplant“.
  * areas = [{name, kind, plannedCents, actualCents|null, shareBp}]
  */
-export function buildDistributionBar(areas, { availableCents = 0, unallocatedCents, title, formatValue, emptyText = 'Noch nichts verteilt.' } = {}) {
+export function buildDistributionBar(areas, { availableCents = 0, unallocatedCents, title, formatValue, colors, emptyText = 'Noch nichts verteilt.' } = {}) {
   const fmt = fmtOf(formatValue);
   const wrapper = htmlEl('div', undefined, 'chart-card distribution-chart');
   if (title) wrapper.append(htmlEl('h3', title));
@@ -290,8 +331,10 @@ export function buildDistributionBar(areas, { availableCents = 0, unallocatedCen
   const height = pad.top + barH + 12;
 
   const parts = list.map((area, index) => ({
-    name: label(area?.name), kind: label(area?.kind), cents: planned[index], index,
+    name: label(area?.name), kind: label(area?.kind), cents: planned[index], index, area,
   })).filter(part => part.cents > 0);
+  // Farbe je Bereich: mit Angabe nach Bereichsart, sonst wie bisher nach der Position.
+  const colorOf = part => resolveColor(colors, part.area ?? part, part.index);
   const ariaParts = parts.map(p => `${p.name}: ${fmt(p.cents)} (${percentText(p.cents, basis)})`);
   if (freePositive > 0) ariaParts.push(`nicht verplant: ${fmt(freePositive)} (${percentText(freePositive, basis)})`);
   const overBy = free < 0 ? -free : 0;
@@ -321,7 +364,7 @@ export function buildDistributionBar(areas, { availableCents = 0, unallocatedCen
     x += w;
   };
   for (const part of parts) {
-    addSegment(part, chartColor(part.index), `${part.name}: ${fmt(part.cents)} (${percentText(part.cents, basis)})`);
+    addSegment(part, colorOf(part), `${part.name}: ${fmt(part.cents)} (${percentText(part.cents, basis)})`);
   }
   if (freePositive > 0) {
     addSegment({ name: 'nicht verplant', cents: freePositive }, DIST_UNALLOCATED_FILL,
@@ -337,7 +380,8 @@ export function buildDistributionBar(areas, { availableCents = 0, unallocatedCen
     const li = htmlEl('li', undefined, 'legend-row');
     const swatch = htmlEl('span', undefined, 'legend-swatch');
     swatch.setAttribute('data-color-index', String(part.index % PALETTE.length));
-    swatch.style.backgroundColor = chartColor(part.index);
+    if (part.area?.kind) swatch.setAttribute('data-color-kind', String(part.area.kind));
+    swatch.style.backgroundColor = colorOf(part);
     const kind = part.kind ? ` · ${part.kind}` : '';
     li.append(swatch, htmlEl('span', `${part.name}${kind}`, 'legend-name'),
       htmlEl('span', `${fmt(part.cents)} (${percentText(part.cents, basis)})`, 'legend-val'));
@@ -360,7 +404,7 @@ export function buildDistributionBar(areas, { availableCents = 0, unallocatedCen
  * Überstand mit Textbeschriftung, fehlender Ist-Beleg = gestrichelt + „kein Ist-Beleg“.
  * rows = [{name, plannedCents, actualCents|null}]
  */
-export function buildPlanActualBullets(rows, { title, formatValue, emptyText = 'Keine Bereiche vorhanden.' } = {}) {
+export function buildPlanActualBullets(rows, { title, formatValue, colors, emptyText = 'Keine Bereiche vorhanden.' } = {}) {
   const fmt = fmtOf(formatValue);
   const wrapper = htmlEl('div', undefined, 'chart-card plan-actual-chart');
   if (title) wrapper.append(htmlEl('h3', title));
@@ -387,7 +431,8 @@ export function buildPlanActualBullets(rows, { title, formatValue, emptyText = '
     const top = pad.top + index * rowH;
     const barY = top + 20;
     const barH = 14;
-    const color = chartColor(index);
+    // Farbe je Bereich: mit Angabe nach Bereichsart, sonst wie bisher nach der Position.
+    const color = resolveColor(colors, row, index);
     const over = hasActual && actual > plan ? actual - plan : 0;
 
     let status;
@@ -427,6 +472,22 @@ export function buildPlanActualBullets(rows, { title, formatValue, emptyText = '
   });
   svg.setAttribute('aria-label', `${title ?? 'Plan und Ist je Bereich'}: ${ariaRows.join('; ')}`);
   wrapper.append(svg);
+
+  // Lesbare Legende: je Bereich der geplante Betrag und sein Anteil an der Planung.
+  const plannedTotal = list.reduce((sum, row) => sum + posNum(row?.plannedCents), 0);
+  const areaLegend = htmlEl('ul', undefined, 'chart-legend plan-actual-legend');
+  list.forEach((row, index) => {
+    const planned = posNum(row?.plannedCents);
+    const li = htmlEl('li', undefined, 'legend-row plan-actual-legend-row');
+    const swatch = htmlEl('span', undefined, 'legend-swatch');
+    swatch.setAttribute('data-color-index', String(index % PALETTE.length));
+    if (row?.kind) swatch.setAttribute('data-color-kind', String(row.kind));
+    swatch.style.backgroundColor = resolveColor(colors, row, index);
+    li.append(swatch, htmlEl('span', label(row?.name), 'legend-name'),
+      htmlEl('span', `${fmt(planned)} (${percentText(planned, plannedTotal)})`, 'legend-val'));
+    areaLegend.append(li);
+  });
+  wrapper.append(areaLegend);
 
   const legend = htmlEl('div', undefined, 'chart-inline-legend');
   legend.append(chartLegendItem('#176c5c', 'Ist (Füllung)'), chartLegendItem(DIST_INK, 'Plan (Strich)'),

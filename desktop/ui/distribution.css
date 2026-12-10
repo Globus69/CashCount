@@ -1,0 +1,327 @@
+/* Verteilungs-Screen „Verteilung" (F17) — Stylesheet-Grundlage.
+   Quelle der Komponentenregeln: desktop/build/chef-round/matrix-ux/wireframe.template.html
+   Dunkelwerte: desktop/build/chef-round/matrix-ux/tools/dark-tokens.css
+   Kein Build-Schritt: alle Regeln stehen in dieser Datei (index.html: style-src 'self' ohne
+   'unsafe-inline' — keine per Skript erzeugten Style-Elemente, keine Inline-Style-Attribute).
+   Keine Import-Regeln, keine externen Ressourcen, keine erzwungenen Wichtig-Regeln
+   und keine Breiten in Prozent: die Segmentbreiten setzt der Screen per CSSOM
+   (element.style.flexGrow). */
+
+/* ===== 1. Token (--cc-*) — Hell ist Standard, Dunkel folgt dem System oder data-theme ===== */
+:root{
+  --cc-bg:#f4f7f6;--cc-surface:#fff;--cc-surface-2:#eef6f4;
+  --cc-ink:#142d37;--cc-ink-2:#526870;
+  --cc-line:#dce6e2;--cc-line-ui:#6b8480;
+  --cc-brand-900:#153a43;--cc-brand-800:#0e584b;--cc-brand-700:#176c5c;--cc-brand-100:#e5f7f0;--cc-on-brand:#fff;
+  --cc-nav-ink:#d9ebe9;--cc-nav-ink-2:#b5d5d3;--cc-nav-hover:#24535c;--cc-nav-on-bg:#e5f7f0;--cc-nav-on-ink:#153a43;
+  --cc-focus:#0b4a40;--cc-halo:#fff;
+  --cc-ok-fg:#235d3b;--cc-ok-bg:#dcf4e7;
+  --cc-warn-fg:#6e440c;--cc-warn-bg:#fff2dc;
+  --cc-over-fg:#8e3024;--cc-over-bg:#ffe9e4;--cc-over-line:#9b392c;
+  --cc-none-fg:#4a5f66;--cc-none-bg:#f1f4f4;
+  --cc-free-fg:#184d45;--cc-free-bg:#e4efec;
+  --cc-area-res:#176c5c;--cc-area-fix:#2c6faa;--cc-area-rec:#8c4a82;--cc-area-var:#b35a14;--cc-area-env:#5b6f76;--cc-area-one:#9a2f63;
+  --cc-pat:rgba(255,255,255,.55);--cc-hatch:rgba(82,104,112,.45);
+  --cc-prio-must-bg:#153a43;--cc-prio-must-fg:#fff;--cc-prio-should-bg:#2f6470;--cc-prio-should-fg:#fff;--cc-prio-could-bg:#c3dcd7;--cc-prio-could-fg:#142d37;
+  --cc-heat-0:#fff;--cc-heat-1:#e4f3ef;--cc-heat-2:#cbe8df;--cc-heat-3:#aedbcd;--cc-heat-4:#8ecabb;
+  --cc-s1:4px;--cc-s2:8px;--cc-s3:12px;--cc-s4:16px;--cc-s5:24px;--cc-s6:32px;
+  --cc-r-sm:8px;--cc-r-md:12px;--cc-r-lg:18px;
+  --cc-fs-sm:13px;--cc-fs-md:14px;--cc-fs-base:16px;--cc-fs-lg:18px;--cc-fs-xl:24px;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --cc-bg:#0f2228;--cc-surface:#16313a;--cc-surface-2:#1c3d47;
+  --cc-ink:#e8f1ef;--cc-ink-2:#a9c2c0;
+  --cc-line:#2a4a54;--cc-line-ui:#7fa19c;
+  --cc-brand-900:#0b1d22;--cc-brand-800:#0f5f4c;--cc-brand-700:#16775f;--cc-brand-100:#1c3d47;--cc-on-brand:#fff;
+  --cc-nav-ink:#d0e4e2;--cc-nav-ink-2:#a9c2c0;--cc-nav-hover:#1e434d;--cc-nav-on-bg:#e5f7f0;--cc-nav-on-ink:#0b1d22;
+  --cc-focus:#9be8d2;--cc-halo:#0f2228;
+  --cc-ok-fg:#a6e8bf;--cc-ok-bg:#17402c;
+  --cc-warn-fg:#f4cf8b;--cc-warn-bg:#4a3410;
+  --cc-over-fg:#ffbcae;--cc-over-bg:#4d1d17;--cc-over-line:#ff8f7d;
+  --cc-none-fg:#bdd0d3;--cc-none-bg:#243a40;
+  --cc-free-fg:#b4ebdd;--cc-free-bg:#1b4a45;
+  --cc-area-res:#4fbfa5;--cc-area-fix:#6aa8e0;--cc-area-rec:#c98fc2;--cc-area-var:#e39a52;--cc-area-env:#9fb5bc;--cc-area-one:#ee86ae;
+  --cc-pat:rgba(15,34,40,.6);--cc-hatch:rgba(169,194,192,.5);
+  --cc-prio-must-bg:#d9efe9;--cc-prio-must-fg:#0f2228;--cc-prio-should-bg:#78b3a6;--cc-prio-should-fg:#0f2228;--cc-prio-could-bg:#3a6b72;--cc-prio-could-fg:#fff;
+  --cc-heat-0:#16313a;--cc-heat-1:#1d4247;--cc-heat-2:#245358;--cc-heat-3:#2b645f;--cc-heat-4:#327567;
+}}
+:root[data-theme="dark"]{
+  --cc-bg:#0f2228;--cc-surface:#16313a;--cc-surface-2:#1c3d47;
+  --cc-ink:#e8f1ef;--cc-ink-2:#a9c2c0;
+  --cc-line:#2a4a54;--cc-line-ui:#7fa19c;
+  --cc-brand-900:#0b1d22;--cc-brand-800:#0f5f4c;--cc-brand-700:#16775f;--cc-brand-100:#1c3d47;--cc-on-brand:#fff;
+  --cc-nav-ink:#d0e4e2;--cc-nav-ink-2:#a9c2c0;--cc-nav-hover:#1e434d;--cc-nav-on-bg:#e5f7f0;--cc-nav-on-ink:#0b1d22;
+  --cc-focus:#9be8d2;--cc-halo:#0f2228;
+  --cc-ok-fg:#a6e8bf;--cc-ok-bg:#17402c;
+  --cc-warn-fg:#f4cf8b;--cc-warn-bg:#4a3410;
+  --cc-over-fg:#ffbcae;--cc-over-bg:#4d1d17;--cc-over-line:#ff8f7d;
+  --cc-none-fg:#bdd0d3;--cc-none-bg:#243a40;
+  --cc-free-fg:#b4ebdd;--cc-free-bg:#1b4a45;
+  --cc-area-res:#4fbfa5;--cc-area-fix:#6aa8e0;--cc-area-rec:#c98fc2;--cc-area-var:#e39a52;--cc-area-env:#9fb5bc;--cc-area-one:#ee86ae;
+  --cc-pat:rgba(15,34,40,.6);--cc-hatch:rgba(169,194,192,.5);
+  --cc-prio-must-bg:#d9efe9;--cc-prio-must-fg:#0f2228;--cc-prio-should-bg:#78b3a6;--cc-prio-should-fg:#0f2228;--cc-prio-could-bg:#3a6b72;--cc-prio-could-fg:#fff;
+  --cc-heat-0:#16313a;--cc-heat-1:#1d4247;--cc-heat-2:#245358;--cc-heat-3:#2b645f;--cc-heat-4:#327567;
+}
+
+/* ===== 2. Geltungsbereich =====
+   Der Screen nutzt die Bestandsklassen (button, input, .card, .notice, .muted, …).
+   Sie werden nur innerhalb des Verteilungs-Screens auf die Token umgestellt, damit
+   die bestehenden Screens (Budget, Ausgaben, Auswertungen, Ziele, Planung, Umschläge,
+   Erstattungen, Einstellungen, Erfassen) sichtbar unverändert bleiben. */
+:is(.vm-screen,.vm-panel,.vm-months){color:var(--cc-ink);font-size:var(--cc-fs-base);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) :is(.vm-screen,.vm-panel,.vm-months){color-scheme:dark}}
+:root[data-theme="dark"] :is(.vm-screen,.vm-panel,.vm-months){color-scheme:dark}
+
+/* Fokusring im Geltungsbereich: Ring + Halo, wie im Entwurf (B-03). */
+:is(.vm-screen,.vm-panel,.vm-months) :focus-visible{outline:3px solid var(--cc-focus);outline-offset:2px;box-shadow:0 0 0 2px var(--cc-halo)}
+
+:is(.vm-screen,.vm-panel,.vm-months) h2:not(.screen-title){font-size:20px;line-height:1.3;margin:0}
+:is(.vm-screen,.vm-panel,.vm-months) h3{font-size:17px;line-height:1.3;margin:0}
+:is(.vm-screen,.vm-panel,.vm-months) h4{font-size:17px;line-height:1.3;margin:0}
+:is(.vm-screen,.vm-panel,.vm-months) p{margin:0}
+:is(.vm-screen,.vm-panel,.vm-months) .muted{color:var(--cc-ink-2)}
+:is(.vm-screen,.vm-panel,.vm-months) button{background:var(--cc-surface);border:1px solid var(--cc-line-ui);color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) button:hover{background:var(--cc-surface-2)}
+:is(.vm-screen,.vm-panel,.vm-months) button.primary{background:var(--cc-brand-700);border-color:var(--cc-brand-700);color:var(--cc-on-brand)}
+:is(.vm-screen,.vm-panel,.vm-months) button.primary:hover{background:var(--cc-brand-800)}
+:is(.vm-screen,.vm-panel,.vm-months) button.danger{border-color:var(--cc-over-line);color:var(--cc-over-fg)}
+:is(.vm-screen,.vm-panel,.vm-months) button.small{min-height:36px;padding:5px 12px;font-size:14px}
+:is(.vm-screen,.vm-panel,.vm-months) button:disabled{opacity:.6;cursor:not-allowed}
+:is(.vm-screen,.vm-panel,.vm-months) input,:is(.vm-screen,.vm-panel,.vm-months) select,:is(.vm-screen,.vm-panel,.vm-months) textarea{background:var(--cc-surface);border:1px solid var(--cc-line-ui);color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) input[aria-invalid="true"],:is(.vm-screen,.vm-panel,.vm-months) select[aria-invalid="true"]{border:2px solid var(--cc-over-line);background:var(--cc-over-bg)}
+:is(.vm-screen,.vm-panel,.vm-months) label{color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) fieldset{border-color:var(--cc-line)}
+:is(.vm-screen,.vm-panel,.vm-months) legend{color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) .card,:is(.vm-screen,.vm-panel,.vm-months) .panel{background:var(--cc-surface);border-color:var(--cc-line);color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) .notice{background:var(--cc-free-bg);color:var(--cc-free-fg)}
+:is(.vm-screen,.vm-panel,.vm-months) .notice[data-kind="warn"]{background:var(--cc-warn-bg);color:var(--cc-warn-fg);border-color:var(--cc-warn-fg)}
+:is(.vm-screen,.vm-panel,.vm-months) .notice[data-kind="error"]{background:var(--cc-over-bg);color:var(--cc-over-fg);border-color:var(--cc-over-line)}
+:is(.vm-screen,.vm-panel,.vm-months) .notice[data-kind="success"]{background:var(--cc-ok-bg);color:var(--cc-ok-fg)}
+:is(.vm-screen,.vm-panel,.vm-months) .badge{background:var(--cc-surface-2);border-color:var(--cc-line-ui);color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) .badge-muted{background:var(--cc-none-bg);color:var(--cc-none-fg)}
+:is(.vm-screen,.vm-panel,.vm-months) .help-button{background:var(--cc-surface-2);border-color:var(--cc-line-ui);color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) .help-button[aria-expanded="true"]{background:var(--cc-brand-700);border-color:var(--cc-brand-700);color:var(--cc-on-brand)}
+:is(.vm-screen,.vm-panel,.vm-months) .help-box{background:var(--cc-surface-2);border-left-color:var(--cc-brand-700);color:var(--cc-ink)}
+:is(.vm-screen,.vm-panel,.vm-months) .form-error{color:var(--cc-over-fg)}
+:is(.vm-screen,.vm-panel,.vm-months) .state-card{background:var(--cc-surface);border-color:var(--cc-line);color:var(--cc-ink)}
+
+/* ===== 3. Screen, Reiter, Monatswahl, Kennzahlen ===== */
+.vm-screen{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--cc-s5);min-width:0;background:var(--cc-bg)}
+.vm-screen>*{min-width:0}
+.vm-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--cc-s5);padding-top:var(--cc-s5);min-width:0}
+.vm-panel>*{min-width:0}
+
+.vm-draftbar{min-width:0;display:flex;gap:16px;align-items:center;flex-wrap:wrap;border:2px dashed var(--cc-line-ui);border-radius:var(--cc-r-md);padding:10px 14px;margin-bottom:20px;font-size:14px}
+.vm-draftbar label{display:flex;gap:8px;align-items:center;font-weight:650}
+.vm-draftbar select{width:auto;min-height:36px;padding:4px 8px}
+
+.vm-monthnav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vm-monthnav strong{font-size:20px;min-width:9.5rem;text-align:center}
+
+.vm-tabs{display:flex;gap:4px;border-bottom:2px solid var(--cc-line-ui);flex-wrap:wrap}
+.vm-tab{border:2px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;background:transparent;padding:10px 18px;min-height:46px;margin-bottom:-2px}
+.vm-tab[aria-selected="true"]{background:var(--cc-surface);border-color:var(--cc-line-ui);border-bottom:2px solid var(--cc-surface);color:var(--cc-ink)}
+
+.vm-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:0}
+.vm-kpi{border:1px solid var(--cc-line);background:var(--cc-surface);border-radius:var(--cc-r-md);padding:14px 16px;display:grid;gap:4px;align-content:start;min-width:0}
+.vm-kpi dt{font-size:14px;font-weight:700;color:var(--cc-ink-2)}
+.vm-kpi dd{margin:0}
+.vm-kpi-value{font-size:24px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.2;overflow-wrap:anywhere}
+.vm-kpi-note{font-size:13px;color:var(--cc-ink-2)}
+.vm-kpi[data-state]{border-width:2px}
+.vm-kpi[data-state="free"]{background:var(--cc-free-bg);border-color:var(--cc-free-fg)}
+.vm-kpi[data-state="ok"]{background:var(--cc-ok-bg);border-color:var(--cc-ok-fg)}
+.vm-kpi[data-state="over"]{background:var(--cc-over-bg);border-color:var(--cc-over-line)}
+.vm-kpi[data-state="none"]{background:var(--cc-none-bg);border-color:var(--cc-line-ui);border-style:dashed}
+.vm-kpi[data-state="free"] :is(dt,dd,.vm-kpi-note){color:var(--cc-free-fg)}
+.vm-kpi[data-state="ok"] :is(dt,dd,.vm-kpi-note){color:var(--cc-ok-fg)}
+.vm-kpi[data-state="over"] :is(dt,dd,.vm-kpi-note){color:var(--cc-over-fg)}
+.vm-kpi[data-state="none"] :is(dt,dd,.vm-kpi-note){color:var(--cc-none-fg)}
+.vm-kpi-icon{font-weight:800;margin-right:6px}
+.vm-limit-form{display:grid;gap:8px}
+.vm-limit-form .row{gap:8px}
+.vm-limit-form input{max-width:11rem;text-align:right;font-variant-numeric:tabular-nums}
+
+/* ===== 4. Streifen (Bereichsart) und Legende =====
+   Farbe nach Art (--cc-area-*), nicht nach Index (B-05). Jede Bereichsart hat zusätzlich
+   ein eigenes Muster, damit die Farbe nie allein Bedeutung trägt. */
+.vm-strips{display:grid;gap:18px}
+.vm-strip-block{display:grid;gap:8px}
+.vm-strip-title{font-size:14px;font-weight:700;color:var(--cc-ink-2)}
+.vm-strip{position:relative;display:flex;gap:2px;height:44px;border-radius:8px}
+.vm-strip[data-size="slim"]{height:32px}
+.vm-seg{display:block;flex:1 1 0;min-width:4px;border-radius:4px;border:1px solid transparent}
+.vm-seg-res{background-color:var(--cc-area-res);background-image:repeating-linear-gradient(135deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-fix{background-color:var(--cc-area-fix);background-image:repeating-linear-gradient(60deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-rec{background-color:var(--cc-area-rec);background-image:radial-gradient(var(--cc-pat) 1.6px,transparent 2.2px);background-size:8px 8px}
+.vm-seg-var{background-color:var(--cc-area-var);background-image:repeating-linear-gradient(0deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-env{background-color:var(--cc-area-env);background-image:repeating-linear-gradient(90deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-one{background-color:var(--cc-area-one);background-image:repeating-linear-gradient(45deg,transparent 0 5px,var(--cc-pat) 5px 7px),repeating-linear-gradient(135deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-free{background-color:var(--cc-surface);border:2px dashed var(--cc-ink-2);background-image:repeating-linear-gradient(135deg,transparent 0 6px,var(--cc-hatch) 6px 7px)}
+.vm-seg-must{background-color:var(--cc-prio-must-bg);background-image:repeating-linear-gradient(135deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-should{background-color:var(--cc-prio-should-bg);background-image:repeating-linear-gradient(45deg,transparent 0 5px,var(--cc-pat) 5px 7px)}
+.vm-seg-could{background-color:var(--cc-prio-could-bg);border:2px solid var(--cc-ink-2)}
+.vm-seg-unset{background-color:var(--cc-surface-2);border:2px solid var(--cc-ink-2);background-image:radial-gradient(var(--cc-hatch) 1.6px,transparent 2.2px);background-size:8px 8px}
+.vm-strip-mark{position:absolute;top:-6px;bottom:-6px;width:0;border-left:4px solid var(--cc-over-line);box-shadow:0 0 0 2px var(--cc-surface)}
+.vm-legend{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px 24px}
+.vm-legend li{display:flex;align-items:center;gap:10px;font-size:14px;min-width:0}
+.vm-swatch{display:inline-block;width:24px;height:16px;border-radius:4px;flex:none}
+.vm-legend .name{flex:1;min-width:0;overflow-wrap:anywhere}
+.vm-legend .val{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
+.vm-legend .share{color:var(--cc-ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:3.6rem;text-align:right}
+
+/* ===== 5. Bereichsabschnitte und Postentabelle ===== */
+.vm-area{border:1px solid var(--cc-line);border-radius:var(--cc-r-lg);background:var(--cc-surface);overflow:hidden}
+.vm-area-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:center;padding:10px 14px 10px 8px;background:var(--cc-surface-2)}
+.vm-area-head h3{display:flex}
+.vm-disclosure{display:flex;align-items:center;gap:10px;border:0;background:transparent;text-align:left;width:100%;padding:6px 10px;font-size:17px;font-weight:750;min-height:44px;border-radius:10px;flex-wrap:wrap;color:var(--cc-ink)}
+.vm-disclosure:hover{background:transparent;text-decoration:underline}
+.vm-disclosure .chev{display:inline-block;width:1em;transition:transform .12s}
+.vm-disclosure[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.vm-add{justify-self:end;white-space:nowrap}
+.vm-area-sums{display:flex;gap:6px 18px;flex-wrap:wrap;margin:0;font-size:14px;grid-column:1 / -1;padding:0 10px}
+.vm-area-sums div{display:flex;gap:6px}
+.vm-area-sums dt{color:var(--cc-ink-2)}
+.vm-area-sums dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums}
+.vm-area-body{padding:6px 14px 14px;container:vmarea / inline-size}
+
+.vm-scroll{overflow-x:auto;max-width:100%}
+.vm-scroll:focus-visible{outline-offset:-3px}
+.vm-items,.vm-matrix,.vm-prio{width:100%;border-collapse:collapse}
+.vm-items th,.vm-items td,.vm-matrix th,.vm-matrix td,.vm-prio th,.vm-prio td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--cc-line);vertical-align:top}
+.vm-items th,.vm-matrix th,.vm-prio th{font-size:13px;font-weight:700;color:var(--cc-ink-2);white-space:nowrap}
+.vm-items th .muted,.vm-matrix th .muted,.vm-prio th .muted{font-weight:400;font-size:12px}
+.vm-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.vm-main{min-width:11rem}
+.vm-item-name{font-weight:650;overflow-wrap:anywhere}
+.vm-item-meta{overflow-wrap:anywhere;display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;align-items:center;font-size:13px;color:var(--cc-ink-2)}
+.vm-act{text-align:right;white-space:nowrap}
+.vm-status{display:inline-flex;gap:4px;align-items:center;font-size:13px;font-weight:700;border-radius:999px;padding:1px 8px}
+.vm-status[data-state="ok"]{background:var(--cc-ok-bg);color:var(--cc-ok-fg)}
+.vm-status[data-state="over"]{background:var(--cc-over-bg);color:var(--cc-over-fg);border:1px solid var(--cc-over-line)}
+.vm-status[data-state="none"]{background:var(--cc-none-bg);color:var(--cc-none-fg)}
+tr[data-over="true"] td:first-child{box-shadow:inset 4px 0 0 var(--cc-over-line)}
+.vm-actions{display:flex;gap:6px;flex-wrap:nowrap;justify-content:flex-end}
+.vm-matrix tfoot th,.vm-matrix tfoot td,.vm-prio tfoot th,.vm-prio tfoot td{font-weight:750;border-top:2px solid var(--cc-line-ui);border-bottom:0;color:var(--cc-ink)}
+.vm-empty-row td{color:var(--cc-ink-2)}
+
+/* ===== 6. Formular „Posten anlegen/bearbeiten" ===== */
+.vm-editor{margin-top:12px;border:2px solid var(--cc-line-ui);border-radius:var(--cc-r-md);padding:16px;background:var(--cc-surface);display:grid;gap:14px}
+.vm-editor h4{margin:0;font-size:17px}
+.vm-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.vm-field{display:grid;gap:6px;align-content:start}
+.vm-field .hint{font-weight:400;font-size:13px;color:var(--cc-ink-2)}
+.vm-field .err{font-weight:650;font-size:14px;color:var(--cc-over-fg);display:flex;gap:6px}
+.vm-radios{display:flex;gap:6px 18px;flex-wrap:wrap}
+.vm-radios label{display:flex;gap:8px;align-items:center;font-weight:600;min-height:36px}
+.vm-preview{font-size:14px;background:var(--cc-surface-2);border-radius:8px;padding:8px 12px}
+
+/* ===== 7. Anzeige-Umschalter (Radiogruppe) =====
+   Radio unsichtbar; Auswahl und Fokus werden über :has() am Label sichtbar.
+   Der Haken ergänzt die Farbe, damit die Auswahl nicht allein an der Farbe hängt. */
+.vm-modes{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;border:0;padding:0;margin:0}
+.vm-modes legend{padding:0 8px 0 0;float:left}
+.vm-modes label{display:flex;gap:8px;align-items:center;font-weight:600;min-height:40px;padding:0 12px;border:1px solid var(--cc-line-ui);border-radius:999px;background:var(--cc-surface);color:var(--cc-ink)}
+.vm-modes label:has(input:checked){background:var(--cc-brand-700);border-color:var(--cc-brand-700);color:var(--cc-on-brand)}
+.vm-modes label:has(input:checked)::after{content:"\2713";font-weight:800}
+.vm-modes label:has(input:focus-visible){outline:3px solid var(--cc-focus);outline-offset:2px;box-shadow:0 0 0 2px var(--cc-halo)}
+.vm-modes input{appearance:none;width:0;height:0;margin:0;position:absolute;opacity:0}
+
+/* ===== 8. Monats-Matrix (Bereiche × Monate) ===== */
+.vm-matrix{min-width:720px}
+.vm-matrix th[scope="row"]{position:sticky;left:0;background:var(--cc-surface);z-index:1;min-width:9rem;white-space:normal}
+.vm-matrix thead th{vertical-align:bottom}
+.vm-matrix th[aria-current="true"],.vm-matrix td[data-current="true"]{background:var(--cc-surface-2)}
+.vm-matrix th[scope="row"][data-sum]{background:var(--cc-surface-2)}
+.vm-month-btn{min-height:36px;padding:2px 10px;font-size:14px;width:100%;text-align:right}
+.vm-month-btn[aria-current="true"]{border:2px solid var(--cc-brand-700)}
+.vm-cell-lines{display:grid;gap:2px;justify-items:end}
+.vm-cell-lines span{white-space:nowrap}
+.vm-cell-lines .k{color:var(--cc-ink-2);font-size:12px;margin-right:6px}
+.vm-neg{font-weight:750;color:var(--cc-over-fg)}
+
+/* ===== 9. Kleinansichten (Verlauf je Bereich) ===== */
+.vm-sm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.vm-sm{display:grid;gap:4px;min-width:0}
+.vm-sm h3{margin:0;font-size:14px}
+.vm-sm svg{width:100%;height:auto;display:block}
+.vm-sm .plan{fill:none;stroke:var(--cc-ink-2);stroke-width:1.5}
+.vm-sm .act{fill:var(--cc-ink)}
+.vm-sm .act-over{fill:var(--cc-over-line)}
+.vm-sm .axis{stroke:var(--cc-line-ui);stroke-width:1}
+.vm-sm-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--cc-ink-2)}
+
+/* ===== 10. Prioritäts-Matrix ===== */
+.vm-prio{min-width:640px;table-layout:fixed}
+.vm-prio th[scope="row"]{width:9rem;white-space:normal}
+.vm-prio td{padding:6px}
+.vm-cell{display:grid;gap:2px;justify-items:start;text-align:left;width:100%;min-height:76px;padding:8px 10px;border:1px solid var(--cc-line-ui);border-radius:10px;background:var(--cc-heat-0);color:var(--cc-ink)}
+.vm-cell[data-level="1"]{background:var(--cc-heat-1)}
+.vm-cell[data-level="2"]{background:var(--cc-heat-2)}
+.vm-cell[data-level="3"]{background:var(--cc-heat-3)}
+.vm-cell[data-level="4"]{background:var(--cc-heat-4)}
+.vm-cell[data-empty="true"]{border-style:dashed;color:var(--cc-ink-2)}
+.vm-cell[aria-pressed="true"]{border:3px solid var(--cc-brand-700);padding:6px 8px;outline-offset:3px}
+.vm-cell .amt{font-weight:750;font-variant-numeric:tabular-nums}
+.vm-cell .cnt{font-size:13px}
+.vm-cell .shr{font-size:13px;font-variant-numeric:tabular-nums}
+.vm-prio tfoot td,.vm-prio tfoot th{padding:8px 10px}
+.vm-sentence{font-size:16px;max-width:70ch}
+
+/* ===== 11. Dialog (Vorschläge) ===== */
+dialog{border:2px solid var(--cc-line-ui);border-radius:var(--cc-r-lg);padding:22px;max-width:min(720px,calc(100vw - 32px));width:100%;background:var(--cc-surface);color:var(--cc-ink)}
+dialog::backdrop{background:rgba(10,32,39,.7)}
+dialog h2{margin-bottom:8px}
+.vm-sug-list{list-style:none;margin:12px 0;padding:0;display:grid;gap:10px;max-height:46vh;overflow:auto}
+.vm-sug{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:start;border:1px solid var(--cc-line);border-radius:12px;padding:10px 12px}
+.vm-sug label{display:contents;font-weight:650}
+.vm-sug .src{grid-column:2 / -1;font-size:13px;color:var(--cc-ink-2)}
+.vm-sug select{min-height:36px;padding:3px 8px;font-size:14px;max-width:22rem}
+.vm-sug .amt{font-variant-numeric:tabular-nums;font-weight:750}
+.vm-dialog-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:12px}
+
+/* ===== 12. Notizen am Ende des Screens ===== */
+.vm-notes{margin-top:32px;font-size:14px}
+.vm-notes summary{cursor:pointer;font-weight:650;min-height:36px}
+.vm-notes kbd{border:1px solid var(--cc-line-ui);border-bottom-width:2px;border-radius:5px;padding:0 6px;font:inherit;font-size:13px;background:var(--cc-surface)}
+
+/* ===== 13. Monats-Matrix (Ansichtsmodul distribution-months.mjs) ===== */
+.vm-months{display:grid;gap:var(--cc-s5);min-width:0}
+.vm-months>*{min-width:0}
+.vm-months-toolbar{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between}
+.vm-months-toolbar h2{font-size:20px;line-height:1.3;margin:0}
+.vm-months-controls{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center}
+.vm-months-cell{vertical-align:top}
+.vm-months-sub{font-size:12px;line-height:1.4;white-space:nowrap}
+.vm-months-sum{font-weight:750;background:var(--cc-surface-2)}
+.vm-months-open{font-style:italic}
+.vm-months-partial{font-size:12px}
+.vm-months-empty{margin:8px auto;text-align:left}
+.vm-months-hint{font-size:13px;line-height:1.5;max-width:90ch}
+
+/* ===== 14. Enge Fenster, Container-Abfrage, Sondermodi ===== */
+@media (max-width:1100px){.vm-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){
+  .vm-tab{padding:8px 12px}
+  .vm-monthnav strong{min-width:7rem}
+}
+@media (max-width:560px){
+  .vm-kpis{grid-template-columns:1fr}
+  .vm-area-head{grid-template-columns:1fr}
+  .vm-area-head .vm-add{justify-self:start}
+}
+@container vmarea (max-width:680px){
+  .vm-items thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .vm-items tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 8px;padding:10px 0;border-bottom:1px solid var(--cc-line)}
+  .vm-items td{display:block;border:0;padding:2px 4px}
+  .vm-items td.vm-main,.vm-items td.vm-act{grid-column:1 / -1}
+  .vm-items td[data-label]::before{content:attr(data-label);display:block;font-size:12px;color:var(--cc-ink-2);font-weight:600}
+  .vm-items .vm-num{text-align:left}
+  .vm-actions{justify-content:flex-start}
+  .vm-items tfoot tr{display:flex;justify-content:space-between}
+}
+.vm-months-host{display:block;min-width:0}
+.vm-months-host>*{min-width:0}
+.vm-live{margin:0;color:var(--cc-ink-2);font-size:14px}
+@media (forced-colors:active){.vm-seg,.vm-cell,.vm-swatch{border:1px solid CanvasText;forced-color-adjust:none}}
+@media (prefers-reduced-motion:reduce){:is(.vm-screen,.vm-panel,.vm-months) .vm-disclosure .chev{transition:none}}

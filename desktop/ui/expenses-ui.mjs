@@ -743,7 +743,7 @@ export function mount(container, ctx) {
 
     const header = el('header', undefined, 'stack');
     header.append(
-      el('h1', 'Ausgaben & Zuordnung'),
+      el('h2', 'Ausgaben & Zuordnung', 'screen-title'),
       el('p', 'Einzelbuchungen mit Fokus auf Ausgaben, Multifiltern, Gruppierung und individueller Desktop-Zuordnung. Originalbuchungen bleiben unverändert.', 'muted'),
     );
     root.append(header);

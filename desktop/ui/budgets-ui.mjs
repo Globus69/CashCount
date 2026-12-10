@@ -1,5 +1,6 @@
 import { computePlanningAids } from '../core/analytics.mjs';
 import { calculateBudgetHistory, calculateBudgetMonth, copyBudgetPlan, copyBudgetTemplate, nextMonth } from '../core/budgets.mjs';
+import { computeDistribution } from '../core/distribution.mjs';
 import { isCalendarMonth } from '../core/model.mjs';
 
 const euro = cents => {
@@ -71,12 +72,40 @@ const readPlan = (limitInput, categoryInputs, month) => {
   return { month, limitCents, categoryLimits };
 };
 
+const postenText = count => count === 1 ? '1 Posten' : `${count} Posten`;
+/** Von der Verteilung verplante Summe und Anzahl der Posten eines Monats (lesend, Rechenlogik in core/distribution.mjs). */
+export function plannedByDistribution(data, month) {
+  try {
+    const distribution = computeDistribution(data, month);
+    return { cents: distribution.allocatedCents, count: distribution.areas.reduce((sum, area) => sum + area.allocations.length, 0) };
+  } catch { return { cents: 0, count: 0 }; }
+}
+/**
+ * Prüft ein neues Gesamtlimit gegen die Posten der Verteilung. Liefert eine deutsche Meldung oder null.
+ * `subject` leitet den Satz bei zu niedrigem Limit ein, `actionNull` bei fehlendem Limit.
+ */
+export function limitConflict(data, month, limitCents, subject, actionNull) {
+  const planned = plannedByDistribution(data, month);
+  if (planned.count === 0) return null;
+  const where = `in der Verteilung für ${labelMonth(month)}`;
+  if (limitCents === null || limitCents === undefined) {
+    return `${actionNull} ist nicht möglich: ${where} sind ${postenText(planned.count)} mit ${euro(planned.cents)} geplant, und Posten brauchen ein Gesamtlimit („zur Verfügung“). Bitte zuerst im Screen „Verteilung“ die Posten entfernen.`;
+  }
+  if (limitCents >= planned.cents) return null;
+  return `${subject} (${euro(limitCents)}) liegt um ${euro(planned.cents - limitCents)} unter der Summe der Posten ${where}: ${euro(planned.cents)} in ${postenText(planned.count)}. Bitte das Gesamtlimit auf mindestens ${euro(planned.cents)} setzen oder die Posten im Screen „Verteilung“ verringern.`;
+}
+const guardLimit = (data, month, limitCents, subject, actionNull) => {
+  const message = limitConflict(data, month, limitCents, subject, actionNull);
+  if (message) throw Object.assign(new Error(message), { target: 'limit' });
+};
+
 /** A WebKit screen. Persistence and normalization belong exclusively to the shell. */
 export function mount(container, ctx) {
   let selectedMonth = ctx.today().slice(0, 7);
   if (!isCalendarMonth(selectedMonth)) throw new Error('today() muss einen gültigen lokalen Kalendertag liefern.');
   let selectedTemplateId = '';
   let error = '';
+  let errorTarget = null;
   let busy = false;
   let disposed = false;
   let drafts = new Map(); const draftScopes = new Map(); let draftScope = `${selectedMonth}|${selectedTemplateId}`; let skipCapture = false;
@@ -89,10 +118,11 @@ export function mount(container, ctx) {
       const next = clone(ctx.getData());
       change(next);
       await ctx.updateData(next);
-      drafts.clear(); skipCapture = true; error = '';
+      drafts.clear(); skipCapture = true; error = ''; errorTarget = null;
       ctx.notify(message, 'success');
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
+      errorTarget = cause?.target ? { text: error, target: cause.target } : null;
       ctx.notify(error, 'error');
     } finally { busy = false; if (!disposed) render(); }
   };
@@ -107,27 +137,7 @@ export function mount(container, ctx) {
     const previous = history.find(item => item.month === previousMonth(selectedMonth)) ?? null;
     const actual = history.find(item => item.month === selectedMonth) ?? calculateBudgetMonth({ month: selectedMonth, transactions: data.ledger.transactions, carryover, previous });
     const root = element('section', undefined, 'budgets-screen');
-    const style = element('style', `
-      .budgets-screen { max-width: 68rem; margin: auto; padding: 1.5rem; line-height: 1.5; }
-      .budgets-screen section { margin: 1.5rem 0; padding: 1.25rem; border: 1px solid #8886; border-radius: .8rem; }
-      .budgets-screen h1 { font-size: 2rem; margin: 0 0 .4rem; }
-      .budgets-screen h2 { font-size: 1.35rem; margin: 0 0 .8rem; }
-      .budgets-screen h3 { font-size: 1.1rem; }
-      .budgets-screen label { display: flex; flex-direction: column; gap: .3rem; font-size: 1rem; font-weight: 600; margin: .8rem 0; }
-      .budgets-screen input, .budgets-screen select, .budgets-screen button { font: inherit; min-height: 2.7rem; border-radius: .45rem; }
-      .budgets-screen input, .budgets-screen select { padding: .35rem .65rem; max-width: 28rem; }
-      .budgets-screen button { padding: .4rem .8rem; margin: .3rem .5rem .3rem 0; cursor: pointer; }
-      .budgets-screen button:focus-visible, .budgets-screen input:focus-visible, .budgets-screen select:focus-visible { outline: 3px solid #3768d7; outline-offset: 2px; }
-      .budgets-screen nav { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
-      .budgets-screen nav strong { font-size: 1.3rem; min-width: 8rem; text-align: center; }
-      .budgets-screen dl { display: grid; grid-template-columns: minmax(12rem, 2fr) minmax(10rem, 3fr); gap: .5rem 1rem; }
-      .budgets-screen dt { font-weight: 600; }
-      .budgets-screen dd { margin: 0; }
-      .budgets-screen .form-error { color: #b3261e; font-weight: 700; }
-      @media (max-width: 42rem) { .budgets-screen dl { grid-template-columns: 1fr; } .budgets-screen dd { margin-bottom: .65rem; } }
-    `);
-    root.append(style);
-    const heading = element('h1', 'Monatsbudgets');
+    const heading = element('h2', 'Monatsbudgets', 'screen-title');
     const intro = element('p', 'Soll/Ist-Plan für gebuchte Ausgaben. Planreste sind keine Kontostände; es wird keine Zahlung ausgelöst.');
     append(root, heading, intro);
     if (error) { const message = element('p', error, 'form-error'); message.setAttribute('role', 'alert'); append(root, message); }
@@ -154,7 +164,10 @@ export function mount(container, ctx) {
     metric('Ausgaben Ist (brutto, alle Kategorien und Konten)', euro(actual.grossActualCents));
     metric('Planrest', actual.restCents === null ? 'Ohne Gesamtlimit nicht berechenbar' : euro(actual.restCents));
     metric('Überschreitung', actual.exceededCents === null ? 'Ohne Gesamtlimit nicht berechenbar' : actual.exceededCents > 0 ? euro(actual.exceededCents) : 'Keine');
-    append(summary, list); append(root, summary);
+    append(summary, list);
+    const planned = plannedByDistribution(data, selectedMonth);
+    if (planned.count > 0) append(summary, element('p', `Von der Verteilung verplant: ${euro(planned.cents)} (${postenText(planned.count)}). Änderungen im Screen „Verteilung“.`, 'budgets-hint'));
+    append(root, summary);
 
     const editor = element('section'); append(editor, element('h2', `Monatsplan · ${labelMonth(selectedMonth)}`));
     if (!plan) append(editor, element('p', 'Für diesen Monat ist noch kein Plan gespeichert. Ein neuer Monat übernimmt nichts automatisch.'));
@@ -171,28 +184,34 @@ export function mount(container, ctx) {
       append(categoryList, input.wrapper, element('p', status));
     }
     append(editor, categoryList);
-    if (error && /Kategorielimits|Gesamtlimit|Betrag|groß/.test(error)) {
-      const affected = /Kategorielimits/.test(error) ? [...categoryInputs.values()].find(input => input.value.trim()) ?? limit.input : limit.input;
+    const limitTarget = errorTarget?.text === error ? errorTarget.target : null;
+    if (error && (limitTarget === 'limit' || (!limitTarget && /Kategorielimits|Gesamtlimit|Betrag|groß/.test(error)))) {
+      const affected = limitTarget === 'limit' ? limit.input : /Kategorielimits/.test(error) ? [...categoryInputs.values()].find(input => input.value.trim()) ?? limit.input : limit.input;
       affected.setAttribute('aria-invalid', 'true'); affected.setAttribute('aria-describedby', 'budget-field-error');
       const detail = element('p', error, 'form-error'); detail.id = 'budget-field-error'; append(editor, detail);
     }
     append(editor, button('Monatsplan speichern', () => save(next => {
       const record = readPlan(limit.input, categoryInputs, selectedMonth);
+      guardLimit(next, selectedMonth, record.limitCents, 'Das Gesamtlimit', 'Ein leeres Gesamtlimit');
       if (plan?.templateId) record.templateId = plan.templateId;
       next.budget.months = next.budget.months.filter(item => item.month !== selectedMonth).concat(record);
     }, 'Monatsplan gespeichert.')));
     append(editor, button('Gesamtlimit entfernen', () => save(next => {
+      guardLimit(next, selectedMonth, null, '', 'Das Gesamtlimit zu entfernen');
       const row = next.budget.months.find(item => item.month === selectedMonth);
       if (row) row.limitCents = null;
       else next.budget.months.push({ month: selectedMonth, limitCents: null, categoryLimits: [] });
     }, 'Gesamtlimit entfernt; Kategorielimits bleiben erhalten.')));
     if (plan) append(editor, button('Monatsplan löschen', () => save(next => {
+      guardLimit(next, selectedMonth, null, '', 'Den Monatsplan zu löschen');
       next.budget.months = next.budget.months.filter(item => item.month !== selectedMonth);
     }, 'Monatsplan gelöscht.')));
     const sourceMonth = previousMonth(selectedMonth);
     const source = data.budget.months.find(item => item.month === sourceMonth);
     if (source) append(editor, button(`Vormonat ${labelMonth(sourceMonth)} ausdrücklich kopieren`, () => save(next => {
-      next.budget.months = next.budget.months.filter(item => item.month !== selectedMonth).concat(copyBudgetPlan(source, selectedMonth));
+      const copied = copyBudgetPlan(source, selectedMonth);
+      guardLimit(next, selectedMonth, copied.limitCents, `Das Gesamtlimit des Vormonatsplans ${labelMonth(sourceMonth)}`, 'Das Kopieren eines Vormonatsplans ohne Gesamtlimit');
+      next.budget.months = next.budget.months.filter(item => item.month !== selectedMonth).concat(copied);
     }, 'Vormonatsplan kopiert.')));
     append(root, editor);
 
@@ -237,7 +256,9 @@ export function mount(container, ctx) {
     }, 'Vorlage gespeichert.')));
     if (chosen) {
       append(templates, button('Vorlage auf diesen Monat anwenden', () => save(next => {
-        next.budget.months = next.budget.months.filter(item => item.month !== selectedMonth).concat(copyBudgetTemplate(chosen, selectedMonth));
+        const applied = copyBudgetTemplate(chosen, selectedMonth);
+        guardLimit(next, selectedMonth, applied.limitCents, `Das Gesamtlimit der Vorlage „${chosen.name}“`, `Das Anwenden der Vorlage „${chosen.name}“ ohne Gesamtlimit`);
+        next.budget.months = next.budget.months.filter(item => item.month !== selectedMonth).concat(applied);
       }, 'Vorlage ausdrücklich auf den Monat angewendet.')));
       append(templates, button('Vorlage löschen', () => save(next => {
         next.budget.templates = next.budget.templates.filter(item => item.id !== selectedTemplateId);

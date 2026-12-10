@@ -62,7 +62,7 @@ export function mount(container, ctx) {
     const asOfMonth = today.slice(0, 7);
     const report = summarizeDesktopGoals(data, { asOfMonth, asOfDate: today });
     const root = el('section', undefined, 'goals-screen');
-    append(root, el('h1', 'Jahreskosten, Rücklagen und Ziele'),
+    append(root, el('h2', 'Jahreskosten, Rücklagen und Ziele', 'screen-title'),
       el('p', `Zielbeiträge und Monatszuweisungen sind Planung. Sie ändern weder Kontostände noch gebuchte Ausgaben. Reale Deckung und Zielzahlungen gelten zum ${today}; Deckung besteht nur durch ausdrücklich geprüfte Umschläge.`));
     if (error) { const message = el('p', error, 'form-error'); message.setAttribute('role', 'alert'); append(root, message); }
     const summary = el('dl');

@@ -19,7 +19,7 @@ function fixture() {
       transfers: [{ id: 'tr-1', date: '2026-01-03', fromAccountId: 'bar-id', toAccountId: 'revolut-id', amountCents: 2 }],
       recurring: [{ id: 'rule-1', type: 'expense', amountCents: 3, accountId: 'mercedes-id', categoryId: 'expense-cat', interval: 'monthly', startDate: '2026-01-01' }],
     },
-    budget: { months: [], templates: [], carryovers: [] },
+    budget: { months: [], templates: [], carryovers: [], areas: [], allocations: [] },
     plans: { events: [], links: [] },
     goals: [],
     envelopes: { settings: null, buckets: [], allocations: [] },

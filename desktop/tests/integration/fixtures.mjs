@@ -54,7 +54,7 @@ export const copyBaseline = () => structuredClone(baseline);
 export const desktopSnapshot = () => ({
   budgetDesktopVersion: 1,
   ledger: copyBaseline(),
-  budget: { months: [], templates: [], carryovers: [] },
+  budget: { months: [], templates: [], carryovers: [], areas: [], allocations: [] },
   plans: { events: [], links: [] },
   goals: [],
   envelopes: { settings: null, buckets: [], allocations: [] },

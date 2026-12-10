@@ -92,7 +92,9 @@ enum NativeJSON {
     /// Sync-Journal-Kandidat ohne Ledger; Ziele und Umschläge stehen im Kandidaten und werden
     /// geprüft, Kategorie- und Wiederkehrend-Verweise entfallen (prüft der JS-Core beim
     /// Zusammenführen mit dem Ledger). Allokationen sind reine Planmarkierungen: nichts wird
-    /// gebucht oder verändert.
+    /// gebucht oder verändert. `null` bei `priority`, `costType` und den Bezugsfeldern
+    /// (`categoryId`, `bucketId`, `goalId`, `recurringId`) bedeutet „nicht gesetzt“ (wie im
+    /// JS-Kern); `order` darf fehlen, `order: null` ist ungültig.
     static func validateMatrix(_ root: [String: Any], full: Bool) throws {
         guard let budget = root["budget"] as? [String: Any] else { return }
         let rawAreas = budget["areas"], rawAllocations = budget["allocations"]
@@ -194,7 +196,12 @@ enum NativeJSON {
             if let value = row["costType"], !(value is NSNull) {
                 guard let text = value as? String, ["fixed", "variable", "one_off"].contains(text) else { throw bad("allocations", "costType") }
             }
-            let referenceKeys = ["categoryId", "bucketId", "goalId", "recurringId"].filter { row[$0] != nil }
+            // „null zählt als nicht gesetzt“ (Parität zum JS-Kern `core/model.mjs`:
+            // `refKeys.filter(k => own(a,k) && a[k] !== null)`). NSNull ist kein gesetzter Verweis.
+            let referenceKeys = ["categoryId", "bucketId", "goalId", "recurringId"].filter { key in
+                guard let value = row[key] else { return false }
+                return !(value is NSNull)
+            }
             guard referenceKeys.count <= 1 else { throw bad("allocations", "höchstens eine Referenz") }
             if let key = referenceKeys.first {
                 let target = try trimmed(row[key], max: Int.max, "allocations", key)

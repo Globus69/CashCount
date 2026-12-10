@@ -189,7 +189,7 @@ export function mount(container, ctx) {
     const data = ctx.getData();
     const names = accountNames(data);
     const root = el('section'); root.className = 'planning-screen stack';
-    root.append(el('h1', 'Planung und Prognose'));
+    root.append(el('h2', 'Planung und Prognose', 'screen-title'));
     root.append(el('p', 'Fälligkeiten sind Planung. Die Prognose ist eine Schätzung ab dem gebuchten Istbestand.'));
     let result;
     try { result = controller.preview(); }

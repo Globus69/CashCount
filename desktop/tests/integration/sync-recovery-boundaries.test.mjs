@@ -36,7 +36,17 @@ const syntheticAnnotation = (overrides = {}) => ({
   ...overrides,
 });
 const mobile = root => JSON.stringify({ meta: { app: 'CashCount', version: 2 }, ...root.ledger });
-const later = () => new Promise(resolve => setImmediate(resolve));
+// Wartet in echter Zeit: die Sync-Ablaeufe brauchen unter Last deutlich mehr als ein paar
+// Event-Loop-Ticks, bevor die Entscheidung im Bild steht.
+const waitFor = async (predicate, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const hit = predicate();
+    if (hit) return hit;
+    if (Date.now() >= deadline) return null;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
 
 function fixture({ local, remote = null, checkpoint = null }) {
   const files = new Map();
@@ -124,12 +134,9 @@ async function mounted(bridge) {
 }
 
 async function choose(ids, label) {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const action = button(ids.get('sync-decision'), label);
-    if (action) { await action.fire('click'); return; }
-    await later();
-  }
-  assert.fail(`Sync choice missing: ${label}`);
+  const action = await waitFor(() => button(ids.get('sync-decision'), label));
+  assert.ok(action, `Sync choice missing: ${label}`);
+  await action.fire('click');
 }
 
 test('foreign remote SHA after displayed conflict cannot authorize local overwrite', async () => {
@@ -138,7 +145,7 @@ test('foreign remote SHA after displayed conflict cannot authorize local overwri
     const { app, ids } = await mounted(bridge);
     const run = app.syncNow();
     run.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    await waitFor(() => button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     bridge.putRemote(synthetic('Remote B', 303));
     const selectedSha = bridge.files.get(LEDGER_FILE).sha;
@@ -163,7 +170,7 @@ test('checkpoint storage failure after pull cannot report success; restart inspe
     const restarted = await mounted(bridge);
     const retry = restarted.app.syncNow();
     retry.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(restarted.ids.get('sync-decision'), 'Abbrechen'); attempt++) await later();
+    await waitFor(() => button(restarted.ids.get('sync-decision'), 'Abbrechen'));
     assert.ok(button(restarted.ids.get('sync-decision'), 'Abbrechen'), 'moved remote needs a fresh decision');
     assert.ok(bridge.calls.filter(call => call.operation === 'github' && call.payload.action === 'read').length > readCount);
     assert.equal(bridge.disk.root.ledger.accounts[0].startBalanceCents, 202);
@@ -428,7 +435,7 @@ test('crash gap after remote ledger write but before journal confirmation grants
     const count = bridge.writes().length;
     const restarted = await mounted(bridge);
     const retry = restarted.app.syncNow(); retry.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(restarted.ids.get('sync-decision'), 'Abbrechen'); attempt++) await later();
+    await waitFor(() => button(restarted.ids.get('sync-decision'), 'Abbrechen'));
     assert.ok(button(restarted.ids.get('sync-decision'), 'Abbrechen'), 'unconfirmed crash gap requires explicit decision');
     assert.equal(bridge.disk.journal, null);
     assert.equal(bridge.writes().length, count);
@@ -513,7 +520,7 @@ test('concurrent getSyncStatus during syncNow reports running without resetting 
   try {
     const { app, ids } = await mounted(bridge);
     const run = app.syncNow(); run.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    await waitFor(() => button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     const statusDuringSync = await app.getSyncStatus();
     assert.equal(statusDuringSync, 'Synchronisierung läuft; Status danach erneut abfragen.');
     await choose(ids, 'Lokale Daten veröffentlichen');
@@ -600,7 +607,7 @@ test('conflict with concurrent remote mobile booking and local annotations reach
     await app.store.updateData(locallyEdited);
 
     const cancelRun = app.syncNow(); cancelRun.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Remote-Daten übernehmen'); attempt++) await later();
+    await waitFor(() => button(ids.get('sync-decision'), 'Remote-Daten übernehmen'));
     assert.ok(button(ids.get('sync-decision'), 'Remote-Daten übernehmen'), 'useRemote choice must be reachable');
     assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'), 'useLocal choice must be reachable');
     assert.ok(button(ids.get('sync-decision'), 'Abbrechen'), 'cancel choice must be reachable');
@@ -655,7 +662,7 @@ test('conflict with concurrent remote mobile booking and local annotations resol
     await app.store.updateData(locallyEdited);
 
     const useLocalRun = app.syncNow(); useLocalRun.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    await waitFor(() => button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     assert.ok(button(ids.get('sync-decision'), 'Remote-Daten übernehmen'));
     assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     await choose(ids, 'Lokale Daten veröffentlichen');
@@ -761,7 +768,7 @@ test('conflict with concurrently changed remote and local annotations reaches di
     await app.store.updateData(localEdited);
 
     const resolveRun = app.syncNow(); resolveRun.catch(() => {});
-    for (let attempt = 0; attempt < 30 && !button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'); attempt++) await later();
+    await waitFor(() => button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     assert.ok(button(ids.get('sync-decision'), 'Remote-Daten übernehmen'));
     assert.ok(button(ids.get('sync-decision'), 'Lokale Daten veröffentlichen'));
     await choose(ids, 'Lokale Daten veröffentlichen');

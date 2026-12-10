@@ -86,7 +86,7 @@ test('manuell gewähltes altes v2-Backup kopiert Ledger und startet Budget leer'
   await repo.importLegacyBackup(old);
   const result = await repo.readData();
   assert.deepEqual(result.ledger, data.ledger);
-  assert.deepEqual(result.budget, { months: [], templates: [], carryovers: [] });
+  assert.deepEqual(result.budget, { months: [], templates: [], carryovers: [], areas: [], allocations: [] });
   assert.deepEqual(result.refunds, []);
   const broken = structuredClone(old);
   broken.transactions[0].accountId = 'missing';

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TestNode, descendants } from './acceptance/test-dom.mjs';
-import { buildDistributionBar, buildPlanActualBullets, buildPriorityHeatmap, buildAreaSmallMultiples, chartColor } from '../ui/charts.mjs';
+import { buildDistributionBar, buildPlanActualBullets, buildPriorityHeatmap, buildAreaSmallMultiples, chartColor, chartColorForKind } from '../ui/charts.mjs';
 
 const NS = 'http://www.w3.org/2000/svg';
 globalThis.document = { createElement: tag => new TestNode(tag), createElementNS: (ns, tag) => { assert.equal(ns, NS); return new TestNode(tag); } };
@@ -200,5 +200,34 @@ test('Standard-Formatierung greift ohne formatValue, Eingaben werden nicht verä
   const copy = structuredClone(areas);
   const el = buildDistributionBar(areas, { availableCents: 20000 });
   assert.match(el.textContent, /123,45 €/);
+  assert.deepEqual(areas, copy);
+});
+
+test('chartColorForKind: stabile, unterscheidbare Farbe je Bereichsart', () => {
+  const kinds = ['reserve', 'fixed', 'recurring', 'variable', 'envelope', 'oneoff'];
+  const colors = kinds.map(kind => chartColorForKind(kind));
+  assert.equal(new Set(colors).size, kinds.length, 'jede Bereichsart hat eine eigene Farbe');
+  for (const color of colors) assert.match(color, /^#[0-9a-f]{6}$/);
+  // Die Farbe haengt nur an der Art: Umbenennen oder Umsortieren aendert sie nicht.
+  assert.equal(chartColorForKind('reserve'), chartColorForKind('reserve'));
+  assert.notEqual(chartColorForKind('reserve'), chartColorForKind('fixed'));
+  // Unbekannte Arten bekommen eine stabile Farbe, aber keine Indexfarbe.
+  assert.equal(chartColorForKind('sonder'), chartColorForKind('sonder'));
+  assert.notEqual(chartColorForKind('sonder'), chartColorForKind(''));
+});
+
+test('Farbangabe je Bereich ueberschreibt die Indexfarbe, ohne sie zu verlieren', () => {
+  const areas = [area('A', 10000, { kind: 'reserve' }), area('B', 20000, { kind: 'fixed' })];
+  const byKind = buildDistributionBar(areas, { availableCents: 30000, colors: item => chartColorForKind(item.kind) });
+  const fills = byClass(byKind, 'distribution-segment').map(node => node.attributes.fill);
+  assert.ok(fills.includes(chartColorForKind('reserve')));
+  assert.ok(fills.includes(chartColorForKind('fixed')));
+  // Ohne Angabe bleibt die Indexfarbe erhalten (Rueckwaertskompatibilitaet).
+  const byIndex = buildDistributionBar(areas, { availableCents: 30000 });
+  const indexFills = byClass(byIndex, 'distribution-segment').map(node => node.attributes.fill);
+  assert.ok(indexFills.includes(chartColor(0)));
+  // Die Eingabe bleibt unveraendert.
+  const copy = structuredClone(areas);
+  buildDistributionBar(areas, { availableCents: 30000, colors: item => chartColorForKind(item.kind) });
   assert.deepEqual(areas, copy);
 });

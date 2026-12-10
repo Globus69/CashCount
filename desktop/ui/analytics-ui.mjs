@@ -84,7 +84,7 @@ export function mount(container, ctx) {
 
     const root = el('section', undefined, 'analytics-screen stack');
     root.append(
-      el('h1', 'Auswertungen und Planungshilfen'),
+      el('h2', 'Auswertungen und Planungshilfen', 'screen-title'),
       el('p', `Grafische Kassenbuch-Statistik und unverbindliche Planungshilfen zum Stichtag ${today}. Transfers werden getrennt ausgewiesen und zählen nicht als Ausgabe.`),
     );
     if (error) {

@@ -15,7 +15,17 @@ const synthetic = (name, cents) => {
   return root;
 };
 const mobile = root => JSON.stringify({ meta: { app: 'CashCount', version: 2 }, ...root.ledger });
-const later = () => new Promise(resolve => setImmediate(resolve));
+// Wartet in echter Zeit: die Sync-Ablaeufe brauchen unter Last deutlich mehr als ein paar
+// Event-Loop-Ticks, bevor die Entscheidung im Bild steht.
+const waitFor = async (predicate, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const hit = predicate();
+    if (hit) return hit;
+    if (Date.now() >= deadline) return null;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
 const networkError = message => Object.assign(new Error(message), { code: 'GITHUB_NETWORK' });
 
 // Fake-Bridge: bildet confirm/clear/discard wie Storage.swift nach (siehe sync-recovery-boundaries).
@@ -114,12 +124,7 @@ async function mounted(bridge) {
 const cleanup = () => { delete globalThis.cashCountNative; delete globalThis.document; };
 
 async function waitForButton(ids, label) {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    const action = button(ids.get('sync-decision'), label);
-    if (action) return action;
-    await later();
-  }
-  return null;
+  return waitFor(() => button(ids.get('sync-decision'), label));
 }
 async function choose(ids, label) {
   const action = await waitForButton(ids, label);
@@ -368,8 +373,14 @@ test('F6: Teilabschluss text from getSyncStatus is visible in the settings scree
     const view = ids.get('view');
     const statusButton = button(view, 'Sync-Status abrufen');
     assert.ok(statusButton, 'settings screen offers the status query');
-    await statusButton.fire('click'); await settle();
-    const lines = descendants(view).filter(node => node.tagName === 'p').map(node => node.textContent);
+    await statusButton.fire('click');
+    // Die Statusabfrage läuft über echte asynchrone Abläufe; unter Last reichen feste settle()-Zyklen nicht.
+    const paragraphs = () => descendants(view).filter(node => node.tagName === 'p').map(node => node.textContent);
+    for (let i = 0; i < 200 && paragraphs().includes('Sync-Status: Noch nicht abgefragt.'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await settle();
+    const lines = paragraphs();
     assert.ok(lines.includes(`Sync-Status: ${STATUS.partial}`), `status line missing; got ${JSON.stringify(lines.filter(l => l.includes('Sync')))}`);
     assert.ok(!lines.some(line => /nicht verfügbar/.test(line)), 'fallback text must not replace the partial state');
   } finally { cleanup(); }

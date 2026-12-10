@@ -479,9 +479,14 @@ try store.save(matrixRoot(areas: [areaRow(["name": String(repeating: "r", count:
     areaRow(["id": "a-3", "name": "Fix", "kind": "fixed", "order": 9_007_199_254_740_991]), areaRow(["id": "a-4", "name": "Wied", "kind": "recurring"]),
     areaRow(["id": "a-5", "name": "Umschl", "kind": "envelope"])], allocations: []))
 check(true, "Matrix: Bereiche mit 60 Einheiten, 30 Emojis (60 UTF-16-Einheiten), order 0 und 2^53-1, alle sechs Arten gültig")
+try store.save(matrixRoot(areas: [areaRow(remove: ["order"])], allocations: []))
+check(true, "Matrix: Bereich ohne order gültig (order ist optional; order null wäre ungültig)")
 let okCases: [(String, [[String: Any]])] = [
     ("Betrag 0 und Label mit genau 80 Einheiten", [allocRow(["amountCents": 0, "label": String(repeating: "l", count: 80)])]),
     ("priority/costType null und fehlend, keine Referenz", [allocRow(["priority": NSNull(), "costType": NSNull()], remove: ["goalId"]), allocRow(["id": "al-2"], remove: ["priority", "costType", "goalId"])]),
+    ("Bezugsfelder null gelten als nicht gesetzt (categoryId/bucketId/goalId/recurringId)", [allocRow(["categoryId": NSNull(), "amountCents": 10000], remove: ["goalId"]), allocRow(["id": "al-2", "bucketId": NSNull(), "amountCents": 10000], remove: ["goalId"]), allocRow(["id": "al-3", "goalId": NSNull(), "amountCents": 10000]), allocRow(["id": "al-4", "recurringId": NSNull(), "amountCents": 10000], remove: ["goalId"])]),
+    ("Bezugsfeld null plus eine echte Referenz bleibt erlaubt", [allocRow(["categoryId": NSNull(), "bucketId": "b-1", "amountCents": 10000], remove: ["goalId"]), allocRow(["id": "al-2", "goalId": NSNull(), "bucketId": "b-1", "amountCents": 10000])]),
+    ("priority/costType null mit echter Referenz", [allocRow(["priority": NSNull(), "costType": NSNull(), "goalId": "g-1"])]),
     ("Kategorie (expense, both) mit Verweis", [allocRow(["categoryId": "c-food"], remove: ["goalId"]), allocRow(["id": "al-2", "categoryId": "c-both"], remove: ["goalId"])]),
     ("dieselbe Kategorie in verschiedenen Monaten", [allocRow(["categoryId": "c-food"], remove: ["goalId"]), allocRow(["id": "al-2", "month": "2027-01", "categoryId": "c-food"], remove: ["goalId"])]),
     ("Umschlag- und Wiederkehrend-Verweis", [allocRow(["bucketId": "b-1"], remove: ["goalId"]), allocRow(["id": "al-2", "recurringId": "r-1"], remove: ["goalId"])]),
@@ -493,6 +498,12 @@ for (label, rows) in okCases {
     try store.save(matrixRoot(allocations: rows))
     check(true, "Matrix: \(label) gültig")
 }
+// Null-Verweise und null-Enumwerte werden kanonisch als null gespeichert („null zählt als nicht gesetzt“).
+try store.save(matrixRoot(allocations: [allocRow(["categoryId": NSNull(), "priority": NSNull(), "costType": NSNull()], remove: ["goalId"])]))
+let nullMatrixLoaded = (try store.load()?["budget"] as? [String: Any])?["allocations"] as? [[String: Any]]
+check((nullMatrixLoaded?.first?["categoryId"] as? NSNull) != nil && (nullMatrixLoaded?.first?["priority"] as? NSNull) != nil
+        && (nullMatrixLoaded?.first?["costType"] as? NSNull) != nil,
+      "Matrix: categoryId/priority/costType null werden gespeichert und bleiben null")
 // Negativfälle: jede Abweichung ändert genau eine Regel; Ursache über den Fehlertext belegt.
 let longName = String(repeating: "n", count: 61)
 let areaBad: [(String, Any)] = [
@@ -530,7 +541,8 @@ let allocBad: [(String, Any, String)] = [
     ("costType außerhalb Enum", [allocRow(["costType": "oneoff"])], "costType"), ("costType Zahl", [allocRow(["costType": 1])], "costType"),
     ("zwei Referenzen (goal + category)", [allocRow(["categoryId": "c-food"])], "höchstens eine Referenz"),
     ("zwei Referenzen (bucket + recurring)", [allocRow(["bucketId": "b-1", "recurringId": "r-1"], remove: ["goalId"])], "höchstens eine Referenz"),
-    ("Referenz null zählt als vorhanden und ist ungültig", [allocRow(["bucketId": NSNull()], remove: ["goalId"])], "bucketId"),
+    ("Referenz leer bleibt ungültig (leer ist nicht dasselbe wie nicht gesetzt)", [allocRow(["bucketId": ""], remove: ["goalId"])], "bucketId"),
+    ("categoryId leer bleibt ungültig", [allocRow(["categoryId": ""], remove: ["goalId"])], "categoryId"),
     ("Referenz leer", [allocRow(["goalId": ""])], "goalId"),
     ("categoryId unbekannt", [allocRow(["categoryId": "c-x"], remove: ["goalId"])], "categoryId verweist auf keine aktive Ausgabe-Kategorie"),
     ("categoryId Einnahme-Kategorie", [allocRow(["categoryId": "c-inc"], remove: ["goalId"])], "categoryId verweist auf keine aktive Ausgabe-Kategorie"),

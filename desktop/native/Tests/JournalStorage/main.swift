@@ -378,6 +378,15 @@ rejects("Matrix-Journal: categoryId/recurringId ohne Ledger nicht referenzgeprü
     try store.beginSyncJournal(matrixJournal(allocations: [allocRow(["categoryId": "c-ledger"], remove: ["goalId"]), allocRow(["id": "al-2", "recurringId": "r-ledger"], remove: ["goalId"])], hash: hash), repo: "matrix-bad/repo")
 }
 check(try store.loadSyncJournal(repo: "matrix-bad/repo") == nil, "Matrix-Journal: abgewiesene Kandidaten ohne Persistenz")
+// Null-Semantik: „null zählt als nicht gesetzt“ (JS-Kern `core/model.mjs`/`core/sync.mjs`).
+// Der Fehler am Hashvergleich belegt, dass die Feldregeln den Kandidaten passieren lassen.
+rejects("Matrix-Journal: Bezugsfelder auf null gelten als nicht gesetzt (Fehler erst am Hash)", message: "Budgethash") {
+    try store.beginSyncJournal(matrixJournal(allocations: [allocRow(["categoryId": NSNull(), "bucketId": NSNull(), "goalId": NSNull(), "recurringId": NSNull(), "costType": NSNull()])], hash: hash), repo: "matrix-bad/repo")
+}
+rejects("Matrix-Journal: Bezugsfeld null, echte Referenz bleibt Pflicht", message: "goalId verweist auf kein Ziel") {
+    try store.beginSyncJournal(matrixJournal(allocations: [allocRow(["categoryId": NSNull(), "goalId": "g-x"])]), repo: "matrix-bad/repo")
+}
+check(try store.loadSyncJournal(repo: "matrix-bad/repo") == nil, "Matrix-Journal: Null-Verweise ändern die Journal-Persistenz nicht")
 // Grenzfall exakt: Summe == Limit und Label/Name an den Längengrenzen sind gültig (Fehler erst am Hash).
 rejects("Matrix-Journal: Grenzwerte (Summe == Limit, 80/60 Einheiten) gültig, scheitert erst am Hash", message: "Budgethash") {
     try store.beginSyncJournal(matrixJournal(areas: [areaRow(["name": String(repeating: "n", count: 60)])],
