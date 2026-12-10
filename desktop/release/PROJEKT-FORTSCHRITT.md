@@ -30,13 +30,14 @@ Die UX-Befunde B-01 bis B-07 aus `desktop/build/chef-round/matrix-ux/review.md` 
 
 ## Prüfbelege und Pakete
 
-- **Node: 490/490**, Exit 0, keine ausgelassenen Tests; drei Läufe hintereinander wiederholt.
+- **Node: 491/491**, Exit 0, keine ausgelassenen Tests; drei Läufe hintereinander wiederholt.
 - **Native: 484 Assertions**, Exit 0; Host, GitHub und Journal, alle drei Abschlussmarker.
 - **Release-Verifikation: PASS**, Vollmodus, alle neun Checks Exit 0 und stabile Quellhashes einschließlich iOS-Quellen.
 - Mobile Grenze: **18 Quellen**, davon **10 bytegleich** mit Baseline `16cdb72`, **8 ausdrücklich beauftragte Änderungen/Ergänzungen** laut [SHA-256-Manifest](mobile-sources.json), keine unerwarteten Änderungen. Ledger-v2-Root und getrennte Desktop-Budgetdatei bleiben erhalten.
+- **Native App gestartet und geprüft:** Die gebaute Mac-App wurde auf diesem Mac gestartet; der Screen „Verteilung“ wurde über die WebKit-Oberfläche mit allen vier Reitern abgefahren — leerer Bestand und Bestand mit Daten (Standardbereiche, Posten mit Priorität und Kostenart, zwölf Monate). Dabei fiel ein Fehler auf: die Kennzahlenbeschriftung zeigte „[object HTMLSpanElement]“. Ursache war die Verkettung eines DOM-Elements mit Text; das Statuszeichen ist jetzt eine dekorative CSS-Maske, die Beschriftung bleibt reiner Textknoten (der Name der Kennzahl wird wieder vorgelesen). Ein Regressionstest verhindert die Rückkehr. Die Nutzerdaten der App wurden dabei nicht verändert (Hash vor und nach dem Lauf gleich); für die Datenansicht lief eine zweite Instanz mit eigenem Datenverzeichnis.
 - Browser-Bedienläufe mit erfundenen Daten: Mac-Erfassen, Speichern, Kalibrierungsvorschau/-bestätigung und Auswertungen; iOS mit simulierter Position, leerem Betrag, roter Notiz, Bearbeiten und Lernen der letzten Kategorie. Kein echter Standort, kein Live-Repository.
-- [Mac-App-ZIP](<../build/releases/20261210-matrix/CashCount Budget.zip>), [native App](<../build/releases/20261210-matrix/CashCount Budget.app>), [iOS-PWA-ZIP](<../build/releases/20261210-matrix/CashCount iOS.zip>) und [Freeze-Hashmanifest](../build/releases/20261210-matrix/SHA256-MANIFEST.json).
-- Deterministisches Quellpaket mit SHA-256-Bericht im Build-Verzeichnis (`CashCount-Budget-v1-source-<UTC-Zeitstempel>.zip`, 146 Quellen); der Prüfbericht zum Freeze liegt unter `desktop/build/verify/final-20261210-matrix/report.json`, das Übergabeprotokoll der ersten Welle unter [UEBERGABE-2026-12-09](../../docs/UEBERGABE-2026-12-09.md).
+- [Mac-App-ZIP](<../build/releases/20261210-matrix-v2/CashCount Budget.zip>), [native App](<../build/releases/20261210-matrix-v2/CashCount Budget.app>), [iOS-PWA-ZIP](<../build/releases/20261210-matrix-v2/CashCount iOS.zip>) und [Freeze-Hashmanifest](../build/releases/20261210-matrix-v2/SHA256-MANIFEST.json).
+- Deterministisches Quellpaket mit SHA-256-Bericht im Build-Verzeichnis (`CashCount-Budget-v1-source-<UTC-Zeitstempel>.zip`, 146 Quellen); der Prüfbericht zum Freeze liegt unter `desktop/build/verify/final-20261210-matrix-v2/report.json`, das Übergabeprotokoll der ersten Welle unter [UEBERGABE-2026-12-09](../../docs/UEBERGABE-2026-12-09.md).
 
 F01–F12 (Budgets, Ziele, Planung, Umschläge, Erstattungen, Ausgaben-Zuordnung, Auswertungen und Hilfen) bleiben integriert. Der Tag-Datenverlust bei Kommas/Quotes ist durch drei Regressionstests abgesichert; Einzelbuchungs-Netto und Monats-Netto sind beschriftet unterschieden. Details: [Erfassungs-/iOS-Abnahme](../review/ERFASSUNG-IOS-ABNAHME.md) und [F12-Abnahme](../review/F12-ABNAHME.md).
 

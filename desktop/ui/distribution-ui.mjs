@@ -383,11 +383,13 @@ export function mount(container, ctx) {
     return 'free';
   };
 
+  // Reine Textbeschriftung: das dekorative Statuszeichen kommt per CSS (data-state).
+  // Ein Kindelement im <dt> liesse WebKit keinen Namen mehr fuer die Kennzahl berechnen.
   const restLabel = (distribution) => {
     if (distribution.unallocatedCents === null) return 'Noch nicht verplant';
-    if (distribution.unallocatedCents < 0) return hidden('✕') + 'Überplant um';
-    if (distribution.unallocatedCents === 0) return hidden('✓') + 'Vollständig verteilt';
-    return hidden('○') + 'Noch nicht verplant';
+    if (distribution.unallocatedCents < 0) return 'Überplant um';
+    if (distribution.unallocatedCents === 0) return 'Vollständig verteilt';
+    return 'Noch nicht verplant';
   };
 
   const restNote = (distribution) => {
@@ -405,7 +407,7 @@ export function mount(container, ctx) {
   const mustLabel = (metrics, available) => {
     if (metrics.mustCents === 0) return 'Muss-Posten';
     if (available === null) return 'Muss-Posten';
-    return metrics.mustCovered ? hidden('✓') + 'Muss-Posten gedeckt' : hidden('✕') + 'Muss-Posten nicht gedeckt';
+    return metrics.mustCovered ? 'Muss-Posten gedeckt' : 'Muss-Posten nicht gedeckt';
   };
 
   const mustNote = (metrics, available) => {

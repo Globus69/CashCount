@@ -137,6 +137,12 @@
 .vm-kpi[data-state="ok"] :is(dt,dd,.vm-kpi-note){color:var(--cc-ok-fg)}
 .vm-kpi[data-state="over"] :is(dt,dd,.vm-kpi-note){color:var(--cc-over-fg)}
 .vm-kpi[data-state="none"] :is(dt,dd,.vm-kpi-note){color:var(--cc-none-fg)}
+/* Statuszeichen der Kennzahl: dekorativ als Maske (Grafik, kein Text), damit der
+   Beschriftungstext allein im Textknoten bleibt, Screenreader den Namen der Kennzahl
+   vorlesen und das Zeichen nicht zusaetzlich ansagen. */
+.vm-kpi[data-state="ok"] dt::before{content:'';display:inline-block;width:1em;height:1em;margin-right:6px;vertical-align:-.12em;background-color:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M7.2 13.3 2.6 8.7l1.6-1.6 3 3 6.6-6.6 1.6 1.6z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M7.2 13.3 2.6 8.7l1.6-1.6 3 3 6.6-6.6 1.6 1.6z'/%3E%3C/svg%3E") center/contain no-repeat}
+.vm-kpi[data-state="over"] dt::before{content:'';display:inline-block;width:1em;height:1em;margin-right:6px;vertical-align:-.12em;background-color:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.3 2 8 6.7 12.7 2 14 3.3 9.3 8 14 12.7 12.7 14 8 9.3 3.3 14 2 12.7 6.7 8 2 3.3z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.3 2 8 6.7 12.7 2 14 3.3 9.3 8 14 12.7 12.7 14 8 9.3 3.3 14 2 12.7 6.7 8 2 3.3z'/%3E%3C/svg%3E") center/contain no-repeat}
+.vm-kpi[data-state="free"] dt::before{content:'';display:inline-block;width:1em;height:1em;margin-right:6px;vertical-align:-.12em;background-color:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2a5 5 0 1 1 0 10A5 5 0 0 1 8 3z'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2a5 5 0 1 1 0 10A5 5 0 0 1 8 3z'/%3E%3C/svg%3E") center/contain no-repeat}
 .vm-kpi-icon{font-weight:800;margin-right:6px}
 .vm-limit-form{display:grid;gap:8px}
 .vm-limit-form .row{gap:8px}

@@ -202,6 +202,24 @@ const radioFor = (root, label) => {
   return null;
 };
 
+test('Kennzahlen zeigen keine Element-Fragmente im sichtbaren Text', () => {
+  const app = mountApp({
+    areas: [{ id: 'a1', name: 'Rücklagen', kind: 'reserve' }],
+    allocations: [{ id: 'p1', month: MONTH, areaId: 'a1', label: 'Miete', amountCents: 40000, priority: 'must', costType: 'fixed' }],
+  });
+  const text = app.container.textContent;
+  assert.doesNotMatch(text, /\[object /, 'Kein Element-Fragment im Text (Hinweiszeichen und Text getrennt anlegen)');
+  assert.match(text, /Noch nicht verplant/);
+  assert.match(text, /Muss-Posten gedeckt/);
+  // Die Beschriftung der Kennzahl muss reiner Text bleiben: sonst berechnet WebKit
+  // fuer den <dt> keinen Namen mehr und Screenreader lesen die Kennzahl nicht vor.
+  for (const label of ['Noch nicht verplant', 'Muss-Posten gedeckt']) {
+    const term = all(app.container, 'dt').find((node) => node.textContent.trim() === label);
+    assert.ok(term, `Kennzahl beschriftet: ${label}`);
+    assert.ok(term.children.every((child) => child.tagName === '#text'), `Beschriftung ${label} enthaelt kein Element`);
+  }
+});
+
 test('Leerzustand ohne Bereiche bietet Standardbereiche und eigenen Bereich an', () => {
   const app = mountApp({ areas: [] });
   assert.match(app.container.textContent, /Noch keine Bereiche/);
