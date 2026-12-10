@@ -1,6 +1,6 @@
 # CashCount · Releaseprüfung Mac und iOS
 
-**10.12.2026 · F01–F17.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261210-matrix-v4/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
+**10.12.2026 · F01–F17.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261210-sync-v5/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
 
 ## Technische Gates
 
@@ -10,13 +10,14 @@
 - [x] F15 gemeinsamer v2-Kategoriebestand: iOS-Import und Neustart ohne CONFIG-Neuanlage, atomarer Import, Konfliktabbruch und Dirty-Erhalt.
 - [x] F16 iOS-Ortslernen: aktuelle Position, letzter Kauf, Betrag leer, Datum heute, Notiz rot und frei änderbar; manuelle Eingabe bei fehlender Position.
 - [x] F17 Verteilungsmatrix: Screen „Verteilung“ mit den Reitern Verteilung, Monats-Matrix, Prioritäts-Matrix und Jahr; reine Planung ohne Buchung; UX-Befunde B-01–B-07 geschlossen; native Matrix-Validierung an den JS-Kern angeglichen.
-- [x] Node **493/493**, Native **484 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
+- [x] Node **501/501**, Native **487 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
 - [x] Native Mac-App gestartet; Screen „Verteilung“ **visuell im echten Fenster** geprüft: alle vier Reiter per Bildschirmaufnahme belegt (Leerzustand der App, Dateien `10-app-*.png` bis `13-app-jahr.png`) und per AX-Position vermessen; die belegten Ansichten zusätzlich im WebKit-Renderer abfotografiert (Abzüge unter `build/screenshots/verteilung-2026-12-10/`). Drei dabei gefundene Fehler behoben und abgesichert: „[object HTMLSpanElement]“ in der Kennzahlenbeschriftung, dunkles Erscheinungsbild des Screens im hellen Fenster (Systemfarbregeln entfernt) sowie vom `hidden`-Attribut überstimmte Reiter-Panels (Platzbelegung und Sichtbarkeit im Screenreader-Baum).
 - [x] Releaseprüfung `PASS`, alle neun Checks Exit 0, Desktop-/iOS-Quellen vor/nach unverändert.
-- [x] iOS: 10 unveränderte und 8 beauftragte geänderte/neue Quellen durch [exaktes Hashmanifest](mobile-sources.json) gebunden; Offline-Shell vollständig, Cacheversion v14.
+- [x] iOS: 10 unveränderte und 8 beauftragte geänderte/neue Quellen durch [exaktes Hashmanifest](mobile-sources.json) gebunden; Offline-Shell vollständig, Cacheversion **v15**.
 - [x] Regulärer Mac-Build mit Ressourcenmanifest und strenger Codesign-Prüfung.
-- [x] Deterministisches Quellpaket sowie unveränderlicher App-/iOS-[Freeze](../build/releases/20261210-matrix-v4/SHA256-MANIFEST.json) auf gleichem Quellstand.
+- [x] Deterministisches Quellpaket (147 Quellen) sowie unveränderlicher App-/iOS-[Freeze](../build/releases/20261210-sync-v5/SHA256-MANIFEST.json) auf gleichem Quellstand.
 - [x] Browser-Bedienläufe mit synthetischen Daten und simulierter Position.
+- [x] **Geräteabgleich iOS ↔ Mac end-to-end geprüft (10.12.2026):** die echten Implementierungen `src/js/sync.js` und `core/sync.mjs` laufen in **8 Kopplungstests** gegeneinander über eine gemeinsame Fake-GitHub (Push/Lesen inklusive `place`, Desktop-Push → iPhone-Pull ohne Datenverlust, echter Konflikt mit Nachfrage ohne ungefragtes Überschreiben, CAS gegen veralteten Stand, Kategorie-Löschung hält das Ledger gültig, kein Schreibvorgang ohne Änderung, präzise Fehlermeldung, Rohlesen über 1 MB). Vier Fehler behoben: Kategorie-Löschung blockierte den Mac-Sync dauerhaft, Scheinkonflikt „beide geändert“ durch `meta.exportedAt`, Dateien über 1 MB auf beiden Seiten, unbrauchbare Fehlermeldung. Die native Suite deckt den Rohinhalt-Zweig zusätzlich ab.
 - [x] **Live-PWA geprüft (10.12.2026, 13:25 Uhr):** `https://globus69.github.io/CashCount/` liefert HTTP 200 (HTTPS erzwungen, HSTS), `last-modified` 10.12.2026 11:24:37 GMT aus dem Pages-Run `48535038983` (success, 24 s; Deployment-Record `github-pages`, SHA `f5992367`). Alle **18/18** Dateien aus `src/` sind online **bytegleich** (SHA-256, 0 Abweichungen, 0 HTTP-Fehler), die Cache-Version ist lokal wie online `cashcount-v14`, alle **16/16** App-Shell-Einträge liefern HTTP 200, ein unbekannter Pfad liefert HTTP 404 (kein SPA-Fallback). Manifest: „CashCount — Kassenbuch“, `start_url` `./index.html`, `display` standalone, 3 Icons, Theme `#0f766e`; Apple-Metadaten und Service-Worker-Registrierung vorhanden. Der ausgelieferte Inhalt ist unverändert gegenüber dem vorherigen Deployment, weil `src/` zwischen beiden Deployments bytegleich ist.
 
 ## Persönliche und externe Gates
@@ -25,6 +26,6 @@
 - [ ] **PERS-02 / SYNC-01 / SYNC-02:** Mac/iPhone, beide Dateien, identische Kategorien und referenzierte Buchungen, Konfliktwahl/-abbruch, Repository-Wechsel, Teilabschluss/Retry.
 - [ ] **PERS-03:** echter iPhone-Standort, Freigabe/Ablehnung, zweiter Besuch, leeres Betragsfeld, rote Notiz.
 - [ ] **FREIGABE-01:** persönliche Gesamtentscheidung nach [SELBSTTEST](../SELBSTTEST.md).
-- [ ] **DEPLOY-01:** iOS-Update nach bewusster Freigabe veröffentlichen. Push und Pages-Deploy sind technisch durch (10.12.2026); da `src/` unverändert ist, wurde kein neuer iOS-Stand veröffentlicht.
+- [ ] **DEPLOY-01:** iOS-Update nach bewusster Freigabe veröffentlichen. Push und Pages-Deploy sind technisch durch (10.12.2026); mit dem Geräteabgleich-Fix ist `src/` erstmals inhaltlich geändert und die Cacheversion auf **v15** erhöht — der Push veröffentlicht damit **einen echten neuen iOS-Stand**.
 
 Lokale Ad-hoc-Signatur, keine Apple-Notarisierung. Synthetische Prüfungen ersetzen weder native Dateidialoge noch echten GPS-/Zwei-Geräte-Betrieb.
