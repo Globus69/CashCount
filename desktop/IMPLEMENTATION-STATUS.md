@@ -1,6 +1,6 @@
 # CashCount · Integrationsstand
 
-**10.12.2026 · F01–F17 lokal technisch abgeschlossen.** Persönliche GUI-/GPS-/Zwei-Geräte-Freigabe und Live-Veröffentlichung offen. Aktuelle Belege: [Projektfortschritt](release/PROJEKT-FORTSCHRITT.md), [Checkliste](release/RELEASE-CHECKLIST.md), [Prüfbericht](build/verify/final-20261210-matrix-v2/report.json).
+**10.12.2026 · F01–F17 lokal technisch abgeschlossen.** Persönliche GUI-/GPS-/Zwei-Geräte-Freigabe und Live-Veröffentlichung offen. Aktuelle Belege: [Projektfortschritt](release/PROJEKT-FORTSCHRITT.md), [Checkliste](release/RELEASE-CHECKLIST.md), [Prüfbericht](build/verify/final-20261210-matrix-v3/report.json).
 
 Die native WebKit-Shell öffnet mit „Erfassen“ und navigiert außerdem zu Budget, Verteilung, Ausgaben, Auswertungen, Zielen, Planung, Umschlägen, Erstattungen und Einstellungen. Leere Daten führen zu bewusstem Einrichten/Import/Sync. Buchungen samt Metadaten werden erst nach erfolgreicher nativer Speicherung veröffentlicht; Fehler erhalten den Entwurf. Kein Browser-Datenbank-Fallback.
 
@@ -14,4 +14,4 @@ Optionales iOS-Ortslernen speichert `transactions[].place` nach Standortfreigabe
 
 Der private GitHub-Sync behält getrennte Ledger-v2-/Budgetdateien. Repositorygebundene Checkpoints und Recovery-Journal sichern Teilabschluss und Wiederaufnahme; Konfliktwahl ist an SHAs gebunden. `partial`, Abbruch und Fehler werden nie als vollständiger Erfolg gemeldet. Zugangsdaten gehören nicht in Root oder Backups.
 
-**Prüfstand:** Node 491/491, Native 484 Assertions einschließlich Journal, Release-Verifikation PASS mit allen neun Checks. Regulärer Build, Quellpaket (146 Quellen) und Release-Freeze `20261210-matrix-v2` sind erstellt. Die native Mac-App wurde gestartet und der Screen „Verteilung“ mit allen vier Reitern in WebKit geprüft; ein dabei gefundener Darstellungsfehler der Kennzahlenbeschriftung ist behoben und durch einen Regressionstest abgesichert. Mobile Änderungen sind durch ein exaktes Hashmanifest begrenzt; Workflows und Live-Deployment bleiben unberührt.
+**Prüfstand:** Node 491/491, Native 484 Assertions einschließlich Journal, Release-Verifikation PASS mit allen neun Checks. Regulärer Build, Quellpaket (146 Quellen) und Release-Freeze `20261210-matrix-v3` sind erstellt. Die native Mac-App wurde gestartet und der Screen „Verteilung“ mit allen vier Reitern in WebKit geprüft; ein dabei gefundener Darstellungsfehler der Kennzahlenbeschriftung ist behoben und durch einen Regressionstest abgesichert. Mobile Änderungen sind durch ein exaktes Hashmanifest begrenzt; Workflows und Live-Deployment bleiben unberührt.

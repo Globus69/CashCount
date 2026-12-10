@@ -11,7 +11,7 @@
 - [x] F16 iOS-Ortslernen: aktuelle Position, letzter Kauf, Betrag leer, Datum heute, Notiz rot und frei änderbar; manuelle Eingabe bei fehlender Position.
 - [x] F17 Verteilungsmatrix: Screen „Verteilung“ mit den Reitern Verteilung, Monats-Matrix, Prioritäts-Matrix und Jahr; reine Planung ohne Buchung; UX-Befunde B-01–B-07 geschlossen; native Matrix-Validierung an den JS-Kern angeglichen.
 - [x] Node **491/491**, Native **484 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
-- [x] Native Mac-App gestartet; Screen „Verteilung“ mit allen vier Reitern in WebKit geprüft (leer und mit Daten). Dabei gefundener Fehler („[object HTMLSpanElement]“ in der Kennzahlenbeschriftung) behoben und durch einen Regressionstest abgesichert.
+- [x] Native Mac-App gestartet; Screen „Verteilung“ mit allen vier Reitern in WebKit geprüft (leer und mit Daten, Abzüge unter `build/screenshots/verteilung-2026-12-10/`). Dabei gefundener Fehler („[object HTMLSpanElement]“ in der Kennzahlenbeschriftung) behoben und durch einen Regressionstest abgesichert.
 - [x] Releaseprüfung `PASS`, alle neun Checks Exit 0, Desktop-/iOS-Quellen vor/nach unverändert.
 - [x] iOS: 10 unveränderte und 8 beauftragte geänderte/neue Quellen durch [exaktes Hashmanifest](mobile-sources.json) gebunden; Offline-Shell vollständig, Cacheversion v14.
 - [x] Regulärer Mac-Build mit Ressourcenmanifest und strenger Codesign-Prüfung.
