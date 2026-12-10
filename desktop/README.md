@@ -1,6 +1,6 @@
 # CashCount Budget für Mac – Anleitung
 
-**Stand: 9. Dezember 2026.** Die native Mac-App wird als `desktop/build/CashCount Budget.app` gebaut. Das bisherige App-Artefakt ist ein Zwischenstand; ein unveränderlicher Release-Pfad folgt erst nach technischer Freigabe. App-Start, GUI und Abgleich mit zwei Geräten sind noch offen. Die iPhone-Oberfläche bleibt unverändert; Budgetbedienung auf dem iPhone kommt später. Der Sync mit dem bestehenden iPhone-Kassenbuch gehört bereits zur Mac-Version.
+**Stand: 10. Dezember 2026.** Die native Mac-App wird als `desktop/build/CashCount Budget.app` gebaut. Das bisherige App-Artefakt ist ein Zwischenstand; ein unveränderlicher Release-Pfad folgt erst nach technischer Freigabe. App-Start und GUI sind am 10.12.2026 am echten Fenster geprüft, der Abgleich mit zwei Geräten ist durchgeführt; die persönliche Gesamtabnahme bleibt offen. Die iPhone-Oberfläche bleibt unverändert; Budgetbedienung auf dem iPhone kommt später. Der Sync mit dem bestehenden iPhone-Kassenbuch gehört bereits zur Mac-Version.
 
 ## Erster Start
 
@@ -12,9 +12,13 @@
 
 Die App speichert ihren Arbeitsstand **getrennt** von CashCount auf dem iPhone. Sie greift nicht auf die iPhone-Datenbank oder ein Browserprofil zu. Ein Desktop-Backup ist eine private Finanzdatei und sollte an einem selbst gewählten geschützten Ort liegen. Der GitHub-Token bleibt derzeit **nur während der laufenden App im Prozessspeicher**; nach einem Neustart kann eine erneute Eingabe nötig sein. Eine dauerhafte Anmeldung ist nicht zugesagt.
 
-Beim Sync bleibt die vorhandene iPhone-Datei `cashcount-data.json` im Ledger-v2-Format. Die Mac-Budgets einschließlich der Desktop-Zuordnungen (`annotations[]`) liegen separat in `cashcount-budget-desktop.json`. Der iPhone-Sync übernimmt damit weiterhin Kassenbuchdaten; er zeigt und bearbeitet noch keine Mac-Budgets oder Desktop-Zuordnungen. Beide Dateien bilden zusammen den Mac-Stand. Bei **„Abbrechen“ im Konflikt** bleibt der Konflikt offen und es wird nichts überschrieben. **„Teilabschluss“** bedeutet: Die Ledgerdatei wurde übertragen, die Budgetdatei ist noch offen. Der private, repositorygebundene Sync-Checkpoint merkt dies mit `pendingBudget: true` und `version: 1` auch nach einem Neustart; danach erneut synchronisieren und den Status prüfen, bevor der Stand als vollständig gilt. Der Checkpoint gehört nicht ins Desktop-Backup. Eine echte Synchronisierung zwischen zwei Geräten wurde noch nicht persönlich geprüft.
+Beim Sync bleibt die vorhandene iPhone-Datei `cashcount-data.json` im Ledger-v2-Format. Die Mac-Budgets einschließlich der Desktop-Zuordnungen (`annotations[]`) liegen separat in `cashcount-budget-desktop.json`. Der iPhone-Sync übernimmt damit weiterhin Kassenbuchdaten; er zeigt und bearbeitet noch keine Mac-Budgets oder Desktop-Zuordnungen. Beide Dateien bilden zusammen den Mac-Stand. Bei **„Abbrechen“ im Konflikt** bleibt der Konflikt offen und es wird nichts überschrieben. **„Teilabschluss“** bedeutet: Die Ledgerdatei wurde übertragen, die Budgetdatei ist noch offen. Der private, repositorygebundene Sync-Checkpoint merkt dies mit `pendingBudget: true` und `version: 1` auch nach einem Neustart; danach erneut synchronisieren und den Status prüfen, bevor der Stand als vollständig gilt. Der Checkpoint gehört nicht ins Desktop-Backup. Der Abgleich zwischen zwei Geräten ist am 10.12.2026 durchgeführt: Push und Pull in beide Richtungen wurden am physischen iPhone und an der Mac-App bestätigt.
 
 Aktueller [technischer Abschluss und App-Paket](release/PROJEKT-FORTSCHRITT.md): F01–F16 implementiert, persönliche Abnahme offen.
+
+## Sync-Anzeige
+
+Die Kopfzeile oben rechts und der Kreis neben dem Logo zeigen jederzeit, ob noch etwas auf den privaten Abgleich wartet. Nach einer lokalen Eingabe steht dort **„Lokal gespeichert · Sync nötig“** und der Kreis ist rot; nach einem erfolgreichen Abgleich **„Synchronisiert“** mit grünem Kreis. Ohne bekannten veröffentlichten Stand bleibt die Anzeige neutral („Lokal geladen“). Die Prüfung läuft offline und ersetzt den Abgleich nicht: Ein Sync wird weiterhin in **Einstellungen → Private GitHub-Synchronisierung** ausgelöst.
 
 ## Erfassen und Kontostart
 

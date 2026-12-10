@@ -44,6 +44,8 @@ Ein Journal ohne bestätigten Remote-Write (weder `confirmedLedgerSha` noch `con
 
 Bei Pull-Übernahme bleibt der Null-Marker vor Root-Schreiben bestehen. Ein fehlgeschlagener Root- oder Checkpoint-Save meldet keinen Erfolg und erzwingt eine frische Remote-Inspektion; ein Pull erzeugt keinen Remote-Write.
 
+**Lokale Sync-Anzeige.** Die Shell bestimmt den Anzeigezustand `pending`/`synced`/`unknown` offline über `core/sync-pending.mjs`: Sie vergleicht die lokalen Fingerprints (Ledger und Budgetteil) mit den Hashes des gespeicherten Checkpoints und zeigt einen ausstehenden Abgleich an, ohne das Netz zu berühren. Ohne Repository-Verbindung (der Checkpoint ist repositorygebunden und nur nach dem Verbinden lesbar) bleibt der Zustand `unknown`; eine lokale Änderung in dieser Sitzung meldet trotzdem `pending`. Die Anzeige ist eine Oberflächenentscheidung und ändert den Sync-Ablauf, die Journal-Logik oder die Konfliktbehandlung nicht.
+
 `loadSyncState`/`saveSyncState` müssen den Checkpoint im privaten Desktop-Datenroot dem **exakt konfigurierten** `owner/repo` zuordnen. Das lokale Dateiformat ist versioniert und enthält keine Tokens:
 
 ```json
