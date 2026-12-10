@@ -252,6 +252,35 @@ test('Reiter melden aria-selected als true oder false und sind per Pfeiltaste be
   assert.equal(selected[0].textContent.trim(), 'Monats-Matrix');
 });
 
+test('Versteckte Reiter-Panels sind als hidden markiert und belegen keinen Platz', async () => {
+  const { readFileSync } = await import('node:fs');
+  const app = mountApp();
+  const panels = all(app.container, 'div').filter((node) => node.getAttribute('role') === 'tabpanel');
+  assert.equal(panels.length, 4);
+  const shown = panels.filter((node) => node.getAttribute('hidden') === null);
+  assert.equal(shown.length, 1, 'genau ein Reiter-Panel ist sichtbar');
+  for (const node of panels) {
+    if (node === shown[0]) continue;
+    assert.equal(node.getAttribute('hidden'), 'true');
+  }
+  await tab(app.container, 'Jahr').fire('click');
+  const after = all(app.container, 'div').filter((node) => node.getAttribute('role') === 'tabpanel');
+  const stillShown = after.filter((node) => node.getAttribute('hidden') === null);
+  assert.equal(stillShown.length, 1);
+  assert.equal(stillShown[0].getAttribute('aria-labelledby'), tab(app.container, 'Jahr').getAttribute('id'));
+  // Ohne eigene Regel hebt .vm-panel{display:grid} die Browser-Vorgabe
+  // [hidden]{display:none} auf: die inaktiven Panels belegen dann Platz und
+  // bleiben im Screenreader-Baum sichtbar.
+  const css = readFileSync(new URL('../ui/distribution.css', import.meta.url), 'utf8');
+  assert.match(css, /\.vm-panel\[hidden\]\{display:none\}/);
+});
+
+test('Leerzustaende der Reiter starten auf gleicher Hoehe', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../ui/distribution.css', import.meta.url), 'utf8');
+  assert.match(css, /\.state-card\{[^}]*margin:8px auto/);
+});
+
 test('Betrag zur Verfügung festlegen speichert den Monatsbetrag', async () => {
   const app = mountApp({ months: [{ month: MONTH, limitCents: null, categoryLimits: [] }] });
   await button(app.container, 'Betrag festlegen').fire('click');

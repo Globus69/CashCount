@@ -7,7 +7,8 @@
    und keine Breiten in Prozent: die Segmentbreiten setzt der Screen per CSSOM
    (element.style.flexGrow). */
 
-/* ===== 1. Token (--cc-*) — Hell ist Standard, Dunkel folgt dem System oder data-theme ===== */
+/* ===== 1. Token (--cc-*) — Hell ist Standard wie die übrigen Screens der App,
+   Dunkel nur auf ausdrückliche Freigabe (data-theme="dark") ===== */
 :root{
   --cc-bg:#f4f7f6;--cc-surface:#fff;--cc-surface-2:#eef6f4;
   --cc-ink:#142d37;--cc-ink-2:#526870;
@@ -28,23 +29,9 @@
   --cc-r-sm:8px;--cc-r-md:12px;--cc-r-lg:18px;
   --cc-fs-sm:13px;--cc-fs-md:14px;--cc-fs-base:16px;--cc-fs-lg:18px;--cc-fs-xl:24px;
 }
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --cc-bg:#0f2228;--cc-surface:#16313a;--cc-surface-2:#1c3d47;
-  --cc-ink:#e8f1ef;--cc-ink-2:#a9c2c0;
-  --cc-line:#2a4a54;--cc-line-ui:#7fa19c;
-  --cc-brand-900:#0b1d22;--cc-brand-800:#0f5f4c;--cc-brand-700:#16775f;--cc-brand-100:#1c3d47;--cc-on-brand:#fff;
-  --cc-nav-ink:#d0e4e2;--cc-nav-ink-2:#a9c2c0;--cc-nav-hover:#1e434d;--cc-nav-on-bg:#e5f7f0;--cc-nav-on-ink:#0b1d22;
-  --cc-focus:#9be8d2;--cc-halo:#0f2228;
-  --cc-ok-fg:#a6e8bf;--cc-ok-bg:#17402c;
-  --cc-warn-fg:#f4cf8b;--cc-warn-bg:#4a3410;
-  --cc-over-fg:#ffbcae;--cc-over-bg:#4d1d17;--cc-over-line:#ff8f7d;
-  --cc-none-fg:#bdd0d3;--cc-none-bg:#243a40;
-  --cc-free-fg:#b4ebdd;--cc-free-bg:#1b4a45;
-  --cc-area-res:#4fbfa5;--cc-area-fix:#6aa8e0;--cc-area-rec:#c98fc2;--cc-area-var:#e39a52;--cc-area-env:#9fb5bc;--cc-area-one:#ee86ae;
-  --cc-pat:rgba(15,34,40,.6);--cc-hatch:rgba(169,194,192,.5);
-  --cc-prio-must-bg:#d9efe9;--cc-prio-must-fg:#0f2228;--cc-prio-should-bg:#78b3a6;--cc-prio-should-fg:#0f2228;--cc-prio-could-bg:#3a6b72;--cc-prio-could-fg:#fff;
-  --cc-heat-0:#16313a;--cc-heat-1:#1d4247;--cc-heat-2:#245358;--cc-heat-3:#2b645f;--cc-heat-4:#327567;
-}}
+/* Die dunklen Werte gelten nur auf ausdrückliche Freigabe: Die übrigen Screens der
+   App sind fest auf hell ausgelegt (styles.css kennt keine Systemregel). Ohne diese
+   Freigabe erschiene der Screen im dunklen System und bräche mit der hellen App. */
 :root[data-theme="dark"]{
   --cc-bg:#0f2228;--cc-surface:#16313a;--cc-surface-2:#1c3d47;
   --cc-ink:#e8f1ef;--cc-ink-2:#a9c2c0;
@@ -69,7 +56,6 @@
    die bestehenden Screens (Budget, Ausgaben, Auswertungen, Ziele, Planung, Umschläge,
    Erstattungen, Einstellungen, Erfassen) sichtbar unverändert bleiben. */
 :is(.vm-screen,.vm-panel,.vm-months){color:var(--cc-ink);font-size:var(--cc-fs-base);color-scheme:light}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) :is(.vm-screen,.vm-panel,.vm-months){color-scheme:dark}}
 :root[data-theme="dark"] :is(.vm-screen,.vm-panel,.vm-months){color-scheme:dark}
 
 /* Fokusring im Geltungsbereich: Ring + Halo, wie im Entwurf (B-03). */
@@ -103,13 +89,22 @@
 :is(.vm-screen,.vm-panel,.vm-months) .help-button[aria-expanded="true"]{background:var(--cc-brand-700);border-color:var(--cc-brand-700);color:var(--cc-on-brand)}
 :is(.vm-screen,.vm-panel,.vm-months) .help-box{background:var(--cc-surface-2);border-left-color:var(--cc-brand-700);color:var(--cc-ink)}
 :is(.vm-screen,.vm-panel,.vm-months) .form-error{color:var(--cc-over-fg)}
-:is(.vm-screen,.vm-panel,.vm-months) .state-card{background:var(--cc-surface);border-color:var(--cc-line);color:var(--cc-ink)}
+/* Leerzustände im Screen: die Bestandsklasse .state-card trägt 55px Versatz für die
+   Bildschirmansichten der übrigen Screens. Zwischen den Reitern dieses Screens
+   würde der Versatz die Reiter unterschiedlich weit unten beginnen lassen, darum
+   derselbe schmale Aufbau wie in der Monats-Matrix (.vm-months-empty). */
+:is(.vm-screen,.vm-panel,.vm-months) .state-card{background:var(--cc-surface);border-color:var(--cc-line);color:var(--cc-ink);margin:8px auto;text-align:left}
 
 /* ===== 3. Screen, Reiter, Monatswahl, Kennzahlen ===== */
 .vm-screen{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--cc-s5);min-width:0;background:var(--cc-bg)}
 .vm-screen>*{min-width:0}
 .vm-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--cc-s5);padding-top:var(--cc-s5);min-width:0}
 .vm-panel>*{min-width:0}
+/* Verborgene Reiter-Panels: ohne diese Regel hebt die eigene display-Regel oben die
+   Vorgabe des Browsers ([hidden]{display:none}) auf. Jedes inaktive Panel belegte dann
+   24px Platz (der Inhalt rückte mit jedem Reiter nach rechts tiefer) und blieb im
+   Screenreader-Baum sichtbar. */
+.vm-panel[hidden]{display:none}
 
 .vm-draftbar{min-width:0;display:flex;gap:16px;align-items:center;flex-wrap:wrap;border:2px dashed var(--cc-line-ui);border-radius:var(--cc-r-md);padding:10px 14px;margin-bottom:20px;font-size:14px}
 .vm-draftbar label{display:flex;gap:8px;align-items:center;font-weight:650}
