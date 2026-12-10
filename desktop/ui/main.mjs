@@ -1,5 +1,6 @@
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { createSyncClient, fingerprint, budgetPart, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
+import { localSyncHashes, sameSyncHashes, pendingSyncState, SYNC_PENDING, SYNC_SYNCED, SYNC_UNKNOWN } from '../core/sync-pending.mjs';
 import { reconcileAdditionalAccounts } from '../core/accounts.mjs';
 import { hasNativeBridge, nativeRequest } from './native-bridge.mjs';
 
@@ -107,6 +108,7 @@ export function mountApp(root = document) {
   const view = root.getElementById('view');
   const title = root.getElementById('page-title');
   const status = root.getElementById('storage-status');
+  const brandMark = root.getElementById('brand-mark');
   const notice = root.getElementById('notice');
   const syncDecision = root.getElementById('sync-decision');
   if (!navigation || !view || !title || !status || !notice || !syncDecision) throw new Error('App-Shell unvollständig');
@@ -119,6 +121,15 @@ export function mountApp(root = document) {
   let renderId = 0;
   let checkpoint = null;
   let activeJournal = null;
+  // Sync-Anzeige: publishedHashes = zuletzt bekannter veroeffentlichter Stand,
+  // localHashes = letzter lokaler Stand, localChanged = lokale Aenderung seitdem.
+  let publishedHashes = null;
+  let publishedVersion = 0;
+  let localHashes = null;
+  let localChanged = false;
+  let syncState = SYNC_UNKNOWN;
+  let syncInProgress = false;
+  let statusBaseMessage = 'Lokal geladen';
   // A durable marker is written before an operation can change either side.
   // After a crash it forces a fresh remote inspection instead of reusing an
   // old root/checkpoint pair as a write base.
@@ -209,6 +220,7 @@ export function mountApp(root = document) {
     if (!config?.configured || typeof config.repo !== 'string') throw new Error('Bitte zuerst die private GitHub-Verbindung konfigurieren.');
     const loaded = await nativeRequest('loadSyncState', null);
     checkpoint = loaded === null || isRecoveryMarker(loaded) ? null : { version: 1, ...loaded };
+    setPublishedHashes(checkpoint);
     activeJournal = null;
     const journal = await nativeRequest('loadSyncJournal', null);
     if (journal !== null) await recoverJournal(journal);
@@ -225,6 +237,7 @@ export function mountApp(root = document) {
     const result = await nativeRequest('saveSyncState', { state });
     if (result?.saved !== true) throw new Error('Sync-Checkpoint wurde nicht gespeichert. Bitte erneut prüfen.');
     checkpoint = { version: 1, ...state };
+    setPublishedHashes(checkpoint);
   }
   async function finishJournal() {
     if (!activeJournal) return;
@@ -244,6 +257,76 @@ export function mountApp(root = document) {
   function setStatus(message, kind = 'ready') {
     status.textContent = message;
     status.dataset.kind = kind;
+  }
+  // Der Zustand darf nie nur farblich erkennbar sein: der Kreis bekommt einen
+  // Text fuer Screenreader und Tooltip, die Kopfzeile nennt den Zustand im Klartext.
+  const BRAND_LABELS = {
+    [SYNC_PENDING]: 'Sync nötig: lokale Änderungen warten auf Veröffentlichung.',
+    [SYNC_SYNCED]: 'Synchronisiert: lokale Daten entsprechen dem veröffentlichten Stand.',
+    [SYNC_UNKNOWN]: 'Sync-Status unbekannt: noch kein veröffentlichter Stand vorhanden.',
+  };
+  function setBrandState(state) {
+    if (!brandMark) return;
+    brandMark.dataset.state = state;
+    const label = BRAND_LABELS[state] ?? BRAND_LABELS[SYNC_UNKNOWN];
+    brandMark.setAttribute('aria-label', label);
+    brandMark.setAttribute('title', label);
+  }
+  function setPublishedHashes(value) {
+    publishedVersion++;
+    publishedHashes = value && typeof value.ledgerHash === 'string' && typeof value.budgetHash === 'string'
+      ? { ledgerHash: value.ledgerHash, budgetHash: value.budgetHash }
+      : null;
+  }
+  async function refreshPendingState() {
+    const data = store.getData();
+    if (!data) return syncState;
+    let hashes = null;
+    try { hashes = await localSyncHashes(data); }
+    catch { return syncState; }
+    if (localHashes && !sameSyncHashes(localHashes, hashes)) localChanged = true;
+    localHashes = hashes;
+    syncState = pendingSyncState({ local: hashes, published: publishedHashes, changed: localChanged });
+    return syncState;
+  }
+  function applySyncState(baseMessage = statusBaseMessage, baseKind = 'ready') {
+    if (syncState === SYNC_PENDING) {
+      setStatus(`${baseMessage} · Sync nötig`, 'pending');
+      setBrandState(SYNC_PENDING);
+    } else if (syncState === SYNC_SYNCED) {
+      setStatus('Synchronisiert', 'synced');
+      setBrandState(SYNC_SYNCED);
+    } else {
+      setStatus(baseMessage, baseKind);
+      setBrandState(SYNC_UNKNOWN);
+    }
+  }
+  // Liest nur den bereits gespeicherten Checkpoint, ohne Netz und ohne Journal-Rettung.
+  // Ein zwischenzeitlich aktualisierter Stand (z. B. durch einen laufenden Sync) gewinnt.
+  async function loadPublishedState() {
+    const version = publishedVersion;
+    try {
+      const loaded = await nativeRequest('loadSyncState', null);
+      if (version !== publishedVersion) return;
+      setPublishedHashes(loaded === null || isRecoveryMarker(loaded) ? null : loaded);
+    } catch {
+      if (version === publishedVersion) setPublishedHashes(null);
+    }
+  }
+  // Frischt den bekannten Veroeffentlichungsstand auf (z. B. nach dem Verbinden mit dem Repository).
+  async function refreshSyncState() {
+    if (syncInProgress) return syncState;
+    try { await ensureCheckpoint(); }
+    catch { await loadPublishedState(); }
+    await refreshPendingState();
+    if (!syncInProgress) applySyncState(statusBaseMessage);
+    return syncState;
+  }
+  // Liest nur lokal (Datei und Hash), ohne Netz und ohne Journal-Rettung.
+  async function refreshPublishedState() {
+    await loadPublishedState();
+    await refreshPendingState();
+    if (!syncInProgress) applySyncState(statusBaseMessage);
   }
   function notify(message, kind = 'info') {
     notice.textContent = String(message);
@@ -269,7 +352,9 @@ export function mountApp(root = document) {
     try {
       const result = await store.updateData(next, options);
       initialEmpty = false;
-      setStatus('Lokal gespeichert');
+      statusBaseMessage = 'Lokal gespeichert';
+      await refreshPendingState();
+      applySyncState(statusBaseMessage);
       return result;
     } catch (error) {
       setStatus('Speichern fehlgeschlagen', 'error');
@@ -329,6 +414,8 @@ export function mountApp(root = document) {
   }
   async function inspectSyncStatus() {
     await ensureCheckpoint();
+    await refreshPendingState();
+    applySyncState(statusBaseMessage);
     const result = await syncClient.inspect(store.getData(), checkpoint);
     if (result.status === 'invalid') throw new Error(result.error?.message || 'Remote-Daten sind ungültig.');
     if (activeJournal?.confirmedLedgerSha) return 'Teilabschluss: Budgetdatei ausstehend; erneute Synchronisierung möglich.';
@@ -340,7 +427,7 @@ export function mountApp(root = document) {
     if (result.remoteChanged) return 'Entfernte Änderungen warten auf Übernahme.';
     return 'Lokale und entfernte Daten stimmen überein.';
   }
-  async function runSync() {
+  async function performSync() {
     await ensureCheckpoint();
     const local = store.getData();
     if (activeJournal && !await localMatchesJournal(activeJournal, local))
@@ -421,6 +508,29 @@ export function mountApp(root = document) {
     await finishJournal();
     return { status: 'synced', message: 'Lokale Daten vollständig synchronisiert.' };
   }
+  // Der Sync laeuft unter einer eigenen Statusanzeige; danach zaehlt der Zustand wieder:
+  // veröffentlicht (gruen), ausstehend (rot) oder unbekannt.
+  async function runSync() {
+    syncInProgress = true;
+    setStatus('Synchronisierung läuft …', 'saving');
+    try {
+      const result = await performSync();
+      localChanged = false;
+      await refreshPendingState();
+      applySyncState(statusBaseMessage);
+      return result;
+    } catch (error) {
+      await refreshPendingState();
+      if (error?.code === 'USER_CANCELLED') applySyncState(statusBaseMessage);
+      else {
+        setStatus('Synchronisierung fehlgeschlagen', 'error');
+        setBrandState(syncState === SYNC_PENDING ? SYNC_PENDING : SYNC_UNKNOWN);
+      }
+      throw error;
+    } finally {
+      syncInProgress = false;
+    }
+  }
   const ctx = {
     getData: store.getData,
     updateData: save,
@@ -430,6 +540,7 @@ export function mountApp(root = document) {
     subscribe: store.subscribe,
     getSyncStatus,
     syncNow,
+    refreshSyncState,
     navigate: select,
     importBackup: importFirstBackup,
   };
@@ -500,9 +611,10 @@ export function mountApp(root = document) {
     render();
     try {
       if (!hasNativeBridge()) throw new Error('Die Verbindung zur Mac-App ist nicht verfügbar. Bitte die App erneut öffnen.');
-      const data = await store.load();
+      await store.load();
       initialEmpty = store.wasMissing;
-      setStatus(initialEmpty ? 'Leeres Profil' : 'Lokal geladen');
+      statusBaseMessage = initialEmpty ? 'Leeres Profil' : 'Lokal geladen';
+      setStatus(statusBaseMessage);
     } catch (error) {
       loadError = error;
       setStatus('Laden fehlgeschlagen', 'error');
@@ -510,6 +622,9 @@ export function mountApp(root = document) {
       loading = false;
       render();
     }
+    // Der Veroeffentlichungsstand wird nach dem Rendern nachgezogen: das Laden der
+    // Ansicht wartet nicht auf Datei und Hash.
+    if (!loadError) await refreshPublishedState();
   }
   for (const [key, label] of pages) {
     const item = button(label, () => select(key));
@@ -518,7 +633,7 @@ export function mountApp(root = document) {
     navigation.append(item);
   }
   load();
-  return { store, select, reload: load, getSyncStatus, syncNow };
+  return { store, select, reload: load, getSyncStatus, syncNow, updateData: save, refreshSyncState };
 }
 
 if (typeof document !== 'undefined') mountApp();

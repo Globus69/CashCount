@@ -195,6 +195,9 @@ export function mount(container, ctx) {
         if (result?.configured !== true) throw new Error('GitHub-Konfiguration wurde nicht bestätigt.');
         tokenDraft = '';
         message = 'Private GitHub-Verbindung konfiguriert.'; ctx.notify(message);
+        // Der bekannte Veroeffentlichungsstand wird erst jetzt lesbar: die Kopfzeile
+        // zeigt danach an, ob noch ein Sync noetig ist.
+        if (typeof ctx.refreshSyncState === 'function') { try { await ctx.refreshSyncState(); } catch { /* Anzeige bleibt bestehen */ } }
       } else if (action === 'getSyncStatus') {
         syncStatus = typeof result === 'string' && syncDescriptions.has(result) ? result
           : result?.configured === true ? 'Private GitHub-Verbindung konfiguriert.'

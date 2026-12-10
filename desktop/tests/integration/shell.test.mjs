@@ -206,6 +206,7 @@ test('empty first start pulls a synthetic mobile ledger through the native sync 
     assert.equal(calls.filter(([operation]) => operation === 'replaceState').length, 1);
     assert.equal(calls.filter(([operation]) => operation === 'saveSyncState').length, 2);
     assert.equal(calls.filter(([operation, payload]) => operation === 'github' && payload.action === 'write').length, 0);
+    assert.equal(ids.get('storage-status').textContent, 'Synchronisiert');
   } finally {
     globalThis.document = previousDocument;
     delete globalThis.cashCountNative;
