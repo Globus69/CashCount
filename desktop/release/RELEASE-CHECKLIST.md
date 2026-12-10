@@ -1,6 +1,6 @@
 # CashCount · Releaseprüfung Mac und iOS
 
-**09.12.2026 · F01–F16.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261209-complete/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
+**10.12.2026 · F01–F17.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261210-matrix/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
 
 ## Technische Gates
 
@@ -9,7 +9,8 @@
 - [x] F14 „Erfassen“ als Startseite; Ausgaben, Einnahmen, Transfers und explizite Kategorieanlage.
 - [x] F15 gemeinsamer v2-Kategoriebestand: iOS-Import und Neustart ohne CONFIG-Neuanlage, atomarer Import, Konfliktabbruch und Dirty-Erhalt.
 - [x] F16 iOS-Ortslernen: aktuelle Position, letzter Kauf, Betrag leer, Datum heute, Notiz rot und frei änderbar; manuelle Eingabe bei fehlender Position.
-- [x] Node **302/302**, Native **272 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
+- [x] F17 Verteilungsmatrix: Screen „Verteilung“ mit den Reitern Verteilung, Monats-Matrix, Prioritäts-Matrix und Jahr; reine Planung ohne Buchung; UX-Befunde B-01–B-07 geschlossen; native Matrix-Validierung an den JS-Kern angeglichen.
+- [x] Node **490/490**, Native **484 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
 - [x] Releaseprüfung `PASS`, alle neun Checks Exit 0, Desktop-/iOS-Quellen vor/nach unverändert.
 - [x] iOS: 10 unveränderte und 8 beauftragte geänderte/neue Quellen durch [exaktes Hashmanifest](mobile-sources.json) gebunden; Offline-Shell vollständig, Cacheversion v14.
 - [x] Regulärer Mac-Build mit Ressourcenmanifest und strenger Codesign-Prüfung.

@@ -1,6 +1,6 @@
 # CashCount · technischer Abschluss Mac und iOS
 
-**Stand: 09.12.2026 · F01–F16.** Die native Mac-App und die angepasste iOS-PWA sind lokal fertiggestellt. Persönliche App-/GPS-/Zwei-Geräte-Abnahme und Veröffentlichung des iOS-Updates stehen aus. Maßgeblicher [Prüfbericht](../build/verify/final-20261209-complete/report.json).
+**Stand: 10.12.2026 · F01–F17.** Die native Mac-App und die angepasste iOS-PWA sind lokal fertiggestellt. Persönliche App-/GPS-/Zwei-Geräte-Abnahme und Veröffentlichung des iOS-Updates stehen aus. Maßgeblicher [Prüfbericht](../build/verify/final-20261209-complete/report.json).
 
 ## Kontokalibrierung
 
@@ -20,15 +20,23 @@ Nach Aktivierung von „Standort merken & Auswahl vorbelegen“ und Standortfrei
 
 Erkennung im Umkreis von 50 m bei höchstens 75 m gemeldeter Ungenauigkeit. Mehrere ähnlich nahe Orte werden zur Auswahl angezeigt. Bei verweigerter oder ungenauer Position bleiben manuelle Eingabe und Speichern möglich. Keine laufende Positionsüberwachung oder externe Karten-/Geschäftsabfrage. Präzise Koordinaten werden mit dem Backup und beim privaten GitHub-Sync mit übertragen; die Aktivierungsoberfläche erklärt dies. Der Ortsname erscheint nach Sync auch in Desktop-Ausgaben und Auswertungen; eine ausdrückliche Desktop-Zuordnung hat Vorrang.
 
+## Verteilungsmatrix
+
+Der Screen **„Verteilung“** steht in der Navigation direkt nach „Budget“. Er verteilt den verfügbaren Monatsbetrag (`budget.months[].limitCents`) auf Bereiche, Rücklagen sowie dauernde und wiederkehrende Ausgaben und zeigt die Planung in vier Reitern: **Verteilung** (Bereiche, gestapelter Balken, nicht Verplantes), **Monats-Matrix** (Bereich × Monat, Plan/Ist), **Prioritäts-Matrix** (Kostenart × Muss/Soll/Kann) und **Jahr** (Jahresplanung aus einem Monat). Oberhalb der Reiter stehen Monatswahl und vier Kennzahlen (Zur Verfügung, Verplant, Rest/Überplant, Muss-Posten).
+
+Bearbeiten läuft ausschließlich über `core/distribution-edit.mjs` und `core/distribution-year.mjs`: Betrag zur Verfügung, Bereiche anlegen/umbenennen/löschen, Posten anlegen/ändern/löschen, Vorschläge übernehmen, Übernahme aus dem Vormonat, Jahresplanung mit Anteilen oder Summen. **Reine Planung:** keine Buchung, kein Kontostand, kein Eingriff in das mobile Ledger; Allokationen sind reine Planmarkierungen. Priorität und Kostenart bleiben „nicht gesetzt“, bis sie ausdrücklich gewählt werden. Ein Limit lässt sich nur entfernen, wenn im Monat keine Posten verplant sind; sonst verweigert der Kern das Entfernen mit einer Meldung, statt Daten stillschweigend zu kürzen. Der Budget-Screen verweigert dasselbe: Ein Gesamtlimit unter der Summe der im Screen „Verteilung“ geplanten Posten wird abgewiesen, mit einem Hinweis auf den Screen „Verteilung“.
+
+Die UX-Befunde B-01 bis B-07 aus `desktop/build/chef-round/matrix-ux/review.md` sind geschlossen: kein erzeugtes `<style>` und kein Inline-`style` (CSP-konform), Fokusring und Rahmen kontraststark, genau eine `h1` je Seite, Screenreader-Texte vom sichtbaren Text getrennt, Sprunglink zum Hauptbereich, eigene Token `--cc-*` in `ui/distribution.css` für Hell und Dunkel. Die native Validierung der Matrix ist an den JS-Kern angeglichen: `null` bei Bezugsfeldern, Priorität und Kostenart heißt „nicht gesetzt“.
+
 ## Prüfbelege und Pakete
 
-- **Node: 302/302**, Exit 0, keine ausgelassenen Tests.
-- **Native: 272 Assertions**, Exit 0; Host/GitHub 217 und Journal 55, alle drei Abschlussmarker.
+- **Node: 490/490**, Exit 0, keine ausgelassenen Tests; drei Läufe hintereinander wiederholt.
+- **Native: 484 Assertions**, Exit 0; Host, GitHub und Journal, alle drei Abschlussmarker.
 - **Release-Verifikation: PASS**, Vollmodus, alle neun Checks Exit 0 und stabile Quellhashes einschließlich iOS-Quellen.
 - Mobile Grenze: **18 Quellen**, davon **10 bytegleich** mit Baseline `16cdb72`, **8 ausdrücklich beauftragte Änderungen/Ergänzungen** laut [SHA-256-Manifest](mobile-sources.json), keine unerwarteten Änderungen. Ledger-v2-Root und getrennte Desktop-Budgetdatei bleiben erhalten.
 - Browser-Bedienläufe mit erfundenen Daten: Mac-Erfassen, Speichern, Kalibrierungsvorschau/-bestätigung und Auswertungen; iOS mit simulierter Position, leerem Betrag, roter Notiz, Bearbeiten und Lernen der letzten Kategorie. Kein echter Standort, kein Live-Repository.
-- [Mac-App-ZIP](<../build/releases/20261209-complete/CashCount Budget.zip>), [native App](<../build/releases/20261209-complete/CashCount Budget.app>), [iOS-PWA-ZIP](<../build/releases/20261209-complete/CashCount iOS.zip>) und [Freeze-Hashmanifest](../build/releases/20261209-complete/SHA256-MANIFEST.json).
-- Deterministisches Quellpaket und dessen Hashbericht sind im [Übergabeprotokoll](../../docs/UEBERGABE-2026-12-09.md) verlinkt.
+- [Mac-App-ZIP](<../build/releases/20261210-matrix/CashCount Budget.zip>), [native App](<../build/releases/20261210-matrix/CashCount Budget.app>), [iOS-PWA-ZIP](<../build/releases/20261210-matrix/CashCount iOS.zip>) und [Freeze-Hashmanifest](../build/releases/20261210-matrix/SHA256-MANIFEST.json).
+- Deterministisches Quellpaket mit SHA-256-Bericht im Build-Verzeichnis (`CashCount-Budget-v1-source-<UTC-Zeitstempel>.zip`, 146 Quellen); der Prüfbericht zum Freeze liegt unter `desktop/build/verify/final-20261210-matrix/report.json`, das Übergabeprotokoll der ersten Welle unter [UEBERGABE-2026-12-09](../../docs/UEBERGABE-2026-12-09.md).
 
 F01–F12 (Budgets, Ziele, Planung, Umschläge, Erstattungen, Ausgaben-Zuordnung, Auswertungen und Hilfen) bleiben integriert. Der Tag-Datenverlust bei Kommas/Quotes ist durch drei Regressionstests abgesichert; Einzelbuchungs-Netto und Monats-Netto sind beschriftet unterschieden. Details: [Erfassungs-/iOS-Abnahme](../review/ERFASSUNG-IOS-ABNAHME.md) und [F12-Abnahme](../review/F12-ABNAHME.md).
 
