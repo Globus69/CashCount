@@ -18,6 +18,8 @@ Beim Lesen werden Ledgerdatei und Budgetdatei zunächst jeweils für sich geprü
 
 Der Host gibt ausschließlich diese beiden Dateinamen weiter und nutzt nur `https://api.github.com/repos/{owner}/{repo}/contents/{file}`. Keine andere URL, kein Ref, Branch oder Pfadparameter aus JavaScript. Der Host muss `GitHubTransport.swift` in `build-mac.sh` mitkompilieren.
 
+Das Sync-Repository muss **privat** sein; die Desktop-App weist öffentliche Repositories ab ("Repository ist nicht nachweislich privat"). Es kann ein **eigenes** privates Repository sein: das Hosting-Repository der PWA muss auf dem kostenlosen GitHub-Plan öffentlich bleiben, weil GitHub Pages dort nur für öffentliche Repositories verfügbar ist. Beide Seiten nennen dasselbe `owner/repo`; Checkpoints und Journal sind an genau dieses Repository gebunden, ein Repository-Wechsel übernimmt keinen fremden Checkpoint.
+
 ## Core API für die Oberfläche
 
 `createSyncClient(transport)` aus `core/sync.mjs`; `transport` hat `readFile(file)` und `writeFile(file,content,expectedSha)` als async Methoden. Der Bridge-Adapter ist `{readFile:file=>request('github',{action:'read',file}),writeFile:(file,content,expectedSha)=>request('github',{action:'write',file,content,expectedSha})}`. Der Core behandelt `{missing:true}` als nicht vorhandene Datei. Keine Token in Core-Argumenten.

@@ -24,7 +24,8 @@
 ## Persönliche und externe Gates
 
 - [ ] **PERS-01:** native Fenster, Dateidialoge, Importvorschau/Abbruch, Export und Neustart.
-- [ ] **PERS-02 / SYNC-01 / SYNC-02:** Mac/iPhone, beide Dateien, identische Kategorien und referenzierte Buchungen, Konfliktwahl/-abbruch, Repository-Wechsel, Teilabschluss/Retry.
+- [ ] **PERS-02:** Mac/iPhone mit eigenen Sicherungen, beide Dateien, identische Kategorien und referenzierte Buchungen.
+- [x] **SYNC-01 / SYNC-02 (technisch, 10.12.2026):** echter Lauf gegen das private Repository `Globus69/CashCount-Sync` mit echtem Token, fertiger Mac-App und live veröffentlichter PWA — Push/Pull in beiden Richtungen, identische Git-SHA, Konflikt **mit** Abbrechen ohne Schreibvorgang, ausdrückliche Übernahme, Repository-Wechsel ohne fremde Checkpoints. Offen: physisches iPhone (Developer Mode) und `partial`-Retry über Neustart.
 - [ ] **PERS-03:** echter iPhone-Standort, Freigabe/Ablehnung, zweiter Besuch, leeres Betragsfeld, rote Notiz.
 - [ ] **FREIGABE-01:** persönliche Gesamtentscheidung nach [SELBSTTEST](../SELBSTTEST.md).
 - [ ] **DEPLOY-01:** iOS-Update nach bewusster Freigabe veröffentlichen. Push und Pages-Deploy sind technisch durch (10.12.2026, 14:44 Uhr); mit dem Geräteabgleich-Fix ist `src/` erstmals inhaltlich geändert und die Cacheversion auf **v15** erhöht — der Push hat damit **einen echten neuen iOS-Stand** veröffentlicht (18/18 Dateien bytegleich, Run `48548481950`). Offen bleibt die persönliche Prüfung des Updates auf dem iPhone.

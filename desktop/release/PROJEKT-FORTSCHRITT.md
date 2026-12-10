@@ -41,6 +41,28 @@ Vier Fehler fielen auf und sind behoben:
 
 Die native Suite deckt den Rohinhalt-Zweig zusätzlich mit zwei Assertions ab (Inhalt und Adresse). Alle Prüfungen liefen mit synthetischen Daten; ein echtes Repository mit Token, echte Geräte und der echte iPhone-Standort bleiben persönlich zu prüfen (SYNC-01/SYNC-02, PERS-02, PERS-03).
 
+## Echter Zwei-Geräte-Sync gegen das private Repository (10.12.2026)
+
+Der Sync wurde **echt** ausgeführt: privates Repository `Globus69/CashCount-Sync` auf dem GitHub-Konto des Nutzers, echtes Token, die fertige native Mac-App (`CashCount Budget.app`) und die **live veröffentlichte** PWA (`https://globus69.github.io/CashCount/`). Beide Seiten sprechen die echte Contents-API an; die geschriebenen Dateien und ihre Commits sind im Repository einsehbar.
+
+**Sichtbarer Ablauf (alle Schritte mit echtem Token):**
+
+1. Die Desktop-App meldet „Private GitHub-Verbindung konfiguriert“ und liest „Noch kein Remote-Ledger vorhanden.“ — der Host prüft die Privatheit des Repositories und weist öffentliche Repositories ab.
+2. **Desktop → GitHub:** „Lokale Daten veröffentlichen“ schreibt `cashcount-data.json` (Ledger v2: `meta.app "CashCount"`, `version 2`) und `cashcount-budget-desktop.json` (`app "CashCountBudgetDesktop"`, `version 1`, `revision 1`, `ledgerSha`, `budgetDesktopVersion 1`) mit CAS; zwei echte Commits entstehen.
+3. **GitHub → iPhone:** Der mobile Client zieht denselben Bestand; die Git-Blob-SHA stimmt auf beiden Seiten überein (`c7a1d429…`), Konten und fünf Buchungen sind identisch.
+4. **iPhone → GitHub:** Eine neue Buchung (450 Cent, mit `place`) wird veröffentlicht; die Datei-SHA wechselt auf `cd763e0c…`.
+5. **GitHub → Desktop:** Die Desktop-App übernimmt die Änderung; der Checkpoint `ledgerSha` entspricht danach exakt der neuen Remote-SHA.
+6. **Konflikt auf dem iPhone:** Lokale und entfernte Änderung → Nachfrage „Sync-Konflikt: Auf diesem Gerät UND in der Cloud gibt es Änderungen“ → „Cloud-Stand übernehmen“ verwirft die lokale Änderung **nach ausdrücklicher Wahl**.
+7. **Konflikt auf dem Desktop:** Lokale und entfernte Änderung → Dialog „Synchronisierung prüfen …“ → **„Abbrechen“**: die Remote-SHA bleibt unverändert und der lokale Stand behält seine Änderung (kein Schreibvorgang). Der zweite Lauf mit **„Remote-Daten übernehmen“** übernimmt die Remote-Fassung; die nicht veröffentlichte lokale Änderung verschwindet erst durch diese ausdrückliche Entscheidung.
+8. **Repository-Wechsel:** Umstellung auf ein zweites privates Repository → „Noch kein Remote-Ledger vorhanden.“ (keine Daten und kein Checkpoint des ersten Repositories). Zurückumstellung → „Lokale und entfernte Daten stimmen überein.“ — die Checkpoints sind repositorygebunden.
+
+**Grenzen dieses Laufs (ehrlich benannt):**
+
+- Das **physische iPhone** (iPhone 14 Pro Max, gepaart) war nicht bedienbar: iPhone Mirroring verweigert die Verbindung in dieser Region („Verbindung zum iPhone nicht möglich“), und `devicectl` kann am Gerät weder Apps starten noch den Bildschirm aufnehmen, weil der **Developer Mode nicht aktiviert** ist. Die mobile Seite lief deshalb in einem Browser gegen die **live veröffentlichte PWA** — identischer Quelltext (18/18 Dateien bytegleich, Cache `cashcount-v15`), nur der Gerätetyp unterscheidet sich. Die Prüfung auf dem physischen iPhone bleibt offen.
+- Die **iOS-Simulatoren** sind installiert, aber in dieser Xcode-Installation fehlt die `Simulator.app`; ohne sie lässt sich die Simulator-Oberfläche nicht bedienen.
+- **Nur synthetische Daten:** Die Testbelegdaten stammen aus `tests/integration/fixtures.mjs` („Test Bargeld“, „Test Giro“ …). Die echten Nutzerdaten der App wurden vor dem Lauf gesichert, durch synthetische Daten ersetzt und danach **byteidentisch** wiederhergestellt (SHA-256 `9fe6918c…` vor und nach dem Lauf, Verzeichnis wieder im Ausgangszustand). Es wurden keine echten Finanzdaten übertragen.
+- **Repository-Sichtbarkeit:** Alle Repositories des Kontos sind jetzt privat, **außer `CashCount`** — GitHub Pages läuft auf dem aktuellen Plan nur für öffentliche Repositories (Sonde: `HTTP 422 “Your current plan does not support GitHub Pages for this repository”`). Mit einem Pro-Plan kann auch `CashCount` privat werden. Neu angelegt: `CashCount-Sync` (Daten) und `CashCount-Sync-Test2` (Wechseltest, leer).
+
 ## Prüfbelege und Pakete
 
 - **Node: 501/501**, Exit 0, keine ausgelassenen Tests; wiederholt ausgeführt. Die acht neuen Kopplungstests decken den Geräteabgleich iOS ↔ Mac ab.
