@@ -1,6 +1,6 @@
 # CashCount · Releaseprüfung Mac und iOS
 
-**10.12.2026 · F01–F17.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261210-matrix/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
+**10.12.2026 · F01–F17.** Technischer Abschluss mit vollständiger [Prüfevidenz](../build/verify/final-20261210-matrix-v4/report.json); persönliche Freigabe und Live-Veröffentlichung offen.
 
 ## Technische Gates
 
@@ -10,12 +10,12 @@
 - [x] F15 gemeinsamer v2-Kategoriebestand: iOS-Import und Neustart ohne CONFIG-Neuanlage, atomarer Import, Konfliktabbruch und Dirty-Erhalt.
 - [x] F16 iOS-Ortslernen: aktuelle Position, letzter Kauf, Betrag leer, Datum heute, Notiz rot und frei änderbar; manuelle Eingabe bei fehlender Position.
 - [x] F17 Verteilungsmatrix: Screen „Verteilung“ mit den Reitern Verteilung, Monats-Matrix, Prioritäts-Matrix und Jahr; reine Planung ohne Buchung; UX-Befunde B-01–B-07 geschlossen; native Matrix-Validierung an den JS-Kern angeglichen.
-- [x] Node **491/491**, Native **484 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
-- [x] Native Mac-App gestartet; Screen „Verteilung“ mit allen vier Reitern in WebKit geprüft (leer und mit Daten, Abzüge unter `build/screenshots/verteilung-2026-12-10/`). Dabei gefundener Fehler („[object HTMLSpanElement]“ in der Kennzahlenbeschriftung) behoben und durch einen Regressionstest abgesichert.
+- [x] Node **493/493**, Native **484 Assertions**, keine ausgelassenen Tests; alle drei Native-Abschlussmarker.
+- [x] Native Mac-App gestartet; Screen „Verteilung“ **visuell im echten Fenster** geprüft: alle vier Reiter per Bildschirmaufnahme belegt (Leerzustand der App, Dateien `10-app-*.png` bis `13-app-jahr.png`) und per AX-Position vermessen; die belegten Ansichten zusätzlich im WebKit-Renderer abfotografiert (Abzüge unter `build/screenshots/verteilung-2026-12-10/`). Drei dabei gefundene Fehler behoben und abgesichert: „[object HTMLSpanElement]“ in der Kennzahlenbeschriftung, dunkles Erscheinungsbild des Screens im hellen Fenster (Systemfarbregeln entfernt) sowie vom `hidden`-Attribut überstimmte Reiter-Panels (Platzbelegung und Sichtbarkeit im Screenreader-Baum).
 - [x] Releaseprüfung `PASS`, alle neun Checks Exit 0, Desktop-/iOS-Quellen vor/nach unverändert.
 - [x] iOS: 10 unveränderte und 8 beauftragte geänderte/neue Quellen durch [exaktes Hashmanifest](mobile-sources.json) gebunden; Offline-Shell vollständig, Cacheversion v14.
 - [x] Regulärer Mac-Build mit Ressourcenmanifest und strenger Codesign-Prüfung.
-- [x] Deterministisches Quellpaket sowie unveränderlicher App-/iOS-[Freeze](../build/releases/20261209-complete/SHA256-MANIFEST.json) auf gleichem Quellstand.
+- [x] Deterministisches Quellpaket sowie unveränderlicher App-/iOS-[Freeze](../build/releases/20261210-matrix-v4/SHA256-MANIFEST.json) auf gleichem Quellstand.
 - [x] Browser-Bedienläufe mit synthetischen Daten und simulierter Position.
 
 ## Persönliche und externe Gates
