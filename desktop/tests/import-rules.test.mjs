@@ -305,9 +305,9 @@ test('Eine Regel traegt nur gesetzte Felder', () => {
   });
 });
 
-test('Eine Ignorier-Regel traegt das Kennzeichen', () => {
-  assert.equal(createRule({ id: 'r1', pattern: 'kaffee', ignore: true }).ignore, true);
-  assert.equal(createRule({ id: 'r1', pattern: 'kaffee', ignore: false }).ignore, undefined);
+test('Eine Regel traegt ihr Ziel', () => {
+  assert.equal(createRule({ id: 'r1', pattern: 'kaffee', target: 'ignore' }).target, 'ignore');
+  assert.equal(createRule({ id: 'r1', pattern: 'kaffee' }).target, undefined);
 });
 
 test('Eine Regel hat Vorrang vor dem Vorschlag', () => {
@@ -334,10 +334,11 @@ test('Eine Regel ohne Kategorie faellt auf den Vorschlag zurueck', () => {
 
 test('Eine Ignorier-Regel bucht die Zeile nicht', () => {
   const results = applyRules([row()], {
-    rules: [{ id: 'r1', pattern: 'beispielkaffee', ignore: true }],
+    rules: [{ id: 'r1', pattern: 'beispielkaffee', target: 'ignore' }],
     transactions: [manualTransaction({ note: 'Beispielkaffee', categoryId: 'cat-alt' })],
   });
   assert.equal(results[0].ignore, true);
+  assert.equal(results[0].class, 'ignore');
   assert.equal(results[0].categoryId, null);
   assert.equal(results[0].suggestion, null);
 });

@@ -106,7 +106,7 @@ enum NativeJSON {
             guard let value = row[key], !(value is NSNull) else { return }
             try check(value)
         }
-        let allowed: Set<String> = ["id", "pattern", "categoryId", "accountId", "recurringId", "ignore", "createdFrom"]
+        let allowed: Set<String> = ["id", "pattern", "target", "categoryId", "accountId", "counterAccountId", "recurringId", "createdFrom"]
         guard let rows = rawRules as? [Any] else { throw bad("kein Array") }
         var seenIds = Set<String>()
         for raw in rows {
@@ -116,9 +116,10 @@ enum NativeJSON {
             guard seenIds.insert(ruleId).inserted else { throw bad("doppelte id") }
             _ = try trimmed(row["pattern"], max: 200, "pattern")
             try optional(row, "categoryId") { _ = try trimmed($0, max: Int.max, "categoryId") }
+            try optional(row, "counterAccountId") { _ = try trimmed($0, max: Int.max, "counterAccountId") }
             try optional(row, "accountId") { _ = try trimmed($0, max: Int.max, "accountId") }
             try optional(row, "recurringId") { _ = try trimmed($0, max: Int.max, "recurringId") }
-            try optional(row, "ignore") { guard let n = $0 as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { throw bad("ignore") } }
+            try optional(row, "target") { guard let value = $0 as? String, ["transfer", "expense", "income", "ignore"].contains(value) else { throw bad("target") } }
             try optional(row, "createdFrom") { _ = try trimmed($0, max: 64, "createdFrom") }
         }
     }

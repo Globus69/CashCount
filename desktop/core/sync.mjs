@@ -95,13 +95,13 @@ function validateBudgetStructure(v) {
     arr(v.importRules);
     const seenRuleIds = new Set();
     for (const r of v.importRules) {
-      obj(r,['id','pattern','categoryId','accountId','recurringId','ignore','createdFrom']);
+      obj(r,['id','pattern','target','categoryId','accountId','counterAccountId','recurringId','createdFrom']);
       id(r.id);
       if (seenRuleIds.has(r.id)) bad();
       seenRuleIds.add(r.id);
       trimmed(r.pattern,200);
-      opt(r.categoryId,id); opt(r.accountId,id); opt(r.recurringId,id);
-      if (r.ignore !== undefined && typeof r.ignore !== 'boolean') bad();
+      opt(r.target,x => { if (!['transfer','expense','income','ignore'].includes(x)) bad(); });
+      opt(r.categoryId,id); opt(r.accountId,id); opt(r.counterAccountId,id); opt(r.recurringId,id);
       opt(r.createdFrom,x => trimmed(x,64));
     }
   }

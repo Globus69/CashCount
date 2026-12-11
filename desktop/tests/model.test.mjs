@@ -364,7 +364,7 @@ test('invalid transaction annotations are rejected without input mutation', () =
 
 test('import rules normalize canonically and stay a deep copy', () => {
   const d = fixture();
-  d.importRules = [{ id: 'rule-import', pattern: 'beispielkaffee', categoryId: 'food', accountId: 'cash', recurringId: 'rule', ignore: false, createdFrom: 'batch-1' }];
+  d.importRules = [{ id: 'rule-import', pattern: 'beispielkaffee', target: 'expense', categoryId: 'food', accountId: 'cash', counterAccountId: 'bank', recurringId: 'rule', createdFrom: 'batch-1' }];
   const result = normalizeDesktopData(d);
   assert.equal(result.importRules.length, 1);
   assert.deepEqual(result.importRules[0], d.importRules[0]);
@@ -393,7 +393,8 @@ test('invalid import rules are rejected without input mutation', () => {
   bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', unexpected: true }]; }, 'UNKNOWN_FIELD');
   bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee' }, { id: 'r1', pattern: 'tee' }]; }, 'DUPLICATE');
   bad(d => { d.importRules = [{ id: '', pattern: 'kaffee' }]; }, 'ID');
-  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', ignore: 'yes' }]; }, 'BOOLEAN');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', target: 'verbuchung' }]; }, 'ENUM');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', ignore: true }]; }, 'UNKNOWN_FIELD');
   bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', categoryId: '' }]; }, 'ID');
 });
 

@@ -1,5 +1,6 @@
 import { sha256Hex } from './hash.mjs';
 import { stripDiacritics } from './statements/normalize.mjs';
+import { RULE_TARGETS } from './model.mjs';
 
 // Doppelte und moegliche Duplikate beim Import erkennen.
 //
@@ -267,52 +268,55 @@ export function createRule(options = {}) {
     throw new Error('Eine Regel braucht eine Id.');
   }
   const rule = { id: options.id, pattern };
+  if (options.target) {
+    if (!RULE_TARGETS.includes(options.target)) throw new Error('Unbekanntes Regelziel.');
+    rule.target = options.target;
+  }
   if (options.categoryId) rule.categoryId = options.categoryId;
   if (options.accountId) rule.accountId = options.accountId;
+  if (options.counterAccountId) rule.counterAccountId = options.counterAccountId;
   if (options.recurringId) rule.recurringId = options.recurringId;
-  if (options.ignore === true) rule.ignore = true;
   if (options.batchId) rule.createdFrom = options.batchId;
   return rule;
 }
 
 // Ordnet jeder Zeile eine Regel oder einen Vorschlag zu. Eine Regel hat Vorrang
 // vor dem Vorschlag; eine Regel ohne Kategorie faellt auf den Vorschlag zurueck.
+// Das Regelziel (transfer, expense, income, ignore) bestimmt die Klasse.
 export function applyRules(rows, options = {}) {
-  const { rules = [], transactions = [], accountId = null, annotations = [] } = options;
+  const { rules = [], transactions = [], accountId = null, annotations = [], counterAccounts = [] } = options;
   const list = Array.isArray(rows) ? rows : [];
   return list.map(row => {
     const rule = matchRule(rules, row);
-    if (rule && rule.ignore === true) {
+    const mark = classifyRow(row, { rules, counterAccounts });
+    if (mark.class === 'ignore') {
       return {
         rule,
         source: 'rule',
+        class: mark.class,
+        target: mark.target,
         categoryId: null,
-        accountId: rule.accountId ?? accountId,
+        accountId: rule?.accountId ?? accountId,
+        counterAccountId: null,
         recurringId: null,
         ignore: true,
         suggestion: null,
+        reason: mark.reason,
       };
     }
     const suggestion = rule?.categoryId ? null : suggestCategory(row, transactions, { annotations });
-    if (rule) {
-      return {
-        rule,
-        source: 'rule',
-        categoryId: rule.categoryId ?? suggestion?.categoryId ?? null,
-        accountId: rule.accountId ?? accountId,
-        recurringId: rule.recurringId ?? null,
-        ignore: false,
-        suggestion,
-      };
-    }
     return {
-      rule: null,
-      source: suggestion ? 'suggestion' : 'none',
-      categoryId: suggestion?.categoryId ?? null,
-      accountId,
-      recurringId: null,
+      rule,
+      source: rule ? 'rule' : (suggestion ? 'suggestion' : 'none'),
+      class: mark.class,
+      target: mark.target,
+      categoryId: rule?.categoryId ?? suggestion?.categoryId ?? null,
+      accountId: rule?.accountId ?? accountId,
+      counterAccountId: rule?.counterAccountId ?? mark.counterAccountId ?? null,
+      recurringId: rule?.recurringId ?? null,
       ignore: false,
       suggestion,
+      reason: mark.reason,
     };
   });
 }
@@ -337,6 +341,196 @@ export function importProvenance(row, options = {}) {
   return provenance;
 }
 
+// --- Klassifikation der Zeilen (P4) -------------------------------------
+
+// Die Klassen, in die eine Zeile nach der Einordnung faellt.
+export const ROW_CLASSES = Object.freeze(['own', 'outgoing', 'incoming', 'exchange', 'unclear', 'ignore']);
+
+// Die Kategorie fuer Gebuehren. Sie wird beim ersten Import automatisch
+// angelegt (Entscheidung F4) - ohne Rueckfrage.
+export const FEE_CATEGORY_NAME = 'Bankgeb\u00fchren';
+
+// Beschreibungen ohne Empfaenger: der Vorgang traegt keinen Namen. Solche
+// Zeilen kann die Einordnung nicht entscheiden - sie landen in der Vorschau.
+export const UNCLEAR_DESCRIPTIONS = Object.freeze([
+  'nicht verfugbar',
+  'release',
+  'released',
+  'payment',
+  'transfer',
+  'transaction',
+  'card payment',
+  'cash withdrawal',
+  'unknown',
+]);
+
+// Marker fuer eigene Konten, Pockets und Vaults. Sie stehen in der
+// Beschreibung selbst; ein fremder Empfaenger traegt sie nicht.
+export const OWN_ACCOUNT_MARKERS = Object.freeze([
+  'auf anlagekonto',
+  'sparkonto',
+  'savings',
+  'pocket',
+  'vault',
+  'depot',
+]);
+
+// Gehoert die Zeile auf ein eigenes Konto?
+export function isOwnAccount(row) {
+  const raw = String(row?.description ?? '').trim();
+  // Die Aufladung der eigenen Karte ("Einzahlung von *5024").
+  if (/^einzahlung von \*/i.test(raw)) return true;
+  const key = normalizeDescription(raw);
+  return OWN_ACCOUNT_MARKERS.some(marker => key.includes(marker));
+}
+
+// Die Klasse einer Zeile. Eine passende Regel entscheidet zuerst; ohne Regel
+// entscheiden Typ und Vorzeichen.
+export function classifyRow(row, options = {}) {
+  const { rules = [], counterAccounts = [] } = options;
+  const rule = matchRule(rules, row);
+  const target = typeof rule?.target === 'string' ? rule.target : null;
+
+  if (target === 'ignore') {
+    return { class: 'ignore', target, rule, reason: 'Regel: Zeile wird nicht gebucht.' };
+  }
+  if (target === 'transfer') {
+    const counterAccountId = rule?.counterAccountId ?? null;
+    const known = counterAccountId !== null && counterAccounts.includes(counterAccountId);
+    return {
+      class: known ? 'own' : 'unclear',
+      target,
+      rule,
+      counterAccountId,
+      reason: known
+        ? 'Regel: Umbuchung auf ein eigenes Konto.'
+        : 'Regel: Umbuchung - das Gegenkonto fehlt in CashCount.',
+    };
+  }
+  if (target === 'expense') {
+    return { class: 'outgoing', target, rule, reason: 'Regel: Ausgabe.' };
+  }
+  if (target === 'income') {
+    return { class: 'incoming', target, rule, reason: 'Regel: Einnahme.' };
+  }
+
+  if (row?.route === 'exchange') {
+    return { class: 'exchange', target: null, rule: null, reason: 'Waehrungstausch - nicht buchen.' };
+  }
+  if (row?.route === 'fee') {
+    return { class: 'outgoing', target: 'expense', rule: null, reason: 'Gebuehr.' };
+  }
+  if (row?.route === 'expense') {
+    return { class: 'outgoing', target: 'expense', rule: null, reason: 'Ausgabe.' };
+  }
+  if (row?.route === 'income') {
+    return { class: 'incoming', target: 'income', rule: null, reason: 'Einnahme.' };
+  }
+  if (row?.route === 'transfer' || row?.route === 'topup') {
+    if (isOwnAccount(row)) {
+      return {
+        class: 'own',
+        target: 'transfer',
+        rule: null,
+        counterAccountId: null,
+        reason: 'Eigenes Konto (Pocket, Vault oder Aufladung).',
+      };
+    }
+    const key = normalizeDescription(row?.description);
+    if (UNCLEAR_DESCRIPTIONS.includes(key)) {
+      return { class: 'unclear', target: null, rule: null, reason: 'Beschreibung ohne Empfaenger - nicht zuordenbar.' };
+    }
+    const amount = Number(row?.amountCents ?? 0);
+    if (amount === 0) {
+      return { class: 'unclear', target: null, rule: null, reason: 'Betrag 0 - nicht zuordenbar.' };
+    }
+    return amount < 0
+      ? { class: 'outgoing', target: 'expense', rule: null, reason: 'Ausgehend.' }
+      : { class: 'incoming', target: 'income', rule: null, reason: 'Eingehend.' };
+  }
+  return { class: 'unclear', target: null, rule: null, reason: 'Typ nicht buchbar.' };
+}
+
+// Die Klasse jeder Zeile.
+export function classifyRows(rows, options = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  return list.map(row => classifyRow(row, options));
+}
+
+// Die Vorschau: je Klasse Anzahl und Summe, je Waehrung getrennt. So kann
+// die Einordnung vor dem Import geprueft werden.
+export function summarizeClasses(rows, classifications) {
+  const list = Array.isArray(rows) ? rows : [];
+  const marks = Array.isArray(classifications) ? classifications : [];
+  const buckets = new Map();
+  for (const klass of ROW_CLASSES) buckets.set(klass, { class: klass, count: 0, amounts: {}, feeCents: {} });
+  list.forEach((row, index) => {
+    const klass = marks[index]?.class ?? 'unclear';
+    const bucket = buckets.get(klass) ?? buckets.get('unclear');
+    bucket.count += 1;
+    const currency = String(row?.currency ?? '').toUpperCase();
+    bucket.amounts[currency] = (bucket.amounts[currency] ?? 0) + Number(row?.amountCents ?? 0);
+    const fee = Number(row?.feeCents ?? 0);
+    if (fee > 0) bucket.feeCents[currency] = (bucket.feeCents[currency] ?? 0) + fee;
+  });
+  return [...buckets.values()];
+}
+
+// Die Muster der Zeilen, die keiner Regel folgen. Sie sind die Arbeitsliste
+// fuer die Einordnung: der Nutzer stuft ein Muster ein, daraus wird eine Regel.
+export function patternWorklist(rows, classifications) {
+  const list = Array.isArray(rows) ? rows : [];
+  const marks = Array.isArray(classifications) ? classifications : [];
+  const groups = new Map();
+  list.forEach((row, index) => {
+    const mark = marks[index];
+    const pattern = normalizeDescription(row?.description);
+    if (!pattern) return;
+    const key = pattern;
+    if (!groups.has(key)) {
+      groups.set(key, { pattern, description: String(row?.description ?? ''), count: 0, classes: new Set(), amounts: {} });
+    }
+    const group = groups.get(key);
+    group.count += 1;
+    group.classes.add(mark?.class ?? 'unclear');
+    const currency = String(row?.currency ?? '').toUpperCase();
+    group.amounts[currency] = (group.amounts[currency] ?? 0) + Number(row?.amountCents ?? 0);
+  });
+  return [...groups.values()]
+    .map(group => ({ ...group, classes: [...group.classes] }))
+    .sort((a, b) => b.count - a.count || a.pattern.localeCompare(b.pattern, 'de'));
+}
+
+// Die Gebuehrbuchung einer Zeile. Eine Gebuehr auf der Umtauschzeile wird
+// trotzdem als Ausgabe gebucht - die Zeile selbst nicht.
+export function separateFeeBooking(row, options = {}) {
+  const fee = Number(row?.feeCents ?? 0);
+  if (fee <= 0 || row?.feeTreatment !== 'separate') return null;
+  return {
+    type: 'expense',
+    amountCents: fee,
+    currency: String(row?.currency ?? '').toUpperCase(),
+    categoryId: options.categoryId ?? null,
+    date: row?.date ?? null,
+    note: `Bankgebuehr: ${String(row?.description ?? '').trim()}`.slice(0, 500),
+  };
+}
+
+// Die Kategorie fuer Gebuehren. Fehlt sie, wird sie beim ersten Import
+// automatisch angelegt (Entscheidung F4). Die Id kommt von aussen.
+export function ensureFeeCategory(categories, options = {}) {
+  const list = Array.isArray(categories) ? categories : [];
+  const name = String(options.name ?? FEE_CATEGORY_NAME).trim();
+  const existing = list.find(category => (
+    category && typeof category.name === 'string'
+    && category.name.trim().toLowerCase() === name.toLowerCase()
+  ));
+  if (existing) return { category: existing, created: false, categories: list };
+  const id = String(options.id ?? '').trim();
+  if (!id) throw new Error('Die Gebuehrenkategorie braucht eine Id.');
+  const category = { id, name, type: 'expense', parentId: null };
+  return { category, created: true, categories: [...list, category] };
+}
 // Vergleicht den gespeicherten Kontostand mit dem der Datei. Ein
 // abweichender Kontostand ist kein Fehler, aber ein Hinweis, dass der
 // Treffer zusaetzlich angesehen werden sollte.

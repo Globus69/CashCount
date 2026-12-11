@@ -3,6 +3,8 @@ export const BUDGET_DESKTOP_VERSION = 1;
 export const AREA_KINDS = Object.freeze(['reserve', 'fixed', 'recurring', 'variable', 'envelope', 'oneoff']);
 export const ALLOCATION_PRIORITIES = Object.freeze(['must', 'should', 'could']);
 export const ALLOCATION_COST_TYPES = Object.freeze(['fixed', 'variable', 'one_off']);
+// Das Ziel einer Import-Zuordnungsregel: was mit der Zeile gebucht wird.
+export const RULE_TARGETS = Object.freeze(['transfer', 'expense', 'income', 'ignore']);
 
 export class ModelValidationError extends Error {
   constructor(code, path, message = code) {
@@ -471,13 +473,14 @@ export function normalizeDesktopData(input) {
   // Zuordnungsregeln aus dem Import. Kategorie, Konto und Vertrag werden
   // bewusst NICHT auf Existenz geprueft: eine geloeschte Kategorie darf die
   // Regel nicht entwerten, sondern nur wirkungslos machen.
-  rows(d.importRules,'importRules','id',['id','pattern','categoryId','accountId','recurringId','ignore','createdFrom'],(r,p) => {
+  rows(d.importRules,'importRules','id',['id','pattern','target','categoryId','accountId','counterAccountId','recurringId','createdFrom'],(r,p) => {
     id(r.id,`${p}.id`);
     trimmedText(200)(r.pattern,`${p}.pattern`);
+    optional(r,'target',(v,q)=>enumValue(v,RULE_TARGETS,q),p,true);
     optional(r,'categoryId',(v,q)=>id(v,q),p,true);
     optional(r,'accountId',(v,q)=>id(v,q),p,true);
+    optional(r,'counterAccountId',(v,q)=>id(v,q),p,true);
     optional(r,'recurringId',(v,q)=>id(v,q),p,true);
-    optional(r,'ignore',bool,p,true);
     optional(r,'createdFrom',trimmedText(64),p,true);
   });
   rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {

@@ -566,7 +566,8 @@ test('invalid import rules in the remote budget are rejected as SYNC_FORMAT with
     budget => { budget.importRules = [{ id: 'r1' }]; },
     budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', unexpected: true }]; },
     budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee' }, { id: 'r1', pattern: 'tee' }]; },
-    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', ignore: 'yes' }]; },
+    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', target: 'verbuchung' }]; },
+    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', ignore: true }]; },
     budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', categoryId: ' ' }]; },
   ];
 

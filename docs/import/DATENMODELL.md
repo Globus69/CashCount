@@ -1,6 +1,6 @@
 # Datenmodell für den Revolut-CSV-Import (CashCount, Mac)
 
-**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1–P3 umgesetzt**
+**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1–P4 umgesetzt**
 **Vorgänger:** `desktop/CONTRACT.md`, `desktop/SYNC.md`, `desktop/UI-CONTRACT.md`
 **Bezug:** Auftrag „Revolut-CSV-Import mit Zuordnung zu wiederkehrenden Zahlungen" (Paket P1–P8)
 
@@ -370,7 +370,7 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 | A8 | `sync.mjs:71-162` | `validateBudgetStructure`: `importRules` zulassen und prüfen | Datei-Struktur |
 | A9 | `forecast.mjs:78-133`, `distribution.mjs` | Quartal/Halbjahr verstehen | Planung/Vorschau |
 | A10 | neu `desktop/core/statements/` | `adapter.mjs`, `csv.mjs`, `revolut.mjs` | Parser + Adapter-Interface |
-| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `normalizePattern`, `matchesPattern`, `matchRule`, `suggestCategory`, `createRule`, `applyRules`, `importProvenance` (**P3: umgesetzt**); `detectRecurring` (P4) | reine Funktionen, testbar |
+| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `normalizePattern`, `matchesPattern`, `matchRule`, `suggestCategory`, `createRule`, `applyRules`, `importProvenance` (**P3: umgesetzt**); `classifyRow`, `classifyRows`, `summarizeClasses`, `patternWorklist`, `separateFeeBooking`, `ensureFeeCategory` (**P4: umgesetzt**); `detectRecurring` (P5) | reine Funktionen, testbar |
 | A13 | neu `desktop/core/hash.mjs` | `sha256Hex` über WebCrypto; `sync.mjs` nutzt es weiter und behält seine öffentliche `fingerprint()`-Funktion (**P2: umgesetzt**) | eine Hash-Implementierung für Kern und WebView |
 | A12 | neu `desktop/core/import-batch.mjs` | `undoImport(data, batchId)` | Rückgängig |
 
@@ -588,6 +588,47 @@ Vorschlag für `kind`/`provider` aus Schlüsselwörtern
 **Niemals automatisch anlegen** — der Nutzer bestätigt.
 
 
+### 7.6 Einordnung der Umbuchungs- und Einzahlungszeilen (F7)
+
+Die Transfer-Zeilen werden **nicht pauschal** behandelt. Jede Zeile wird nach Beschreibung und
+Vorzeichen eingordnet; die Einordnung entscheidet, was gebucht wird.
+
+| Klasse | Bedeutung | Buchung |
+|---|---|---|
+| `own` | eigenes Konto, Pocket, Vault, Sparkonto, Aufladung der eigenen Karte | `transfers[]` — **nur** wenn das Gegenkonto in CashCount existiert; sonst Vorschau: Konto zuordnen, anlegen oder ignorieren |
+| `outgoing` | Zahlung an Dritte (ausgehend) | Ausgabe mit Kategorie; durchläuft die Regeln und die P4-Erkennung wiederkehrender Zahlungen |
+| `incoming` | Eingang von Dritten (positiv) | Einnahme mit Kategorie; ebenfalls P4 |
+| `exchange` | Währungstausch | **keine Buchung**, nur Vorschau mit dem Hinweis „Währungstausch“ — `transfers[]` kann keine zwei Währungsbeträge abbilden |
+| `unclear` | nicht zuordenbar (Beschreibung ohne Empfänger, Betrag 0, fehlendes Gegenkonto) | keine Buchung; der Nutzer entscheidet in der Vorschau |
+| `ignore` | Regel mit Ziel `ignore` | keine Buchung |
+
+Das **Regelziel** `target` (`transfer`, `expense`, `income`, `ignore`) macht die Einordnung zur
+Regel: „Muster X ist eine Umbuchung auf Konto Y“, „Muster X ist eine Ausgabe der Kategorie Z“.
+Die Entscheidung des Nutzers in der Vorschau wird eine Regel — Regeln werden nie automatisch
+angelegt.
+
+**Vorschau:** `summarizeClasses(rows,classifications)` zeigt je Klasse Anzahl und Summe je
+Währung, `patternWorklist(rows,classifications)` gruppiert die Zeilen nach Muster. Damit ist die
+Einordnung **vor** dem Import prüfbar.
+
+**Gebühren:** eine Gebühr (`Fee ≠ 0`) wird immer als eigene Ausgabe gebucht — auch auf einer
+Umtauschzeile, die selbst nicht gebucht wird. Die Kategorie „Bankgebühren“ wird beim ersten
+Import automatisch angelegt (F4).
+
+**Offen (späteres Paket):** die Mehrwährungs-Umbuchung (`fromAmountCents`/`toAmountCents`). In
+der echten Datei gibt es zwei Umtauschpaare (EUR hinein, USD heraus) — ohne Währungsdimension im
+Ledger nicht darstellbar.
+
+**Belegte Description-Muster der echten Datei** (Auswertung, keine Rohdaten im Repository):
+43 Muster bei 121 Transfer-Zeilen, davon 87 ausgehend (negative Beträge) und 34 eingehend
+(positive Beträge). Die häufigsten: 21× „Überweisung von …“, 20× „Überweisung an …“, 8×
+„To FIOR Digital GmbH“, 8× „To …“ (eigener Name), 6× „To BW BANK“, 4× „Auf Anlagekonto“ (eigenes
+Konto), 4× „SWIFT- Überweisung an …“ (zwei davon mit Gebühr). Sonderfälle: 1× „Nicht verfügbar“
+(−8.127,14 EUR) und 1× „Release“ (+8.127,14 EUR) am selben Tag — ein Paar, dessen Netto null ist;
+beide landen in `unclear`. Die 71 Einzahlungs-Zeilen enthalten 63 Eingänge von Dritten
+(„Zahlung von …“) und 8 Aufladungen der eigenen Karte („Einzahlung von *…“) — nach der
+Einordnung 63× `incoming` und 8× `own`.
+
 ### 7.5 Prüfung gegen die echte Revolut-Datei
 
 Der Adapter wurde gegen die bereitgestellte Datei (Giro-Konto, 951 Zeilen, Zeitraum 2025-04
@@ -639,10 +680,10 @@ wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
 | **F1** | ~~Vorzeichen und Semantik der `Fee`-Spalte~~ | **beantwortet** an der echten Datei: Gebühr ist positiv und **zusätzlich**; Wirkung auf den Kontostand = `Betrag − Gebühr`. Alle 7 Gebührzeilen bestätigt. | umgesetzt in P1 (Abschnitt 7.3) |
 | **F2** | ~~Deutsche Spaltenköpfe unterstützen?~~ | **beantwortet:** die echte Datei ist deutsch (`Art, Produkt, Datum des Beginns, Datum des Abschlusses, Beschreibung, Betrag, Gebühr, Währung, Status, Kontostand`). Der Adapter erkennt beide Sprachfassungen. | umgesetzt in P1 |
 | **F3** | **Produkt → Konto.** `Product` (`Current`, `Deposit`) auf welches CashCount-Konto? | `accountId` ist Pflicht (`model.mjs:159-170`) | im Import-Dialog **einmalig** je Datei wählen, Vorschlag = Standardkonto |
-| **F4** | **Kategorie „Bankgebühren"**: anlegen oder muss sie existieren? | Kategorie muss ein Blatt mit Typ `expense` sein | Import-Dialog bietet sie an; Anlegen **nur** nach ausdrücklicher Bestätigung (gleiche Regel wie bei Verträgen) |
+| **F4** | **Kategorie „Bankgebühren"**: anlegen oder muss sie existieren? | Kategorie muss ein Blatt mit Typ `expense` sein | **beantwortet (Nutzerentscheid):** Die Kategorie wird beim **ersten Import automatisch angelegt**, ohne Rückfrage. Ausgabe-Blatt, ohne Eltern. Die ID kommt von außen (`ensureFeeCategory`), der Core ratet sie nicht. |
 | **F5** | **Position von `importRules`: top-level oder `budget.importRules`?** | 2 Eingriffe mehr vs. sauberere Semantik | **top-level** (5.4) |
-| **F6** | **Erstintervall der Regel**: `startDate` = Datum der ersten importierten Buchung, `lastRun` = dieselbe? | verhindert, dass die iPhone-Regel den importierten Monat noch einmal materialisiert | **ja**, beide auf das Datum der importierten Buchung |
-| **F7** | **Was passiert mit `Transfer`- und `Umtausch`-Zeilen?** | in der echten Datei 121 Transfers und 4 Umtausche | **offen** — Entscheidung mit P2/P3. Vorschlag: `Transfer` → `transfers[]`, `Umtausch` → `transfers[]` oder je Regel ignorieren |
+| **F6** | **Erstintervall der Regel**: `startDate` = Datum der ersten importierten Buchung, `lastRun` = dieselbe? | verhindert, dass die iPhone-Regel den importierten Monat noch einmal materialisiert | **beantwortet (Nutzerentscheid):** `startDate` **und** `lastRun` stehen auf dem Datum der ersten importierten Buchung. Beispiel: importierte Buchung am 15.03.2026 → `startDate: 2026-03-15`, `lastRun: 2026-03-15`. |
+| **F7** | **Was passiert mit `Transfer`- und `Umtausch`-Zeilen?** | in der echten Datei 121 Transfers und 4 Umtausche | **beantwortet (Nutzerentscheid, Option 4):** Transfer-Zeilen werden **nicht pauschal** behandelt, sondern je Zeile eingordnet — siehe Abschnitt 7.6. `Umtausch` wird **nicht gebucht**, nur in der Vorschau mit dem Hinweis „Währungstausch"; eine Gebühr auf der Umtauschzeile wird trotzdem als Ausgabe „Bankgebühren" gebucht. Offen bleibt die Mehrwährungs-Umbuchung (`fromAmountCents`/`toAmountCents`) als eigenes späteres Paket. |
 | **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | veraltet | **geklärt:** aktuell **535** Node-Tests (510 bestehende + 25 neue aus P1), alle grün. Die Swift-Zahl ist neu zu messen (P3/P8) |
 | **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **beantwortet:** ein **Konto für die ganze Datei** (Nutzerentscheidung). Damit landen EUR- und USD-Buchungen im selben Konto. Folge: das Konto führt gemischte Währungen; es wird **nie** umgerechnet, die Währung bleibt an jeder Buchung sichtbar. Der Adapter meldet die Währungen weiterhin (`MULTIPLE_CURRENCIES`), die Zuordnung erfolgt einmal je Datei. |
 | **F10** | **Fingerprint-Definition** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **beantwortet und umgesetzt:** Fingerprint über Begleitzeitstempel (Sekunden), Typ, Produkt, Währung, Betrag in Cent, normalisierte Beschreibung. Kontostand als `import.balanceCents`, nur Zusatzhinweis. Laufende Nummer bei Kollision innerhalb einer Datei, Rückfall auf Datum + laufende Nummer bei fehlender Uhrzeit |
