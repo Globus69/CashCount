@@ -50,16 +50,30 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
 
     Regeln:
     - Jede Position wird eine eigene Zeile: der Produktname auf Deutsch, der Betrag in Cent, die Menge, wenn sie auf dem Beleg steht.
-    - Fremdsprachige Produktnamen uebersetzt du ins Deutsche. Den Originaltext behaltst du in "originalName" und die Sprachkennung in "language" (etwa "sq" fuer Albanisch, "en" fuer Englisch).
+    - Fremdsprachige Produktnamen uebersetzt du ins Deutsche. Den Originaltext auf dem Beleg behaltst du in "originalName" und die Sprachkennung in "language" (etwa "sq" fuer Albanisch, "en" fuer Englisch). Ist der Produktname schon deutsch, laesst du "originalName" weg.
     - Du erkennst die Art der Rechnung: eine Rechnung, die der Kunde dem Laden schuldet, ist eine Eingangsrechnung ("direction": "expense"); eine Rechnung, die das Geschaeft dem Kunden ausstellt, ist eine Ausgangsrechnung ("direction": "income").
     - Ist ein Produktname nur schwer lesbar, nimmst du die lesbare Variante und senkst die "confidence".
     - Nicht lesbare Angaben (Datum, Summe) lässt du weg, statt sie zu raten.
-    - Antworte ausschliesslich mit JSON in der vorgegebenen Form.
+    - Antworte ausschliesslich mit JSON: kein Text davor oder danach, keine Markdown-Fences.
+
+    Die Antwort hat genau diese Form (die Werte sind nur ein Beispiel):
+    {"store":"Markt","date":"2026-01-31","totalCents":1250,"currency":"EUR","direction":"expense",
+     "positions":[{"product":"Produktname","originalName":"Originalname","amountCents":500,"quantity":2,"language":"en","confidence":0.8}]}
+
+    - "store" ist der Laden, "date" der Tag als YYYY-MM-DD, "totalCents" die Belegsumme in Cent.
+    - "direction" gehoert immer dazu: "expense" (Eingangsrechnung - der Kunde schuldet dem Laden)
+      oder "income" (Ausgangsrechnung - das Geschaeft stellt dem Kunden eine Rechnung).
+    - Jede lesbare Position auf dem Beleg gehoert in "positions" - die letzte genauso wie die erste,
+      und es sind so viele, wie auf dem Beleg stehen. Die Werte im Beispiel sind NICHT die des Belegs.
+    - Fehlt eine Angabe, lasse das Feld weg - schreibe kein null und keine leere Liste.
     """
 
     /// Das Schema der strukturierten Ausgabe.
     public static let schema: [String: Any] = [
         "type": "object",
+        // Die strukturierte Ausgabe verlangt additionalProperties: false fuer
+        // jedes Objekt - ohne das weist die API das Schema zurueck.
+        "additionalProperties": false,
         "properties": [
             "store": ["type": "string"],
             "date": ["type": "string"],
@@ -70,6 +84,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                 "type": "array",
                 "items": [
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": [
                         "product": ["type": "string"],
                         "originalName": ["type": "string"],
@@ -84,7 +99,9 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                 ],
             ],
         ],
-        "required": ["store", "positions"],
+        // Die Buchungsart gehoert immer dazu: sie entscheidet, ob Ausgaben oder
+        // Einnahmen entstehen. Ohne sie waere der Beleg nicht buchbar.
+        "required": ["store", "positions", "direction"],
     ]
 
     private struct RawPosition: Decodable {
@@ -174,17 +191,48 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
             ]],
         ]
         if structured {
-            payload["format"] = ["type": "json_schema", "schema": ClaudeReceiptExtractor.schema]
+            // Die strukturierte Ausgabe liegt in output_config.format. Der frueher
+            // verwandte Parameter "format" wird von der API abgewiesen.
+            payload["output_config"] = ["format": ["type": "json_schema", "schema": ClaudeReceiptExtractor.schema]]
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         return request
+    }
+
+    /// Liest das Ergebnis aus dem Text des Modells. Markdown-Fences und ein
+    /// vorangestellter Satz sind moeglich - beides wird abgeschnitten, danach
+    /// muss das JSON zur Form passen.
+    private func decodeExtraction(from text: String) -> RawExtraction? {
+        for candidate in jsonCandidates(from: text) {
+            guard let data = candidate.data(using: .utf8) else { continue }
+            if let raw = try? JSONDecoder().decode(RawExtraction.self, from: data) { return raw }
+        }
+        return nil
+    }
+
+    /// Die moeglichen JSON-Ausschnitte des Textes: der Text selbst, der Text
+    /// ohne Markdown-Fences und das erste JSON-Objekt darin.
+    private func jsonCandidates(from text: String) -> [String] {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidates: [String] = [cleaned]
+        if cleaned.hasPrefix("```") {
+            var inner = String(cleaned.dropFirst(3))
+            if inner.lowercased().hasPrefix("json") { inner = String(inner.dropFirst(4)) }
+            if let end = inner.range(of: "```") { inner = String(inner[inner.startIndex..<end.lowerBound]) }
+            candidates.insert(inner.trimmingCharacters(in: .whitespacesAndNewlines), at: 0)
+        }
+        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end {
+            candidates.append(String(cleaned[start...end]))
+        }
+        return candidates
     }
 
     private func mentionsFormat(_ data: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let error = object["error"] as? [String: Any],
               let message = error["message"] as? String else { return false }
-        return message.lowercased().contains("format")
+        let text = message.lowercased()
+        return text.contains("format") || text.contains("output_config")
     }
 
     private func parse(_ data: Data, status: Int, response: HTTPURLResponse) throws -> ReceiptExtraction {
@@ -205,20 +253,23 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
               let content = object["content"] as? [Any] else {
             throw ReceiptExtractionError.invalidResponse("kein Inhalt")
         }
-        var payload: Data?
+        var text: String?
         for block in content {
             guard let block = block as? [String: Any] else { continue }
-            if let text = block["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                payload = Data(text.utf8)
+            if (block["type"] as? String) == "thinking" { continue }
+            if let value = block["text"] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                text = value
                 break
             }
-            if let input = block["input"], JSONSerialization.isValidJSONObject(input) {
-                payload = try? JSONSerialization.data(withJSONObject: input)
+            if let input = block["input"], JSONSerialization.isValidJSONObject(input),
+               let data = try? JSONSerialization.data(withJSONObject: input),
+               let value = String(data: data, encoding: .utf8) {
+                text = value
                 break
             }
         }
-        guard let payload else { throw ReceiptExtractionError.invalidResponse("kein Textblock mit dem Ergebnis") }
-        guard let raw = try? JSONDecoder().decode(RawExtraction.self, from: payload) else {
+        guard let text else { throw ReceiptExtractionError.invalidResponse("kein Textblock mit dem Ergebnis") }
+        guard let raw = decodeExtraction(from: text) else {
             throw ReceiptExtractionError.invalidResponse("die Antwort passt nicht zum Schema")
         }
         let positions = raw.positions.map { position in
