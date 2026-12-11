@@ -408,6 +408,12 @@ for operation in ["loadAccountConfig", "loadSyncState", "loadSyncJournal", "clea
     check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": operation, "payload": NSNull()], expectedNonce: nonce).operation == operation, "Bridge \(operation)")
 }
 check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "replaceState", "payload": ["data": empty]], expectedNonce: nonce).operation == "replaceState", "Bridge-Vollersatz erlaubt")
+for operation in ["receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.queue"] {
+    check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": operation, "payload": NSNull()], expectedNonce: nonce).operation == operation, "Bridge \(operation)")
+}
+check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "receipt.extract", "payload": ["imageRef": "beleg-ab12cd34.jpg"]], expectedNonce: nonce).operation == "receipt.extract", "Bridge receipt.extract mit Bildnamen")
+rejects("receipt.extract verlangt einen einfachen Bildnamen") { _ = try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "receipt.extract", "payload": ["imageRef": "../beleg.jpg"]], expectedNonce: nonce) }
+rejects("receipt.setKey verlangt null") { _ = try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "receipt.setKey", "payload": [:]], expectedNonce: nonce) }
 rejects("discardSyncJournal verlangt null") { _ = try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "discardSyncJournal", "payload": [:]], expectedNonce: nonce) }
 rejects("payloadlose Operation verlangt null") { _ = try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "loadAccountConfig", "payload": [:]], expectedNonce: nonce) }
 rejects("Nonce falsch") { _ = try BridgeValidation.parse(call, expectedNonce: "falsch") }

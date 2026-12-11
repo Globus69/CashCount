@@ -437,13 +437,22 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             let label = NSTextField(labelWithString: text)
             label.font = .systemFont(ofSize: 12, weight: .medium)
             label.textColor = .secondaryLabelColor
+            label.alignment = .right
             return label
         }
-        let stack = NSStackView(views: [caption("API-Key"), keyField, caption("Modell"), modelField])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 6
-        alert.accessoryView = stack
+        // Feste Rahmen: das accessoryView eines NSAlert legt seine Elemente nicht
+        // selbst in Auto Layout, ein Stapel ohne Rahmen ueberlappt den Text.
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 92))
+        let keyLabel = caption("API-Key")
+        keyLabel.frame = NSRect(x: 0, y: 64, width: 90, height: 18)
+        keyField.frame = NSRect(x: 100, y: 62, width: 240, height: 24)
+        let modelLabel = caption("Modell")
+        modelLabel.frame = NSRect(x: 0, y: 28, width: 90, height: 18)
+        modelField.frame = NSRect(x: 100, y: 26, width: 240, height: 24)
+        for view in [keyLabel, keyField, modelLabel, modelField] as [NSView] {
+            accessory.addSubview(view)
+        }
+        alert.accessoryView = accessory
         alert.addButton(withTitle: "Speichern")
         alert.addButton(withTitle: "Abbrechen")
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
