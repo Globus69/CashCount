@@ -24,7 +24,8 @@ Kurzbericht, offene Fragen).
 
 Stand 11.12.2026 (Branch `receipt-scan`): **R1 bis R6 sind auf dem Mac umgesetzt** — Datenmodell
 `receipts[]`, Bereich „Belege“ mit Prüfbildschirm und Summenprüfung, Buchen je Position,
-Rückgang, Dublettenschutz, Lernen der Zuordnungen und Auswertung; dazu die Kamera-Erfassung:
+Rückgang, Dublettenschutz, Lernen der Zuordnungen und Auswertung; dazu die erkannte Buchungsart
+(Eingangsrechnung = Ausgabe, Ausgangsrechnung = Einnahme) und die Kamera-Erfassung:
 Swift-Paket `CashCountKit` (Extractor, Claude-Client, Keychain, Bildaufbereitung, Warteschlange),
 drei Bildquellen auf dem Mac (Continuity Camera, Datei, Drag & Drop) und die Bridge-Operationen
 `receipt.*`. Details: `docs/receipts/DATENMODELL.md` und `docs/receipts/ENTSCHEIDUNGEN.md`.
