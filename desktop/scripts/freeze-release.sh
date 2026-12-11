@@ -49,6 +49,8 @@ parser.add_argument('--release-id', help='Eindeutige Ablagekennung; Standard: UT
 args = parser.parse_args(sys.argv[2:])
 root = args.project_root.resolve()
 desktop = root / 'desktop'
+sys.path.insert(0, str(desktop / 'scripts' / 'account'))
+from xcconfig_value import value as xcconfig_value
 build = desktop / 'build'
 app = build / 'CashCount Budget.app'
 report_path = args.report.resolve()
@@ -129,7 +131,8 @@ try:
     info = plistlib.loads(plist.read_bytes())
 except (OSError, ValueError, plistlib.InvalidFileException) as error:
     fail('PLIST_INVALID', str(error))
-if (info.get('CFBundleIdentifier') != 'de.sws.cashcount.budget'
+expected_bundle = xcconfig_value(desktop / 'config' / 'Signing.xcconfig', 'PRODUCT_BUNDLE_IDENTIFIER')
+if (info.get('CFBundleIdentifier') != expected_bundle
         or info.get('CFBundlePackageType') != 'APPL'
         or info.get('CFBundleExecutable') != 'CashCountBudget'):
     fail('PLIST_INVALID', 'Bundle-Kennung, Typ oder Executable falsch')

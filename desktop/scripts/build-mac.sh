@@ -98,15 +98,27 @@ print(f'Ressourcenmanifest: {len(expected)} Dateien exakt')
 PY
 fi
 
-cat > "$app/Contents/Info.plist" <<'PLIST'
+# Die Kennungen kommen aus der Konfiguration: eine Quelle je Identifier.
+# Die Team-ID steht nie hier - sie steht in Signing.local.xcconfig (gitignoriert).
+config_file="$desktop_root/config/Signing.xcconfig"
+resolve_config() { python3 "$desktop_root/scripts/account/xcconfig_value.py" "$config_file" "$1"; }
+bundle_id=$(resolve_config PRODUCT_BUNDLE_IDENTIFIER)
+marketing_version=$(resolve_config MARKETING_VERSION)
+build_version=$(resolve_config CURRENT_PROJECT_VERSION)
+if [[ -z "$bundle_id" || -z "$marketing_version" || -z "$build_version" ]]; then
+  print -u2 "Die Signing-Konfiguration ($config_file) liefert keine vollstaendigen Kennungen."
+  exit 2
+fi
+
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>CashCount Budget</string>
 <key>CFBundleDisplayName</key><string>CashCount Budget</string>
-<key>CFBundleIdentifier</key><string>de.sws.cashcount.budget</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleIdentifier</key><string>$bundle_id</string>
+<key>CFBundleVersion</key><string>$build_version</string>
+<key>CFBundleShortVersionString</key><string>$marketing_version</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>CashCountBudget</string>
 <key>CFBundleIconFile</key><string>CashCountBudget.icns</string>
@@ -117,7 +129,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 PLIST
 
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+# Die Entitlements sind konfiguriert (desktop/config/CashCount.entitlements).
+# Die Signatur selbst ist Teil E (Developer ID, Hardened Runtime, Notarisierung).
+codesign --force --sign - --entitlements "$desktop_root/config/CashCount.entitlements" "$app"
 codesign --verify --strict "$app"
 ditto -c -k --norsrc --keepParent "$app" "$build_root/CashCount Budget.zip"
 (

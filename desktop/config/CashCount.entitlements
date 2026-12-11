@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<!-- Der lokale HTTPServer (127.0.0.1) braucht network.server, der Abgleich mit
+     dem privaten Repository braucht network.client. Beide Werte sind Variablen
+     aus der zentralen Konfiguration, kein Team-Bezug. -->
+<key>com.apple.security.network.client</key><true/>
+<key>com.apple.security.network.server</key><true/>
+</dict>
+</plist>

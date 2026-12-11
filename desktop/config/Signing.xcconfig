@@ -1,0 +1,20 @@
+// App-Konfiguration CashCount Budget (macOS).
+//
+// Bindet die zentrale Konfiguration des Arbeitsbereichs ein und ergaenzt die
+// app-eigenen Werte. Reihenfolge: zentrale Werte zuerst, dann der App-Override,
+// dann die lokalen Werte (Team-ID) zuletzt.
+//
+// Die App-Konfiguration liegt absichtlich im Repo, die Team-ID nicht: sie steht
+// in Signing.local.xcconfig (gitignoriert) im zentralen Verzeichnis.
+#include "../../../_shared/config/Signing.xcconfig"
+
+// Abgeleitete Kennungen dieser App (Bundle-ID, Keychain-Gruppe).
+#include "AppIdentifiers.xcconfig"
+
+// App-Override des Versionsstamms: die App bleibt bei 1.0 (1).
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
+
+// Optionale lokale Werte dieser App (gitignoriert). Leer heisst: die zentralen
+// Werte gelten.
+#include? "Signing.local.xcconfig"

@@ -8,3 +8,9 @@
 
 # Node (falls später ein Build dazukommt)
 node_modules/
+
+# Vom DevDashboard installierte Apps
+/build/
+
+# Lokale Signing-Werte (Team-ID) - nie einchecken
+desktop/config/Signing.local.xcconfig
