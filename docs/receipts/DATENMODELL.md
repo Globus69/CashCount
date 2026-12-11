@@ -2,9 +2,9 @@
 
 Stand: 11.12.2026 · Branch `receipt-scan` · Teil der Iteration „Belegerfassung per Kamera“
 
-Dieses Dokument beschreibt den Teil, der auf dem Mac schon steht: Datenmodell, Prüfbildschirm,
-Buchen je Position, Rückgang, Lernen der Zuordnungen und Auswertung. Kameraaufnahme und
-Claude-Auswertung (Pakete R2/R3) sind noch nicht umgesetzt; siehe „Offen“ am Ende.
+Dieses Dokument beschreibt den Mac-Stand: Datenmodell, Prüfbildschirm, Buchen je Position,
+Rückgang, Lernen der Zuordnungen, Auswertung **und** die Kamera-Erfassung mit Auswertung in
+Swift. Die Entscheidungen stehen in `ENTSCHEIDUNGEN.md`.
 
 ## Zweck
 
@@ -46,7 +46,7 @@ und `receiptId` reisen als harmlose Zusatzfelder auf den Buchungen mit (Präzede
   store: 'Lidl',            // Laden, 1–120 Zeichen
   currency: 'EUR',          // fehlt sie, ist sie kanonisch EUR
   totalCents: 1580,         // Belegsumme, nichtnegativer Cent-Integer
-  source: 'manual',         // camera | file | manual
+  source: 'camera',         // camera | file | manual
   photoFileName: '…',       // optional: nur der Name, nie der Bildinhalt
   fingerprint: '9f…',       // optional: SHA-256 über Tag, Laden, Summe, Positionsbeträge
   bookedAt: '2026-03-10T…', // optional: Zeitpunkt der Buchung
@@ -90,6 +90,24 @@ Existenz geprüft. Wird die Kategorie später gelöscht, bleibt der Beleg gülti
 - **Auswertung.** `summarizeReceipts` liefert als reine Funktion die Kosten je Beleg, je Produkt
   und je Kategorie.
 
+## Kamera-Erfassung (R2/R3, Mac)
+
+```
+Continuity Camera / Datei / Drag & Drop
+        ↓  (Swift: Bildaufbereitung, 1600 px, JPEG, lokal)
+ReceiptService (native/Receipts.swift)
+        ↓
+CashCountKit: ReceiptImageProcessor → ClaudeReceiptExtractor (Swift, API-Key aus der Keychain)
+        ↓  (Ergebnis als strukturierte Daten)
+Bridge: receipt.extract / receipt.pickImage / receipt.setKey / receipt.keyStatus / receipt.queue
+        ↓
+WebView: Bereich „Belege“ → Entwurf wird gefüllt → Prüfbildschirm → Buchen
+```
+
+Das Bild bleibt auf dem Gerät. Die Auswertung läuft ausschließlich in Swift; das WebView erhält
+nur Laden, Datum, Summe und die Positionen. Fehler (offline, kein Key, Limit) landen in der
+Warteschlange und werden im Bereich „Belege“ angezeigt.
+
 ## Module
 
 | Datei | Inhalt |
@@ -97,17 +115,8 @@ Existenz geprüft. Wird die Kategorie später gelöscht, bleibt der Beleg gülti
 | `desktop/core/model.mjs` | Wurzel-Feld `receipts`, Prüfung der Belege, kanonische Ergänzung `[]` |
 | `desktop/core/receipts.mjs` | Anlegen, Prüfen, Buchen, Rückgang, Lernen, Auswertung |
 | `desktop/ui/receipts-ui.mjs` | Bereich „Belege“ in der Mac-App |
+| `desktop/ui/native-events.mjs` | Ereignisse der nativen Seite für die Oberfläche |
+| `desktop/native/Storage.swift` | Native Prüfung der Belege (Parität zum JS-Kern) |
+| `desktop/native/Receipts.swift` | Bildquellen, Bildablage, Auswertung, Bridge-Anbindung |
+| `desktop/native/CashCountKit/` | Swift-Paket: Extractor, Claude-Client, Keychain, Bildaufbereitung, Warteschlange |
 | `desktop/core/sync.mjs` | Belege in der Desktop-Budgetdatei (`budgetPart`) |
-
-## Offen (nächste Pakete)
-
-- **R2/R3 — Kamera und Auswertung:** Aufnahme eines Belegfotos, Bildaufbereitung, Warteschlange
-  und der Claude-Client, der die Positionen liest, übersetzt und mit Konfidenz bewertet. Der
-  API-Key kommt in die Keychain, API-Aufrufe laufen ausschließlich in Swift. Das Foto bleibt
-  lokal; synchronisiert werden nur die strukturierten Daten.
-- **Native iOS-Hülle:** WKWebView + CashCountKit existieren im Repository noch nicht. Der Bereich
-  „Belege“ ist deshalb bewusst in reinem JavaScript im Desktop-Kern gebaut: er lässt sich später
-  unverändert über die Bridge auf dem iPhone verwenden.
-- **Anbindung an den CSV-Import:** ein aus dem Import gebuchter Einkauf und ein fotografierter
-  Beleg desselben Ladens sollen nicht doppelt gezählt werden (Dublettenschutz über den
-  Fingerabdruck).

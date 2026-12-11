@@ -22,11 +22,14 @@ Zuordnungen · **R5** Verknüpfung mit Buchungen (inkl. Revolut-Import), Dublett
 Auswertung als reine Funktionen in `desktop/core` mit Tests · **R7** Abnahme (Kosten pro Beleg,
 Kurzbericht, offene Fragen).
 
-Stand 11.12.2026 (Branch `receipt-scan`): **R1, R4, R5 und R6 sind auf dem Mac umgesetzt** —
-Datenmodell `receipts[]`, Bereich „Belege“ mit Prüfbildschirm und Summenprüfung, Buchen je
-Position, Rückgang, Dublettenschutz, Lernen der Zuordnungen und Auswertung. Details:
-`docs/receipts/DATENMODELL.md`. **Offen: R2 und R3** (Kameraaufnahme und Claude-Client), die
-native iOS-Hülle (Phase 1) und die Anbindung des Belegs an den CSV-Import.
+Stand 11.12.2026 (Branch `receipt-scan`): **R1 bis R6 sind auf dem Mac umgesetzt** — Datenmodell
+`receipts[]`, Bereich „Belege“ mit Prüfbildschirm und Summenprüfung, Buchen je Position,
+Rückgang, Dublettenschutz, Lernen der Zuordnungen und Auswertung; dazu die Kamera-Erfassung:
+Swift-Paket `CashCountKit` (Extractor, Claude-Client, Keychain, Bildaufbereitung, Warteschlange),
+drei Bildquellen auf dem Mac (Continuity Camera, Datei, Drag & Drop) und die Bridge-Operationen
+`receipt.*`. Details: `docs/receipts/DATENMODELL.md` und `docs/receipts/ENTSCHEIDUNGEN.md`.
+**Offen:** die native iOS-Hülle (Phase 1) — dort nur VisionKit-Kamera und Teilen-Menü, derselbe
+Extractor —, die Anbindung des Belegs an den CSV-Import und der Probelauf mit echten Belegen.
 
 Leitplanken: Branch `receipt-scan`, kleine Commits, bestehende Tests grün · nichts wird ohne
 Prüfbildschirm und Bestätigung gespeichert · Fotos bleiben ausschließlich lokal (App-Group-

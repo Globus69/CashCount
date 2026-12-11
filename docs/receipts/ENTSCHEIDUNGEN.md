@@ -1,0 +1,68 @@
+# Entscheidungen — Belegerfassung
+
+Stand: 11.12.2026 · Branch `receipt-scan` · Geltung für die Iteration „Belegerfassung“
+
+## E1 — Die Auswertung ist plattformneutral, der Mac kommt zuerst
+
+**Entschieden:** Die Belegauswertung liegt als Swift-Paket `CashCountKit` vor (macOS + iOS,
+ohne UI-Abhängigkeit). Die Mac-Hülle ist der erste Schritt; die native iOS-Hülle (AP 3) folgt
+später und ruft denselben Extractor auf.
+
+**Begründung:** Der Kern (Datenmodell, Prüfbildschirm, Buchen je Position, Rückgang, Auswertung)
+lag bereits im Desktop-Kern. Die Auswertung als Paket zu bauen hält die Regel „API-Aufrufe nur in
+Swift, nie im WebView“ ein und lässt sich später unverändert auf dem iPhone verwenden.
+
+## E2 — Der API-Key liegt in der Keychain, nicht in den Daten
+
+**Entschieden:** Keychain-Eintrag `de.sws.cashcount.anthropic` (Konto `api-key`), Zugriff
+`WhenUnlockedThisDeviceOnly`. Der Key wird über ein **natives** Fenster eingegeben; er berührt das
+WebView nie und steht in keinem Backup, keinem Sync und keinem Export.
+
+**Begründung:** Ein Key im Datenbestand würde über den Geräteabgleich auf andere Geräte wandern.
+Ein Key im WebView wäre im JavaScript-Heap sichtbar.
+
+## E3 — Drei Bildquellen auf dem Mac
+
+**Entschieden:**
+1. **Continuity Camera** — das iPhone-Foto kommt über die Zwischenablage; die WebView meldet
+   über `validRequestor(forSendType:returnType:)` Bedienbereitschaft für Bilddaten an.
+2. **Datei wählen** — JPEG, PNG, HEIC und PDF.
+3. **Drag & Drop** auf das Fenster.
+
+Das Bild wird auf **1600 px lange Kante** verkleinert und als JPEG lokal abgelegt
+(`Application Support/de.sws.cashcount.budget/receipts/`, Modus 0600). **Der Bildinhalt reist
+nie mit den Daten** und nie nach GitHub; synchronisiert werden nur die strukturierten Daten.
+
+## E4 — Die Warteschlange liegt im Swift-Paket
+
+**Entschieden:** Offline, fehlender Key und API-Limit werden nicht als Fehler behandelt, sondern
+als Warteschlange mit Grund („offline“, „kein Key“, „Limit“). Nur Netzfehler und Limits sind
+erneut versuchbar; ein fehlender oder abgelehnter Key erst nach einer Änderung.
+
+**Begründung:** Die Warteschlange gehört zur Auswertung, nicht zur Oberfläche. So übernimmt die
+iOS-Hülle sie später unverändert.
+
+## E5 — iOS kommt nicht jetzt
+
+**Entschieden:** Es gibt in dieser Iteration **keine** iOS-Hülle. Wenn AP 3 (WKWebView +
+CashCountKit) kommt, werden dort nur die VisionKit-Dokumentenkamera und das Teilen-Menü ergänzt;
+der Extractor, die Keychain und die Warteschlange bleiben dieselben.
+
+## E6 — Strukturierte Ausgabe mit Rückfall
+
+**Entschieden:** Die Claude-API wird mit strukturierter Ausgabe (`format: json_schema`) angefragt.
+Kennt das Modell sie nicht, fragt der Extractor ohne `format` erneut und verlangt reines JSON.
+Ein Beleg ohne lesbare Position ist ein Fehler, keine leere Buchung.
+
+## E7 — Der Modellname ist einstellbar, nicht fest verdrahtet
+
+**Entschieden:** Standard ist `claude-sonnet-4-5`; der Name steht in der Konfiguration des
+Extractors und ist dort änderbar. Lehnt die API den Namen ab, nennt die Fehlermeldung den
+Grund — der Nutzer trägt einen gültigen Namen ein.
+
+## Offen
+
+- Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den
+  Fingerabdruck: derselbe Einkauf darf nicht doppelt gebucht werden).
+- Die Modell-Auswahl im Settings-Bereich (die Oberfläche hat bisher nur den Key).
+- Der Probelauf mit 3–5 echten Belegen (Nutzernahme: Continuity Camera).
