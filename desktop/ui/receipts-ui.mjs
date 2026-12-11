@@ -1,0 +1,440 @@
+// Bereich "Belege": Kassenbelege erfassen, pruefen und buchen.
+//
+// Jede Position eines Belegs wird eine eigene Buchung mit Produkt, Kategorie
+// und Laden. Gebucht wird erst nach dem Pruefbildschirm und nur mit einem
+// bestaetigten Konto. Geschrieben wird ueber den Kontext der Shell.
+
+import { euroText, parseEuroCents } from '../core/entries.mjs';
+import {
+  bookReceipt, createReceipt, findReceipt, isReceiptBooked,
+  receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
+} from '../core/receipts.mjs';
+import { categoryFlags } from './category-flags.mjs';
+
+const el = (tag, text, cls) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node; };
+const button = (text, action, cls) => { const node = el('button', text, cls); node.type = 'button'; node.addEventListener('click', action); return node; };
+const field = (parent, text, control) => { const label = el('label'); label.append(el('span', text), control); parent.append(label); return control; };
+const uuid = () => globalThis.crypto?.randomUUID?.() ?? 'receipt-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+
+const SOURCE_LABELS = { manual: 'Manuell erfasst', file: 'Foto-Datei', camera: 'Kameraaufnahme' };
+
+const leafCategories = data => {
+  const parents = new Set(data.ledger.categories.map(row => row.parentId).filter(Boolean));
+  return data.ledger.categories.filter(row => !row.archived && !parents.has(row.id) && (row.type === 'expense' || row.type === 'both'));
+};
+
+const newPosition = (data, product = '') => {
+  const suggestion = suggestReceiptCategory(data, product);
+  const categories = leafCategories(data);
+  return {
+    id: uuid(),
+    product,
+    originalName: '',
+    amount: '',
+    qty: '',
+    categoryIds: suggestion?.categoryId
+      ? [suggestion.categoryId, ...(suggestion.categoryIds ?? []).filter(flag => flag !== suggestion.categoryId)]
+      : (categories[0] ? [categories[0].id] : []),
+  };
+};
+
+export function mount(container, ctx) {
+  let alive = true;
+  let busy = false;
+  let error = '';
+  let mode = 'form';
+  let draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
+  let review = null;
+  let undoArmed = '';
+
+  const setDraft = next => { draft = { ...draft, ...next }; };
+  const setPosition = (id, patch) => {
+    draft = { ...draft, positions: draft.positions.map(row => row.id === id ? { ...row, ...patch } : row) };
+  };
+
+  function activeAccountId(data) {
+    if (draft.accountId && data.ledger.accounts.some(row => row.id === draft.accountId && !row.archived)) return draft.accountId;
+    const preferred = data.ledger.settings?.defaultAccountId;
+    if (preferred && data.ledger.accounts.some(row => row.id === preferred && !row.archived)) return preferred;
+    return data.ledger.accounts.find(row => !row.archived)?.id ?? '';
+  }
+
+  async function startReview(existing) {
+    error = '';
+    try {
+      const data = ctx.getData();
+      if (existing) {
+        const receipt = findReceipt(data, existing);
+        if (!receipt) throw new Error('Dieser Beleg existiert nicht.');
+        setDraft({
+          date: receipt.date,
+          store: receipt.store,
+          total: (receipt.totalCents / 100).toFixed(2).replace('.', ','),
+          source: receipt.source,
+          accountId: receipt.accountId ?? activeAccountId(data),
+          positions: receipt.positions.map(position => ({
+            id: position.id,
+            product: position.product,
+            originalName: position.originalName ?? '',
+            amount: (position.amountCents / 100).toFixed(2).replace('.', ','),
+            qty: position.qty !== undefined ? String(position.qty) : '',
+            categoryIds: position.categoryId ? [position.categoryId, ...(position.categoryIds ?? [])] : [],
+          })),
+        });
+        review = { receiptId: existing };
+      } else {
+        if (!draft.positions.length) throw new Error('Bitte mindestens eine Position erfassen.');
+        review = { receiptId: null };
+      }
+      mode = 'review';
+      render();
+    } catch (cause) {
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+      render();
+    }
+  }
+
+  async function book() {
+    if (busy) return;
+    error = '';
+    try {
+      const data = ctx.getData();
+      const totalCents = parseEuroCents(draft.total);
+      const positions = draft.positions.map(position => ({
+        id: position.id,
+        product: position.product.trim(),
+        originalName: position.originalName.trim() || undefined,
+        amountCents: parseEuroCents(position.amount),
+        qty: position.qty.trim() ? Number(position.qty.replace(',', '.')) : undefined,
+        categoryId: position.categoryIds[0],
+        categoryIds: position.categoryIds.slice(1),
+      }));
+      const accountId = activeAccountId(data);
+      if (!accountId) throw new Error('Bitte ein aktives Konto waehlen.');
+      const payload = { date: draft.date, store: draft.store.trim(), totalCents, source: draft.source, positions };
+      let withReceipt;
+      if (review?.receiptId) withReceipt = updateReceipt(data, review.receiptId, payload);
+      else withReceipt = createReceipt(data, payload);
+      const receiptId = review?.receiptId ?? withReceipt.receipts[withReceipt.receipts.length - 1].id;
+      const booked = await bookReceipt(withReceipt, receiptId, { accountId });
+      busy = true;
+      await ctx.updateData(booked.data);
+      mode = 'form';
+      review = null;
+      draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
+      ctx.notify('Beleg gebucht: ' + booked.bookings.length + ' Buchungen.', 'success');
+    } catch (cause) {
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
+  async function undo(receiptId) {
+    if (busy) return;
+    error = '';
+    try {
+      const data = ctx.getData();
+      const result = undoReceiptBooking(data, receiptId);
+      busy = true;
+      await ctx.updateData(result.data);
+      undoArmed = '';
+      ctx.notify('Buchung zurueckgenommen: ' + result.removed + ' Buchungen.', 'success');
+    } catch (cause) {
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
+  async function remove(receiptId) {
+    if (busy) return;
+    error = '';
+    try {
+      const data = ctx.getData();
+      busy = true;
+      await ctx.updateData(removeReceipt(data, receiptId));
+      ctx.notify('Beleg entfernt.', 'success');
+    } catch (cause) {
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
+  function renderPositionRow(data, position, index) {
+    const row = el('div', undefined, 'panel stack');
+    row.append(el('h4', 'Position ' + (index + 1)));
+    const grid = el('div', undefined, 'filter-grid');
+    const product = el('input');
+    product.type = 'text';
+    product.value = position.product;
+    product.maxLength = 120;
+    product.disabled = busy;
+    product.addEventListener('input', () => setPosition(position.id, { product: product.value }));
+    product.addEventListener('change', () => {
+      const suggestion = suggestReceiptCategory(ctx.getData(), product.value);
+      if (suggestion?.categoryId && !position.categoryIds.length) {
+        setPosition(position.id, { categoryIds: [suggestion.categoryId, ...(suggestion.categoryIds ?? [])] });
+        render();
+      }
+    });
+    field(grid, 'Produkt', product);
+
+    const original = el('input');
+    original.type = 'text';
+    original.value = position.originalName;
+    original.maxLength = 200;
+    original.disabled = busy;
+    original.addEventListener('input', () => setPosition(position.id, { originalName: original.value }));
+    field(grid, 'Originaltext auf dem Beleg', original);
+
+    const amount = el('input');
+    amount.type = 'text';
+    amount.value = position.amount;
+    amount.placeholder = '1,29';
+    amount.disabled = busy;
+    amount.addEventListener('input', () => setPosition(position.id, { amount: amount.value }));
+    field(grid, 'Betrag in Euro', amount);
+
+    const qty = el('input');
+    qty.type = 'text';
+    qty.value = position.qty;
+    qty.placeholder = '1';
+    qty.disabled = busy;
+    qty.addEventListener('input', () => setPosition(position.id, { qty: qty.value }));
+    field(grid, 'Menge (optional)', qty);
+    row.append(grid);
+
+    const flags = el('div', undefined, 'stack');
+    row.append(el('h4', 'Kategorien'));
+    categoryFlags({
+      parent: flags,
+      ctx,
+      categories: leafCategories(data),
+      selected: position.categoryIds,
+      type: 'expense',
+      busy,
+      onChange: ids => { setPosition(position.id, { categoryIds: ids }); render(); },
+    });
+    row.append(flags);
+
+    const actions = el('div', undefined, 'row');
+    const removeButton = button('Position entfernen', () => {
+      draft = { ...draft, positions: draft.positions.filter(row2 => row2.id !== position.id) };
+      render();
+    });
+    removeButton.disabled = busy;
+    actions.append(removeButton);
+    row.append(actions);
+    return row;
+  }
+
+  function renderReview(root, data) {
+    const panel = el('section', undefined, 'panel stack');
+    panel.append(el('h3', 'Beleg pruefen'));
+    const positions = draft.positions;
+    const table = el('table');
+    const head = el('tr');
+    for (const label of ['Produkt', 'Originaltext', 'Kategorie', 'Betrag']) head.append(el('th', label));
+    table.append(head);
+    let sum = 0;
+    for (const position of positions) {
+      let cents = 0;
+      try { cents = parseEuroCents(position.amount); } catch { cents = 0; }
+      sum += cents;
+      const line = el('tr');
+      line.append(el('td', position.product));
+      line.append(el('td', position.originalName || '-'));
+      const categoryName = data.ledger.categories.find(row => row.id === position.categoryIds[0])?.name ?? 'fehlt';
+      line.append(el('td', categoryName));
+      line.append(el('td', euroText(cents)));
+      table.append(line);
+    }
+    panel.append(table);
+    const total = (() => { try { return parseEuroCents(draft.total); } catch { return 0; } })();
+    const difference = sum - total;
+    const check = el('p', 'Summe der Positionen: ' + euroText(sum) + ' · Belegsumme: ' + euroText(total)
+      + ' · Abweichung: ' + euroText(difference), difference === 0 ? 'muted' : 'error');
+    panel.append(check);
+    if (difference !== 0) {
+      const hint = el('p', 'Die Abweichung ist kein Fehler: Rundung, Rabatt oder Gutschrift. Bitte kurz pruefen, dann buchen.', 'muted');
+      panel.append(hint);
+    }
+    const grid = el('div', undefined, 'filter-grid');
+    const account = el('select');
+    account.disabled = busy;
+    for (const row of data.ledger.accounts.filter(row2 => !row2.archived)) {
+      const option = el('option', row.name);
+      option.value = row.id;
+      account.append(option);
+    }
+    account.value = activeAccountId(data);
+    account.addEventListener('change', () => setDraft({ accountId: account.value }));
+    field(grid, 'Konto', account);
+    panel.append(grid);
+
+    const actions = el('div', undefined, 'row');
+    const bookButton = button(busy ? 'Bucht …' : 'Buchen', () => book(), 'primary');
+    bookButton.disabled = busy;
+    const back = button('Zurueck zum Erfassen', () => { mode = 'form'; review = null; render(); });
+    back.disabled = busy;
+    actions.append(bookButton, back);
+    panel.append(actions);
+    root.append(panel);
+  }
+
+  function renderForm(root, data) {
+    const list = el('section', undefined, 'panel stack');
+    list.append(el('h3', 'Belege im Bestand'));
+    const receipts = receiptList(data);
+    if (!receipts.length) list.append(el('p', 'Noch keine Belege erfasst.', 'muted'));
+    if (receipts.length) {
+      const table = el('table');
+      const head = el('tr');
+      for (const label of ['Datum', 'Laden', 'Summe', 'Positionen', 'Status', 'Aktionen']) head.append(el('th', label));
+      table.append(head);
+      for (const receipt of receipts) {
+        const booked = isReceiptBooked(data, receipt);
+        const line = el('tr');
+        line.append(el('td', receipt.date));
+        line.append(el('td', receipt.store));
+        line.append(el('td', euroText(receipt.totalCents)));
+        line.append(el('td', String(receipt.positions.length)));
+        line.append(el('td', booked ? 'gebucht' : 'offen'));
+        const actions = el('td', undefined, 'row');
+        if (!booked) {
+          const reviewButton = button('Pruefen und buchen', () => startReview(receipt.id));
+          reviewButton.disabled = busy;
+          actions.append(reviewButton);
+          const removeButton = button('Beleg entfernen', () => remove(receipt.id));
+          removeButton.disabled = busy;
+          actions.append(removeButton);
+        } else {
+          const undoButton = button(undoArmed === receipt.id ? 'Ja, zuruecknehmen' : 'Buchung zuruecknehmen', () => {
+            if (undoArmed !== receipt.id) { undoArmed = receipt.id; render(); return; }
+            undo(receipt.id);
+          });
+          undoButton.disabled = busy;
+          actions.append(undoButton);
+        }
+        line.append(actions);
+        table.append(line);
+      }
+      list.append(table);
+    }
+    root.append(list);
+
+    const create = el('section', undefined, 'panel stack');
+    create.append(el('h3', 'Neuen Beleg erfassen'));
+    const grid = el('div', undefined, 'filter-grid');
+    const date = el('input');
+    date.type = 'date';
+    date.value = draft.date;
+    date.disabled = busy;
+    date.addEventListener('input', () => setDraft({ date: date.value }));
+    field(grid, 'Belegdatum', date);
+
+    const store = el('input');
+    store.type = 'text';
+    store.value = draft.store;
+    store.maxLength = 120;
+    store.placeholder = 'Lidl';
+    store.disabled = busy;
+    store.addEventListener('input', () => setDraft({ store: store.value }));
+    field(grid, 'Laden', store);
+
+    const total = el('input');
+    total.type = 'text';
+    total.value = draft.total;
+    total.placeholder = '23,45';
+    total.disabled = busy;
+    total.addEventListener('input', () => setDraft({ total: total.value }));
+    field(grid, 'Belegsumme in Euro', total);
+
+    const source = el('select');
+    source.disabled = busy;
+    for (const value of ['manual', 'file', 'camera']) {
+      const option = el('option', SOURCE_LABELS[value]);
+      option.value = value;
+      source.append(option);
+    }
+    source.value = draft.source;
+    source.addEventListener('change', () => setDraft({ source: source.value }));
+    field(grid, 'Herkunft', source);
+    create.append(grid);
+    create.append(el('p', 'Kameraaufnahme und Bilddatei folgen mit der Kamera-Erfassung. Bis dahin wird der Beleg von Hand erfasst.', 'muted'));
+
+    const positions = el('div', undefined, 'stack');
+    for (const [index, position] of draft.positions.entries()) positions.append(renderPositionRow(data, position, index));
+    create.append(positions);
+    const actions = el('div', undefined, 'row');
+    const add = button('+ Position hinzufuegen', () => {
+      draft = { ...draft, positions: [...draft.positions, newPosition(data)] };
+      render();
+    });
+    add.disabled = busy;
+    const reviewButton = button('Beleg pruefen', () => startReview(null), 'primary');
+    reviewButton.disabled = busy;
+    actions.append(add, reviewButton);
+    create.append(actions);
+    root.append(create);
+  }
+
+  function render() {
+    if (!alive) return;
+    const data = ctx.getData();
+    const root = el('section', undefined, 'stack');
+    root.append(el('h2', 'Belege', 'screen-title'));
+    root.append(el('p', 'Kassenbeleg erfassen: jede Position wird eine eigene Buchung mit Produkt, Kategorie und Laden. Gebucht wird erst nach der Pruefung.', 'muted'));
+    if (error) { const node = el('p', error, 'error'); node.setAttribute('role', 'alert'); root.append(node); }
+    if (mode === 'review') renderReview(root, data);
+    else renderForm(root, data);
+
+    const summary = summarizeReceipts(data, {});
+    const evaluation = el('section', undefined, 'panel stack');
+    evaluation.append(el('h3', 'Auswertung der Belege'));
+    evaluation.append(el('p', 'Buchungen aus Belegen: ' + summary.totals.bookings + ' · Summe: ' + euroText(summary.totals.amountCents), 'muted'));
+    if (summary.products.length) {
+      const table = el('table');
+      const head = el('tr');
+      for (const label of ['Produkt', 'Buchungen', 'Summe']) head.append(el('th', label));
+      table.append(head);
+      for (const product of summary.products) {
+        const line = el('tr');
+        line.append(el('td', product.product));
+        line.append(el('td', String(product.count)));
+        line.append(el('td', euroText(product.amountCents)));
+        table.append(line);
+      }
+      evaluation.append(table);
+    }
+    if (summary.categories.length) {
+      const table = el('table');
+      const head = el('tr');
+      for (const label of ['Kategorie', 'Buchungen', 'Summe']) head.append(el('th', label));
+      table.append(head);
+      for (const category of summary.categories) {
+        const line = el('tr');
+        line.append(el('td', category.name));
+        line.append(el('td', String(category.count)));
+        line.append(el('td', euroText(category.amountCents)));
+        table.append(line);
+      }
+      evaluation.append(table);
+    }
+    root.append(evaluation);
+    container.replaceChildren(root);
+  }
+
+  const unsubscribe = ctx.subscribe(render);
+  render();
+  return () => { alive = false; unsubscribe?.(); container.replaceChildren(); };
+}
