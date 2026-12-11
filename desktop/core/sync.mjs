@@ -47,6 +47,7 @@ export const budgetPart = root => ({
   refunds: root.refunds,
   annotations: root.annotations ?? [],
   ...(Array.isArray(root.importRules) && root.importRules.length > 0 ? { importRules: root.importRules } : {}),
+  ...(Array.isArray(root.receipts) && root.receipts.length > 0 ? { receipts: root.receipts } : {}),
 });
 const isEmpty = root => {
   const empty = createEmptyDesktopData();
@@ -103,6 +104,19 @@ function validateBudgetStructure(v) {
       opt(r.target,x => { if (!['transfer','expense','income','ignore'].includes(x)) bad(); });
       opt(r.categoryId,id); opt(r.accountId,id); opt(r.counterAccountId,id); opt(r.recurringId,id);
       opt(r.createdFrom,x => trimmed(x,64));
+    }
+  }
+  if (v.receipts !== undefined) {
+    arr(v.receipts); unique(v.receipts,'id');
+    for (const r of v.receipts) {
+      obj(r,['id','date','store','currency','totalCents','source','photoFileName','fingerprint','bookedAt','accountId','positions']);
+      id(r.id); day(r.date); trimmed(r.store,120); cents(r.totalCents);
+      if (!['camera','file','manual'].includes(r.source)) bad();
+      arr(r.positions);
+      for (const p of r.positions) {
+        obj(p,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId']);
+        id(p.id); trimmed(p.product,120); cents(p.amountCents, true);
+      }
     }
   }
   if (v.budget.calibrations !== undefined) {

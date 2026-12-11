@@ -15,6 +15,8 @@ export const CONTRACT_KINDS = Object.freeze([
 ]);
 // Die Zustaende eines Vertrags (`recurring[].status`).
 export const CONTRACT_STATUSES = Object.freeze(['active', 'paused', 'ended']);
+// Die Herkunft eines Belegs (`receipts[].source`): Kamera, Bilddatei oder Handeingabe.
+export const RECEIPT_SOURCES = Object.freeze(['camera', 'file', 'manual']);
 
 export class ModelValidationError extends Error {
   constructor(code, path, message = code) {
@@ -305,13 +307,14 @@ export function createEmptyDesktopData() {
     plans: { events: [], links: [] }, goals: [],
     envelopes: { settings: null, buckets: [], allocations: [] }, refunds: [],
     annotations: [],
-    importRules: []
+    importRules: [],
+    receipts: []
   };
 }
 
 export function normalizeDesktopData(input) {
   const raw = object(input, 'root');
-  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations','importRules'], 'root');
+  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations','importRules','receipts'], 'root');
   if (raw.budgetDesktopVersion !== BUDGET_DESKTOP_VERSION) fail('VERSION', 'budgetDesktopVersion');
   const d = createEmptyDesktopData();
   d.ledger = validateLedger(raw.ledger);
@@ -333,6 +336,7 @@ export function normalizeDesktopData(input) {
   d.refunds = raw.refunds === undefined ? [] : clone(array(raw.refunds,'refunds'),'refunds');
   d.annotations = raw.annotations === undefined ? [] : clone(array(raw.annotations,'annotations'),'annotations');
   d.importRules = raw.importRules === undefined ? [] : clone(array(raw.importRules,'importRules'),'importRules');
+  d.receipts = raw.receipts === undefined ? [] : clone(array(raw.receipts,'receipts'),'receipts');
   const rows = (items,p,key,allowed,fn) => {
     array(items,p);
     items.forEach((row,i) => { object(row,`${p}[${i}]`); });
@@ -565,6 +569,53 @@ export function normalizeDesktopData(input) {
     optional(r,'counterAccountId',(v,q)=>id(v,q),p,true);
     optional(r,'recurringId',(v,q)=>id(v,q),p,true);
     optional(r,'createdFrom',trimmedText(64),p,true);
+  });
+  // Belege: ein Beleg mit Positionen, die einzeln gebucht werden koennen.
+  // Kategorie und Buchung einer Position sind Provenienz und werden bewusst
+  // NICHT auf Existenz geprueft: eine geloeschte Kategorie oder Buchung macht
+  // den Beleg wirkungslos, aber nicht ungueltig (Muster importRules).
+  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','photoFileName','fingerprint','bookedAt','accountId','positions'],(r,p) => {
+    id(r.id,`${p}.id`);
+    day(r.date,`${p}.date`);
+    trimmedText(120)(r.store,`${p}.store`);
+    if (!own(r,'currency')) r.currency = 'EUR';
+    currency(r.currency,`${p}.currency`);
+    nonnegative(r.totalCents,`${p}.totalCents`);
+    enumValue(r.source,RECEIPT_SOURCES,`${p}.source`);
+    optional(r,'photoFileName',trimmedText(200),p);
+    optional(r,'fingerprint',trimmedText(64),p);
+    optional(r,'bookedAt',(v,q)=>{ if (typeof v !== 'string' || !Number.isFinite(Date.parse(v))) fail('STRING',q); },p);
+    optional(r,'accountId',id,p);
+    array(r.positions,`${p}.positions`);
+    if (r.positions.length === 0) fail('ARRAY',`${p}.positions`,'at least one position required');
+    if (r.positions.length > 200) fail('ARRAY',`${p}.positions`,'at most 200 positions allowed');
+    const positionIds = new Set();
+    r.positions.forEach((position,index) => {
+      const q = `${p}.positions[${index}]`;
+      object(position,q);
+      fields(position,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId'],q);
+      id(position.id,`${q}.id`);
+      if (positionIds.has(position.id)) fail('DUPLICATE',`${q}.id`);
+      positionIds.add(position.id);
+      trimmedText(120)(position.product,`${q}.product`);
+      optional(position,'originalName',trimmedText(200),q);
+      optional(position,'language',(v,z)=>{ if (typeof v !== 'string' || !/^[a-z]{2,5}$/.test(v)) fail('ENUM',z); },q);
+      optional(position,'qty',(v,z)=>{
+        if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 10000) fail('INTEGER',z);
+        if (Math.abs(v * 1000 - Math.round(v * 1000)) > 1e-6) fail('INTEGER',z);
+      },q);
+      optional(position,'unitPriceCents',nonnegative,q);
+      positive(position.amountCents,`${q}.amountCents`);
+      optional(position,'categoryId',id,q);
+      optional(position,'categoryIds',(v,z)=>{
+        array(v,z);
+        if (v.length > 12) fail('ARRAY',z,'at most 12 flags allowed');
+        const seen = new Set();
+        v.forEach((flag,index)=>{ id(flag,`${z}[${index}]`); if (seen.has(flag)) fail('DUPLICATE',`${z}[${index}]`); seen.add(flag); });
+      },q);
+      optional(position,'confidence',(v,z)=>{ if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) fail('INTEGER',z); },q);
+      optional(position,'transactionId',id,q);
+    });
   });
   rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {
     ref(id(a.transactionId,`${p}.transactionId`),tx,`${p}.transactionId`);
