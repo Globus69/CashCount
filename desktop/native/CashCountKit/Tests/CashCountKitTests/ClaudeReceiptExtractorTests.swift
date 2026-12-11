@@ -63,7 +63,22 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         let body = try XCTUnwrap(request.httpBody)
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertNotNil(json["format"])
-        XCTAssertEqual(json["model"] as? String, "claude-sonnet-4-5")
+        XCTAssertEqual(json["model"] as? String, ClaudeReceiptExtractor.defaultModel)
+    }
+
+    func testDasModellIstEinstellbar() async throws {
+        let inner = #"{"store":"Lidl","positions":[{"product":"Milch","amountCents":129}]}"#
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let extractor = ClaudeReceiptExtractor(keyProvider: { "sk-test" }, transport: transport,
+                                              configuration: ClaudeReceiptExtractor.Configuration(model: "claude-haiku-5-5"))
+        _ = try await extractor.extract(image)
+        let request = try XCTUnwrap(transport.requests.first)
+        let body = try XCTUnwrap(request.httpBody)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["model"] as? String, "claude-haiku-5-5")
     }
 
     func testOhneKeyWirdNichtGefragt() async {

@@ -36,6 +36,24 @@ final class ReceiptService {
         return base.appendingPathComponent("receipts", isDirectory: true)
     }
 
+    /// Der Modellname steht in den Benutzereinstellungen des Systems (kein
+    /// Geheimnis). Standard ist das aktuelle Modell; ein abgeschalteter Name
+    /// liefert einen API-Fehler, deshalb ist er einstellbar.
+    static let defaultModel = ClaudeReceiptExtractor.defaultModel
+    private static let modelDefaultsKey = "receipt.model"
+
+    var modelName: String {
+        let stored = UserDefaults.standard.string(forKey: ReceiptService.modelDefaultsKey) ?? ""
+        let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? ReceiptService.defaultModel : trimmed
+    }
+
+    func setModelName(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(trimmed.isEmpty ? ReceiptService.defaultModel : trimmed,
+                                  forKey: ReceiptService.modelDefaultsKey)
+    }
+
     func hasAPIKey() -> Bool {
         (try? keychain.readAPIKey()) != nil
     }
@@ -80,7 +98,7 @@ final class ReceiptService {
         let extractor = ClaudeReceiptExtractor(keyProvider: { [keychain] in
             guard let key = try keychain.readAPIKey(), !key.isEmpty else { throw ReceiptKeychainError.empty }
             return key
-        })
+        }, configuration: ClaudeReceiptExtractor.Configuration(model: modelName))
         do {
             let extraction = try await extractor.extract(image)
             updateQueue { queue in
