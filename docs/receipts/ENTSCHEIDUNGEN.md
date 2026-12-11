@@ -35,9 +35,12 @@ nie mit den Daten** und nie nach GitHub; synchronisiert werden nur die strukturi
 
 ## E4 — Die Warteschlange liegt im Swift-Paket
 
-**Entschieden:** Offline, fehlender Key und API-Limit werden nicht als Fehler behandelt, sondern
-als Warteschlange mit Grund („offline“, „kein Key“, „Limit“). Nur Netzfehler und Limits sind
-erneut versuchbar; ein fehlender oder abgelehnter Key erst nach einer Änderung.
+**Entschieden:** Offline, fehlender oder abgelehnter Key, API-Limit und jeder API-Fehler bleiben
+als Warteschlange mit Grund („offline“, „kein Key“, „Key abgelehnt“, „Limit“, „kein Guthaben“,
+„Modell unbekannt“, „Fehler“) sichtbar; nur ein unlesbares Bild, ein unbekanntes Format oder eine
+unbrauchbare Antwort bleiben ohne Eintrag. Nur Netzfehler, Limits und Serverfehler (5xx) sind
+erneut versuchbar — alles andere erst nach einer Änderung durch den Nutzer (Guthaben aufladen,
+Modell wechseln, Key ersetzen).
 
 **Begründung:** Die Warteschlange gehört zur Auswertung, nicht zur Oberfläche. So übernimmt die
 iOS-Hülle sie später unverändert.
