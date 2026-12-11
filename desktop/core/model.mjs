@@ -3,6 +3,18 @@ export const BUDGET_DESKTOP_VERSION = 1;
 export const AREA_KINDS = Object.freeze(['reserve', 'fixed', 'recurring', 'variable', 'envelope', 'oneoff']);
 export const ALLOCATION_PRIORITIES = Object.freeze(['must', 'should', 'could']);
 export const ALLOCATION_COST_TYPES = Object.freeze(['fixed', 'variable', 'one_off']);
+// Das Ziel einer Import-Zuordnungsregel: was mit der Zeile gebucht wird.
+export const RULE_TARGETS = Object.freeze(['transfer', 'expense', 'income', 'ignore']);
+// Die Intervalle einer wiederkehrenden Buchung. `quarterly` und `halfyearly`
+// kamen mit der Vertragserkennung dazu (Auftrag P4/P7).
+export const RECURRING_INTERVALS = Object.freeze(['daily', 'weekly', 'monthly', 'quarterly', 'halfyearly', 'yearly']);
+// Die Arten eines Vertrags (`recurring[].kind`).
+export const CONTRACT_KINDS = Object.freeze([
+  'insurance', 'subscription', 'rent', 'mooring', 'utilities',
+  'telecom', 'loan', 'membership', 'tax', 'other',
+]);
+// Die Zustaende eines Vertrags (`recurring[].status`).
+export const CONTRACT_STATUSES = Object.freeze(['active', 'paused', 'ended']);
 
 export class ModelValidationError extends Error {
   constructor(code, path, message = code) {
@@ -80,6 +92,8 @@ export function monthOfDay(value) {
   return value.slice(0, 7);
 }
 const day = (v, p) => isCalendarDay(v) ? v : fail('DATE', p);
+// Eine Waehrungskennung: drei bis fuenf Grossbuchstaben (EUR, USD, ...).
+const currency = (v, p) => typeof v === 'string' && /^[A-Z]{3,5}$/.test(v) ? v : fail('CURRENCY', p);
 const month = (v, p) => isCalendarMonth(v) ? v : fail('MONTH', p);
 const cents = (v, p) => assertSafeCents(v, p);
 const positive = (v, p) => assertSafeCents(v, p, { positive: true });
@@ -118,6 +132,48 @@ const validateCategoryLimits = (limits, categories, p) => {
     total = addCents(total, row.limitCents);
   });
   return total;
+};
+
+// Die optionalen Vertragsfelder einer wiederkehrenden Buchung. Sie sind
+// additiv: fehlen sie, bleibt die Regel gueltig und lesbar (Auftrag P4/P7).
+const validateContractFields = (r, p) => {
+  optional(r, 'kind', (v, q) => enumValue(v, CONTRACT_KINDS, q), p);
+  optional(r, 'status', (v, q) => enumValue(v, CONTRACT_STATUSES, q), p);
+  optional(r, 'provider', trimmedText(120), p);
+  optional(r, 'subtype', trimmedText(120), p);
+  optional(r, 'expectedAmountCents', nonnegative, p);
+  optional(r, 'amountToleranceCents', nonnegative, p);
+  optional(r, 'toleranceDays', (v, q) => {
+    if (!Number.isSafeInteger(v) || v < 0 || v > 366) fail('INTEGER', q);
+  }, p);
+  optional(r, 'autoBook', bool, p);
+  optional(r, 'createdFrom', trimmedText(64), p);
+  optional(r, 'match', (v, q) => {
+    object(v, q);
+    array(v.patterns, `${q}.patterns`);
+    if (v.patterns.length === 0) fail('ARRAY', `${q}.patterns`);
+    v.patterns.forEach((pattern, index) => trimmedText(200)(pattern, `${q}.patterns[${index}]`));
+    optional(v, 'accountId', id, q);
+  }, p);
+  optional(r, 'attributes', (v, q) => {
+    object(v, q);
+    for (const [key, value] of Object.entries(v)) {
+      if (!key.trim() || key.length > 40) fail('STRING', `${q}.${key}`);
+      const type = typeof value;
+      if (type !== 'string' && type !== 'number' && type !== 'boolean') fail('JSON', `${q}.${key}`);
+      if (type === 'string' && value.length > 200) fail('STRING', `${q}.${key}`);
+    }
+  }, p);
+  optional(r, 'amountHistory', (v, q) => {
+    array(v, q);
+    v.forEach((entry, index) => {
+      const e = `${q}[${index}]`;
+      object(entry, e);
+      day(entry.date, `${e}.date`);
+      nonnegative(entry.fromCents, `${e}.fromCents`);
+      nonnegative(entry.toCents, `${e}.toCents`);
+    });
+  }, p);
 };
 
 export function validateLedger(input) {
@@ -170,7 +226,7 @@ export function validateLedger(input) {
   };
   l.recurring.forEach((r,i) => {
     const p = `ledger.recurring[${i}]`; checkFlow(r,p,true);
-    enumValue(r.interval, ['daily','weekly','monthly','yearly'], `${p}.interval`);
+    enumValue(r.interval, RECURRING_INTERVALS, `${p}.interval`);
     day(r.startDate, `${p}.startDate`);
     optional(r, 'endDate', day, p, true); optional(r, 'lastRun', day, p, true); optional(r, 'active', bool, p);
     if (r.endDate && r.endDate < r.startDate) fail('DATE_RANGE', `${p}.endDate`);
@@ -180,10 +236,13 @@ export function validateLedger(input) {
         (r.interval === 'daily' && anchor === 1) ||
         (r.interval === 'weekly' && anchor >= 0 && anchor <= 6) ||
         (r.interval === 'monthly' && anchor >= 1 && anchor <= 31) ||
+        (r.interval === 'quarterly' && anchor >= 1 && anchor <= 31) ||
+        (r.interval === 'halfyearly' && anchor >= 1 && anchor <= 31) ||
         (r.interval === 'yearly' && anchor === Number(r.startDate.slice(8, 10)))
       );
       if (!valid) fail('INTEGER', `${p}.anchorDay`);
     }
+    validateContractFields(r, p);
   });
   l.transactions.forEach((t,i) => {
     const p = `ledger.transactions[${i}]`; checkFlow(t,p,false); day(t.date, `${p}.date`);
@@ -198,6 +257,13 @@ export function validateLedger(input) {
     ref(id(t.fromAccountId, `${p}.fromAccountId`), accounts, `${p}.fromAccountId`);
     ref(id(t.toAccountId, `${p}.toAccountId`), accounts, `${p}.toAccountId`);
     if (t.fromAccountId === t.toAccountId) fail('REFERENCE', `${p}.toAccountId`);
+    // Mehrwaehrungs-Umbuchung: der Betrag im Zielkonto kann sich vom Betrag im
+    // Quellkonto unterscheiden (Waehrungstausch). Beide Betraege bleiben
+    // Cent-Integer; die Waehrungen stehen als Kennung an der Umbuchung.
+    optional(t, 'fromCurrency', currency, p);
+    optional(t, 'toCurrency', currency, p);
+    optional(t, 'toAmountCents', positive, p);
+    if (t.toAmountCents != null && t.toCurrency == null) fail('REFERENCE', `${p}.toCurrency`);
   });
   // Sum exactly and check the final balance independent of array order.
   const balances = new Map(l.accounts.map(a => [a.id, BigInt(a.startBalanceCents)]));
@@ -205,7 +271,9 @@ export function validateLedger(input) {
     balances.get(t.accountId) + BigInt(t.type === 'income' ? t.amountCents : -t.amountCents));
   for (const t of l.transfers) {
     balances.set(t.fromAccountId, balances.get(t.fromAccountId) - BigInt(t.amountCents));
-    balances.set(t.toAccountId, balances.get(t.toAccountId) + BigInt(t.amountCents));
+    // Bei einer Mehrwaehrungs-Umbuchung traegt das Zielkonto den umgerechneten
+    // Betrag; sonst ist es derselbe Betrag.
+    balances.set(t.toAccountId, balances.get(t.toAccountId) + BigInt(t.toAmountCents ?? t.amountCents));
   }
   for (const [accountId, balance] of balances)
     if (balance > BigInt(Number.MAX_SAFE_INTEGER) || balance < BigInt(Number.MIN_SAFE_INTEGER))
@@ -220,13 +288,14 @@ export function createEmptyDesktopData() {
     budget: { months: [], templates: [], carryovers: [], areas: [], allocations: [] },
     plans: { events: [], links: [] }, goals: [],
     envelopes: { settings: null, buckets: [], allocations: [] }, refunds: [],
-    annotations: []
+    annotations: [],
+    importRules: []
   };
 }
 
 export function normalizeDesktopData(input) {
   const raw = object(input, 'root');
-  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations'], 'root');
+  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations','importRules'], 'root');
   if (raw.budgetDesktopVersion !== BUDGET_DESKTOP_VERSION) fail('VERSION', 'budgetDesktopVersion');
   const d = createEmptyDesktopData();
   d.ledger = validateLedger(raw.ledger);
@@ -247,9 +316,12 @@ export function normalizeDesktopData(input) {
   d.goals = raw.goals === undefined ? [] : clone(array(raw.goals,'goals'),'goals');
   d.refunds = raw.refunds === undefined ? [] : clone(array(raw.refunds,'refunds'),'refunds');
   d.annotations = raw.annotations === undefined ? [] : clone(array(raw.annotations,'annotations'),'annotations');
+  d.importRules = raw.importRules === undefined ? [] : clone(array(raw.importRules,'importRules'),'importRules');
   const rows = (items,p,key,allowed,fn) => {
-    array(items,p); unique(items,key,p);
-    items.forEach((row,i) => { const q = `${p}[${i}]`; object(row,q); fields(row,allowed,q); fn(row,q); });
+    array(items,p);
+    items.forEach((row,i) => { object(row,`${p}[${i}]`); });
+    unique(items,key,p);
+    items.forEach((row,i) => { const q = `${p}[${i}]`; fields(row,allowed,q); fn(row,q); });
   };
   if (d.budget.calibrations !== undefined) {
     rows(d.budget.calibrations,'budget.calibrations','accountId',
@@ -464,6 +536,19 @@ export function normalizeDesktopData(input) {
   }
   for (const [key,total] of expenseTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
   for (const [key,total] of refundTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
+  // Zuordnungsregeln aus dem Import. Kategorie, Konto und Vertrag werden
+  // bewusst NICHT auf Existenz geprueft: eine geloeschte Kategorie darf die
+  // Regel nicht entwerten, sondern nur wirkungslos machen.
+  rows(d.importRules,'importRules','id',['id','pattern','target','categoryId','accountId','counterAccountId','recurringId','createdFrom'],(r,p) => {
+    id(r.id,`${p}.id`);
+    trimmedText(200)(r.pattern,`${p}.pattern`);
+    optional(r,'target',(v,q)=>enumValue(v,RULE_TARGETS,q),p,true);
+    optional(r,'categoryId',(v,q)=>id(v,q),p,true);
+    optional(r,'accountId',(v,q)=>id(v,q),p,true);
+    optional(r,'counterAccountId',(v,q)=>id(v,q),p,true);
+    optional(r,'recurringId',(v,q)=>id(v,q),p,true);
+    optional(r,'createdFrom',trimmedText(64),p,true);
+  });
   rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {
     ref(id(a.transactionId,`${p}.transactionId`),tx,`${p}.transactionId`);
     optional(a,'costType',(v,q) => enumValue(v,['fixed','variable','one_off'],q),p,true);

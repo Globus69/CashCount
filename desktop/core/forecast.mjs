@@ -102,13 +102,14 @@ export function expandPlanEvents({ asOf, days = 30, planEntries = [], recurringR
     const first = Math.max(start, ordinal(rule.startDate));
     const last = rule.endDate ? Math.min(end, ordinal(rule.endDate)) : end;
     if (last < first) continue;
-    if (!['daily', 'weekly', 'monthly', 'yearly'].includes(rule.interval)) throw new TypeError(`invalid interval: ${rule.interval}`);
+    if (!['daily', 'weekly', 'monthly', 'quarterly', 'halfyearly', 'yearly'].includes(rule.interval)) throw new TypeError(`invalid interval: ${rule.interval}`);
     const [, startMonth, startDateDay] = dateParts(rule.startDate);
     const anchor = rule.anchorDay ?? (rule.interval === 'weekly'
       ? ((ordinal(rule.startDate) - ordinal('1970-01-01') + 4) % 7 + 7) % 7
       : startDateDay);
     if (rule.interval === 'weekly' && (!Number.isInteger(anchor) || anchor < 0 || anchor > 6)) throw new RangeError('weekly anchorDay must be 0..6');
     if (rule.interval === 'monthly' && (!Number.isInteger(anchor) || anchor < 1 || anchor > 31)) throw new RangeError('monthly anchorDay must be 1..31');
+    if ((rule.interval === 'quarterly' || rule.interval === 'halfyearly') && (!Number.isInteger(anchor) || anchor < 1 || anchor > 31)) throw new RangeError(`${rule.interval} anchorDay must be 1..31`);
     for (let day = first; day <= last; day++) {
       const date = fromOrdinal(day);
       const [y, m, d] = dateParts(date);
@@ -116,6 +117,13 @@ export function expandPlanEvents({ asOf, days = 30, planEntries = [], recurringR
       const weekday = ((day - ordinal('1970-01-01') + 4) % 7 + 7) % 7;
       if (rule.interval === 'weekly' && weekday !== anchor) continue;
       if (rule.interval === 'monthly' && d !== Math.min(anchor, daysInMonth(y, m))) continue;
+      // Quartalsweise und halbjaehrlich: der Anker faellt in jeden 3. bzw. 6. Monat
+      // ab dem Startmonat.
+      if (rule.interval === 'quarterly' || rule.interval === 'halfyearly') {
+        const step = rule.interval === 'quarterly' ? 3 : 6;
+        if (((m - startMonth + 12) % 12) % step !== 0) continue;
+        if (d !== Math.min(anchor, daysInMonth(y, m))) continue;
+      }
       if (rule.interval === 'yearly' && (m !== startMonth || d !== Math.min(startDateDay, daysInMonth(y, m)))) continue;
       if (replaced.has(`${id}\u0000${date}`)) continue;
       events.push(eventShape(rule, `${id}@${date}`, date));

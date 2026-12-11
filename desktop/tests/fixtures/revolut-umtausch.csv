@@ -1,0 +1,8 @@
+Art,Produkt,Datum des Beginns,Datum des Abschlusses,Beschreibung,Betrag,Gebühr,Währung,Status,Kontostand
+Umtausch,Current,2026-04-29 09:46:30,2026-04-29 09:46:36,Umgetauscht in EUR,-2445.00,0.00,USD,ABGESCHLOSSEN,0.04
+Umtausch,Current,2026-04-29 09:46:30,2026-04-29 09:46:36,Umgetauscht in EUR,2087.06,0.00,EUR,ABGESCHLOSSEN,3370.50
+Umtausch,Current,2026-10-12 05:56:40,2026-10-12 05:56:46,Umgetauscht in EUR,-0.04,0.00,USD,ABGESCHLOSSEN,0.00
+Umtausch,Current,2026-10-12 05:56:40,2026-10-12 05:56:46,Umgetauscht in EUR,0.03,0.00,EUR,ABGESCHLOSSEN,-71.80
+Umtausch,Current,2026-11-01 10:00:00,2026-11-01 10:00:00,Umgetauscht in EUR,-100.00,0.00,USD,ABGESCHLOSSEN,0.00
+Umtausch,Current,2026-11-01 10:00:00,2026-11-01 10:00:00,Umgetauscht in EUR,90.00,0.00,EUR,ABGESCHLOSSEN,0.00
+Umtausch,Current,2026-11-01 10:00:00,2026-11-01 10:00:00,Umgetauscht in EUR,5.00,0.00,GBP,ABGESCHLOSSEN,0.00

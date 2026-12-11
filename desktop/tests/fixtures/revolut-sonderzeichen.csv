@@ -1,0 +1,5 @@
+﻿Art,Produkt,Datum des Beginns,Datum des Abschlusses,Beschreibung,Betrag,Gebühr,Währung,Status,Kontostand
+Kartenbezahlung,Giro,2026-03-01 10:00:00,2026-03-02 08:00:00,"Musterladen, Berlin Mitte",-19.99,0.00,EUR,ABGESCHLOSSEN,980.01
+Kartenbezahlung,Giro,2026-03-03 10:00:00,2026-03-04 08:00:00,"Musterbuch ""Sonder""
+mit Zeilenumbruch",-5.00,0.00,EUR,ABGESCHLOSSEN,975.01
+Kartenbezahlung,Giro,2026-03-05 10:00:00,2026-03-06 08:00:00,Musterladen,-4.01,0.00,EUR,ABGESCHLOSSEN,971.00

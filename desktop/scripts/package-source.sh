@@ -45,12 +45,13 @@ required = [
     'README.md', 'AUFGABEN.md', 'docs/UEBERGABE-2026-12-09.md',
 ]
 patterns = [
-    ('desktop', '*.md'), ('desktop/core', '*.mjs'),
+    ('desktop', '*.md'), ('desktop/core', '*.mjs'), ('desktop/core/statements', '*.mjs'),
     ('desktop/ui', '*.mjs'), ('desktop/ui', '*.css'),
     ('desktop/native', '*.swift'), ('desktop/native', '*.sh'),
     ('desktop/native', '*.md'), ('desktop/native/Tests', '*.swift'),
     ('desktop/native/Tests/JournalStorage', '*.swift'),
-    ('desktop/tests', '*.mjs'), ('desktop/tests/integration', '*.mjs'),
+    ('desktop/tests', '*.mjs'),
+    ('desktop/tests/fixtures', '*.csv'), ('desktop/tests/integration', '*.mjs'),
     ('desktop/tests/acceptance', '*.mjs'),
     ('desktop/review', '*.md'), ('desktop/release', '*.md'),
     ('src', '*.html'), ('src/js', '*.js'), ('src/css', '*.css'), ('src/icons', '*.png'),
