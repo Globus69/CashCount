@@ -20,6 +20,7 @@ koennten. Es ist die Referenz fuer Teil C (Signing-Konfiguration) und Teil E (Re
 | N5 | **Der Datenordner der Mac-App wird nie an die Bundle-ID gekoppelt.** | `desktop/native/Storage.swift:406` nutzt die Bundle-ID als Ordnernamen — der teuerste stille Datenverlust der IST-Analyse (S1). |
 | N6 | **Keine gemeinsame App Group** (Begruendung in Abschnitt 6). | Geringste Rechte, kein Team-Zwang, keine Verknuepfung der Produkte. |
 | N7 | **Die Sync-Formate bleiben unveraendert** (Ledger v2, Budget v1). | Auftrag und Projektvertrag. Das Namespaceschema betrifft ausschliesslich Apple-Kennungen, nie Dateiinhalte. |
+| N8 | **`ID_PREFIX = de.sws`** (entschieden, Q3). | Von der IST-Analyse als unbelegt markiert; der Nutzer hat die Beibehaltung entschieden. Die Variable bleibt trotzdem erhalten, damit eine spaetere Umstellung ohne Codeaenderung moeglich ist. |
 
 ---
 
@@ -78,12 +79,12 @@ der Doku — fuenf Stellen, drei Bedeutungen (Praefix, Bundle-ID, Keychain-Servi
 
 | Kennung | CashCount | HabitsHealth | App 3 (Vorlage) |
 |---|---|---|---|
-| iOS Bundle-ID | `de.sws.cashcount.ios` *(geplant)* | `de.sws.habitshealh.ios` **(heute)** → Ziel `de.sws.habitshealth.ios` | `de.sws.<app3>.ios` |
-| macOS Bundle-ID | `de.sws.cashcount.budget` **(heute, Legacy)** → Ziel `de.sws.cashcount.mac` | `de.sws.habitshealh.mac` **(heute)** → Ziel `de.sws.habitshealth.mac` | `de.sws.<app3>.mac` |
+| iOS Bundle-ID | `de.sws.cashcount.ios` *(geplant)* | `de.sws.habitshealh.ios` **(heute)** → **neu: `de.sws.habitshealth.ios`** | `de.sws.<app3>.ios` |
+| macOS Bundle-ID | `de.sws.cashcount.budget` **(heute, Legacy — bleibt unverändert, Q1)** | `de.sws.habitshealh.mac` **(heute)** → **neu: `de.sws.habitshealth.mac`** | `de.sws.<app3>.mac` |
 | Widget-IDs | `de.sws.cashcount.widget.<name>` *(geplant)* | — | `de.sws.<app3>.widget.<name>` |
 | App Group | `group.de.sws.cashcount` *(geplant, nur mit Widget)* | — (heute keine Extension) | `group.de.sws.<app3>` |
 | Keychain Access Group | `TEAMID.de.sws.cashcount` *(geplant)* | `TEAMID.de.sws.habitshealth` *(neu — Pflicht, siehe N4)* | `TEAMID.de.sws.<app3>` |
-| Keychain-Eintraege | `de.sws.cashcount.github` *(geplant)* | `de.sws.habitshealh.ios.pairing`, `…ios.github` **(heute)** → Ziel `de.sws.habitshealth.pairing`, `de.sws.habitshealth.github` | `de.sws.<app3>.<zweck>` |
+| Keychain-Eintraege | `de.sws.cashcount.github` *(geplant)* | `de.sws.habitshealh.ios.pairing`, `…ios.github` **(heute)** → **neu: `de.sws.habitshealth.pairing`, `de.sws.habitshealth.github`** | `de.sws.<app3>.<zweck>` |
 | URL-Schema | `cashcount://` *(geplant)* | `habitshealth://` *(geplant, heute keines)* | `<app3>://` |
 | Logger-Subsystem | = Bundle-ID | = Bundle-ID | = Bundle-ID |
 | Notification-/BGTask-IDs | `de.sws.cashcount.*` *(geplant)* | `de.sws.habitshealth.*` *(geplant)* | `de.sws.<app3>.*` |
@@ -103,12 +104,18 @@ Hier ist die Lage anders: Die Daten liegen **nicht** im Container, sondern in
 der Bundle-ID laesst die alte App installiert (zwei Apps parallel) und stellt den alten
 Datenordner leer. Dafuer gibt es keinen Nutzen.
 
-> **Empfehlung:** CashCount-macOS-Bundle-ID **unveraendert** `de.sws.cashcount.budget` lassen
-> und als bewusste Legacy-Ausnahme dokumentieren; den **Datenordner** aber von der Bundle-ID
-> entkoppeln (Konstante `STORAGE_FOLDER_NAME`) und die idempotente Ordnermigration aus Teil D
-> als Schutznetz bereitstellen. Damit ist ein spaeterer ID-Wechsel jederzeit gefahrlos.
+> **Entschieden (Q1):** Die CashCount-macOS-Bundle-ID bleibt **unveraendert**
+> `de.sws.cashcount.budget`. Sie wird als bewusste Legacy-Ausnahme dokumentiert. Der
+> **Datenordner** wird von der Bundle-ID entkoppelt (Konstante `STORAGE_FOLDER_NAME`), und
+> die idempotente Ordnermigration aus Teil D kommt als Schutznetz — damit ist ein spaeterer
+> ID-Wechsel jederzeit gefahrlos.
 
-Beide Punkte sind **offene Entscheidungen** (siehe Abschnitt 8, Frage Q1/Q2).
+> **Entschieden (Q2):** HabitsHealth bekommt die korrigierte ID `de.sws.habitshealth.ios`.
+> Kosten ≈ 0, weil der Container teamwechselbedingt ohnehin neu ist. Die Keychain-Services
+> werden analog auf `de.sws.habitshealth.pairing` und `de.sws.habitshealth.github` umgestellt
+> und bekommen eine **explizite Access-Group** (Q4, N4). Betroffene Stellen:
+> `ios/project.yml:3`, `:18`, `ios/HabitsHealh/Storage.swift:123`,
+> `ios/HabitsHealh/SyncSettings.swift:33`, die Entitlements-Datei und die Doku.
 
 ---
 
@@ -281,15 +288,22 @@ Apple, „Supported capabilities" (iOS/macOS): siehe IST-ANALYSE Abschnitt 8.
 
 ---
 
-## 8. Offene Entscheidungen (Fragen an den Nutzer)
+## 8. Entscheidungen (getroffen am 2026-12-11)
 
-| # | Frage | Empfehlung | Auswirkung |
+Alle fuenf offenen Punkte sind entschieden. Die Entscheidungen sind **verbindlich** fuer die
+Umsetzung in Teil C–G.
+
+| # | Frage | **Entscheidung** | Auswirkung |
 |---|---|---|---|
-| **Q1** | **CashCount-macOS-Bundle-ID:** `de.sws.cashcount.budget` behalten oder auf `de.sws.cashcount.mac` umstellen? | **Behalten** (Legacy-Ausnahme dokumentieren). Umstellen kostet Datenverlust ohne Nutzen, solange der Datenordner an der ID haengt. | bestimmt, ob Teil D die Ordnermigration aktiv oder nur als Schutznetz baut |
-| **Q2** | **HabitsHealth-Bundle-ID:** Tippfehler `de.sws.habitshealh.ios` → `de.sws.habitshealth.ios` korrigieren? | **Ja.** Kosten ≈ 0 (Container ist teamwechselbedingt ohnehin neu). | betrifft `ios/project.yml:3`, `:18`, `Storage.swift:123`, `SyncSettings.swift:33`, die Entitlements-Datei und die Doku |
-| **Q3** | **Praefix `de.sws`:** im neuen Team uebernehmen, oder ein organisationsneutrales Praefix waehlen? | `de.sws` **pruefen**; bei Konflikt oder App-Store-Planung ein neutraleres Praefix. | betrifft **alle** IDs beider Apps; Umstellung ist ueber `ID_PREFIX` ohne Codeaenderung moeglich |
-| **Q4** | **Keychain Access Group explizit setzen** (N4) — auch fuer HabitsHealth, obwohl das eine Repo-Aenderung mit Registrierungspflicht ist? | **Ja.** Sonst bleibt der stille Token-Verlust bei jedem kuenftigen Teamwechsel bestehen. | erfordert `keychain-access-groups`-Entitlement + Registrierung der Gruppe + Codeaenderung in `Storage.swift`/`SyncSettings.swift` |
-| **Q5** | **Gemeinsame Snapshot-Gruppe** (`group.de.sws.snapshots`) jetzt anlegen, obwohl es kein Dashboard gibt? | **Nein.** Erst anlegen, wenn das Dashboard-Projekt startet. | spart eine App-ID und vermeidet eine ungenutzte Gruppe |
+| **Q1** | CashCount-macOS-Bundle-ID: `de.sws.cashcount.budget` behalten oder auf `de.sws.cashcount.mac` umstellen? | **Behalten.** | Legacy-Ausnahme, wird dokumentiert. Teil D baut die Ordnermigration nur als **Schutznetz** (Datenordner wird von der Bundle-ID entkoppelt). |
+| **Q2** | HabitsHealth-Bundle-ID: Tippfehler `de.sws.habitshealh.ios` → `de.sws.habitshealth.ios` korrigieren? | **Ja, korrigieren.** | Kosten ≈ 0 (Container ist teamwechselbedingt ohnehin neu). Betrifft `ios/project.yml:3`, `:18`, `Storage.swift:123`, `SyncSettings.swift:33`, die Entitlements-Datei und die Doku. |
+| **Q3** | Praefix: `de.sws` uebernehmen oder organisationsneutral waehlen? | **`de.sws` setzen.** | `ID_PREFIX = de.sws` wird der Default in der zentralen Signing-Konfiguration. Die Variable bleibt erhalten — Umstellung ohne Codeaenderung moeglich. Im Portal vor der Registrierung pruefen, ob der Praefix dort belegt ist. |
+| **Q4** | Keychain Access Group fuer HabitsHealth explizit setzen? | **Ja.** | `keychain-access-groups`-Entitlement + Registrierung der Gruppe `TEAMID.de.sws.habitshealth` im Portal + Codeaenderung in `Storage.swift`/`SyncSettings.swift`. Verhindert den stillen Token-Verlust bei jedem Teamwechsel. |
+| **Q5** | Snapshot-Gruppe `group.de.sws.snapshots` jetzt anlegen? | **Nein.** | Erst mit dem Dashboard-Projekt (Abschnitt 6.2). Spart eine App-ID und vermeidet eine ungenutzte Gruppe. |
+
+**Zusammengefasst fuer Teil C:** Praefix `de.sws`; CashCount-macOS-Bundle-ID unveraendert;
+HabitsHealth auf `de.sws.habitshealth.*` umgestellt; Keychain mit expliziter Access-Group;
+keine gemeinsame App Group.
 
 ---
 
