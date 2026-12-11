@@ -1,0 +1,575 @@
+# Datenmodell für den Revolut-CSV-Import (CashCount, Mac)
+
+**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: ENTWURF, wartet auf Freigabe**
+**Vorgänger:** `desktop/CONTRACT.md`, `desktop/SYNC.md`, `desktop/UI-CONTRACT.md`
+**Bezug:** Auftrag „Revolut-CSV-Import mit Zuordnung zu wiederkehrenden Zahlungen" (Paket P1–P8)
+
+> **Dieses Dokument ist die Freigabevoraussetzung.** Es begründet, **wo** jedes neue Feld liegt
+> (mobiles Ledger vs. Desktop-Datei) und **warum**. Erst nach deiner Freigabe wird P1 gebaut.
+
+---
+
+## 1. Kurzfassung der Entscheidungen
+
+| # | Frage | Entscheidung | Fundstelle der Begründung |
+|---|---|---|---|
+| E1 | Import-Provenienz einer Buchung | `transactions[].import` → **mobiles Ledger** | Abschnitt 4.1 |
+| E2 | Vertragsdaten (Versicherung, Abo, …) | **`recurring[]` erweitern** → mobiles Ledger | Abschnitt 4.2 |
+| E3 | Zuordnungsregeln | `importRules[]` → **Desktop-Datei** (nicht Ledger) | Abschnitt 4.3 |
+| E4 | Import-Batch / Rückgängig | Batch-ID lebt **in** `import.batchId`, `createdFrom` → **keine eigene Liste** | Abschnitt 4.4 |
+| E5 | Intervall „quartalsweise / halbjährlich" | `interval`-Enum **erweitern** (nicht `intervalMonths`) | Abschnitt 5.1 |
+| E6 | Doppelbuchung durch die iPhone-Materialisierung | optionales Flag `autoBook: false` → **eine** Zeile in `src/js/app.js` | Abschnitt 5.2 |
+| E7 | Regeln top-level oder in `budget` | **top-level** neben `annotations` (Preis: 7 Stellen) | Abschnitt 5.4 |
+| E8 | Dezimalwerte aus der CSV | **eigener** Parser, nicht `parseEuroCents` | Abschnitt 5.5 |
+| E9 | Kontakte | **keine** — Empfänger bleiben normalisierter Text | Abschnitt 5.6 |
+
+---
+
+## 2. Ausgangslage: was der Bestand heute kann
+
+Diese Belege tragen die Begründung. Jede Aussage ist am Quelltext geprüft.
+
+### 2.1 Das Ledger ist auf Record-Ebene tolerant, auf Wurzel-Ebene nicht
+
+| Ebene | Verhalten | Beleg |
+|---|---|---|
+| Ledger-**Wurzel** | **Whitelist** → ein siebter Abschnitt wird abgewiesen | `desktop/core/model.mjs:124` (Allowlist `ledgerKeys` `model.mjs:104`) |
+| Ledger-**Record** (`transactions[]`, `recurring[]`) | **tolerant** — unbekannte Felder werden akzeptiert **und erhalten** | `model.mjs:131` (kein `fields()` je Record), `model.mjs:89-102` (`clone` kopiert alle eigenen Keys) |
+| Vertrag | „Unbekannte Felder in Ledger-Datensätzen bleiben erhalten." | `desktop/CONTRACT.md:3` |
+| Testbeleg | Fremdfeld `importedId: 'unchanged'` übersteht die Normalisierung | `desktop/tests/model.test.mjs:24`, `:77-78` |
+| Testbeleg | „unbekannte harmlose Ledger-Metadaten blockieren keinen gültigen Bestand" | `desktop/tests/acceptance/mobile-v2.test.mjs:120` |
+
+**Folgerung:** Ein optionales Feld auf `transactions[]` und Zusatzfelder auf `recurring[]`
+sind **ohne Strukturumbau** moeglich. Ein neuer **Top-Level-Abschnitt** im Ledger waere es nicht.
+
+### 2.2 Die PWA reicht neue Felder verlustfrei durch (Gegentest)
+
+| Punkt | Beleg |
+|---|---|
+| Import legt den Record **verbatim** an | `src/js/db.js:310` — `const value = { ...row };` (Spread, kein Feldfilter) |
+| Bearbeiten **mutiert in place** | `src/js/app.js:898-903` — `t.amountCents = cents; …` am geladenen Record, dann `putTransaction(t)` |
+| Export liefert **vollständige** Records | `src/js/db.js:264` — `transactions: await listTransactions()` |
+| Ledger-Version bleibt 2 | `src/js/db.js:280`; **Achtung:** `db.js:321` — eine unbekannte Version löst stillschweigend `ensureSeed` (Re-Seeding) aus |
+
+> **Korrektur zu einer zwischenzeitlichen Fehleinschätzung:** Die Sorge, desktopseitig ergänzte
+> Felder überlebten keinen mobilen Push, ist **nicht** belegt. Der Gegen-Test zeigt: Import per
+> Spread, Edit in place, Export vollständig ⇒ ein Feld auf `transactions[]` übersteht den
+> Round-Trip iPhone ↔ Mac. Der bestehende Integrationstest
+> `desktop/tests/integration/mobile-categories.test.mjs:45` prüft genau das für `place`.
+
+**Nicht verlustfrei (Anzeige/Export, kein Datenverlust im Sync-Pfad):**
+`src/js/exporter.js:26` (CSV-Export mit fester 6-Spalten-Liste) und `src/js/app.js:385`
+(Suche prüft nur `note`, `place?.name`, Kategorie, Konto).
+
+### 2.3 Die Desktop-Datei weist Top-Level ab, kennt aber das „leere Liste"-Muster
+
+| Punkt | Beleg |
+|---|---|
+| Desktop-Root-Whitelist | `model.mjs:229` — Allowlist `budgetDesktopVersion, ledger, budget, plans, goals, envelopes, refunds, annotations` |
+| Budget-Gruppen-Whitelist | `model.mjs:244` — `copyArea(raw.budget, d.budget, 'budget', ['months','templates','carryovers','calibrations','areas','allocations'])` |
+| Schreibgrenze der Datei | `desktop/core/sync.mjs:40` — `budgetPart` = `budget, plans, goals, envelopes, refunds, annotations` |
+| Struktur-Prüfung der Datei | `sync.mjs:71-162` (`validateBudgetStructure`) |
+| **Leere-Liste-Muster** | `sync.mjs:33-38` — `OPTIONAL_BUDGET_LISTS = ['areas','allocations']`; leere Listen werden **weder geschrieben noch gehasht** ⇒ Altstand byte-identisch, alte Checkpoint-Hashes gültig |
+| Muster dokumentiert | `desktop/SYNC.md:81-83` („Verteilungsmatrix im Sync") |
+
+**Das ist der entscheidende Hebel für E7:** Das Muster existiert bereits, ist an zwei Stellen
+(JS `sync.mjs:33-38`, Swift `Storage.swift:758`) erprobt und verhindert genau den
+Massenkonflikt, den eine naive neue Top-Level-Liste auslösen würde.
+
+### 2.4 Die native Schicht hat eigene Allowlisten
+
+| Punkt | Beleg | Folge für uns |
+|---|---|---|
+| Pflicht-Arrays der Wurzel | `desktop/native/Storage.swift:34` — `rootArrays = ["goals","refunds"]` | Eine neue Liste darf **nicht** in `rootArrays` (dann wäre sie Pflicht ⇒ Altstände brechen) |
+| Gruppen der Wurzel | `Storage.swift:35-40` — `groups` | `budget`-Gruppe existiert bereits |
+| Generische Prüfung | `Storage.swift:288-316` (`walk`) | unbekannte Felder werden **nicht** abgewiesen; nur Geheimnamen (`:293`) und `Cents`-Format (`:296`) |
+| Journal-Kandidat | `Storage.swift:628-640` — `candidateRequired = ["budget","plans","goals","envelopes","refunds"]`; erlaubte Zusätze: nur `["annotations"]` | Eine neue Liste im Kandidaten ⇒ `beginSyncJournal` **schlägt fehl** ⇒ der Sync bricht vollständig |
+| Kandidaten-Struktur | `Storage.swift:708-810` (`validateBudgetCandidate`); `budget`-Whitelist `:758` | Zusatzlisten in `budget` brauchen eine Ergänzung dort |
+
+---
+
+## 3. Warum nicht alles ins Ledger
+
+| Kriterium | Ledger `cashcount-data.json` | Desktop `cashcount-budget-desktop.json` |
+|---|---|---|
+| Gelesen vom iPhone | **ja** | nein |
+| Wurzel-Strenge | Whitelist (`model.mjs:124`) | Whitelist je Sektion (`sync.mjs:71-162`) |
+| Vertrag | „bleibt Ledger v2" (`CONTRACT.md:103`) | `budgetDesktopVersion: 1` (`model.mjs:230`) |
+| Zweck | **Buchungen** | **Desktop-Nebenbestand** (Plan, Ziele, Umschläge, Erstattungen, Zuordnungen) |
+
+**Faustregel:** Was der iPhone **sehen** muss, kommt ins Ledger. Was nur der Mac **benutzt**,
+kommt in die Desktop-Datei.
+
+| Sache | iPhone muss sie sehen? | Ort |
+|---|---|---|
+| Die importierte Buchung selbst | **ja** — sie ist Geld | `ledger.transactions[]` |
+| „Diese Buchung kam aus einem Revolut-Import, Batch X, Fingerprint Y" | ja, sonst ist der Dedupe beim nächsten Import unmöglich | `ledger.transactions[].import` |
+| Der Vertrag (Allianz, Bootshaftpflicht, Kündigungsfrist) | **nein** — Auswertung ist eine Mac-Aufgabe | **hier liegt der Fall anders**, siehe 4.2 |
+| Die Zuordnungsregel („ALLIANZ ⇒ Versicherung, Kategorie X") | **nein** — Regeln sind Mac-Werkzeug | Desktop-Datei |
+| Der Batch-Status / Undo-Historie | nein | Provenienzfelder in Ledger + Desktop |
+
+---
+
+## 4. Platzierung jedes Feldes
+
+### 4.1 `transactions[].import` → **mobiles Ledger** (E1)
+
+~~~
+transactions[]:
+  … bestehende Felder …
+  import?: {                      // optional, ganzes Objekt optional
+    source: "revolut",            // pflicht innerhalb des Objekts
+    batchId: "<uuid>",            // pflicht innerhalb des Objekts
+    fingerprint: "<sha256-hex>",  // pflicht innerhalb des Objekts
+    rawDescription: "…",          // Originaltext aus der CSV (max. 500 Zeichen)
+    completedAt: "2026-03-15",    // Datum aus der CSV (lokaler Kalendertag)
+    importedAt: "2026-03-15T10:00:00Z"  // Zeitpunkt des Imports (für Undo-Sicherung)
+  }
+~~~
+
+**Warum ins Ledger:**
+
+1. Es ist **Provenienz einer Buchung** und muss den Sync-Zyklus überleben. Liegt sie in der
+   Desktop-Datei, ist sie beim nächsten mobilen Push weg und der Dedupe kaputt.
+2. Ledger-Records sind tolerant (2.1) ⇒ keine Formatänderung, kein `meta.version`-Anheben.
+3. Die PWA reicht das Feld nachweislich verlustfrei durch (2.2).
+4. Das Feld ist **optional** ⇒ alte Stände bleiben lesbar, ohne Migration.
+
+**Offene Punkte zu diesem Feld:**
+
+* `fingerprint` = SHA-256 über **Datum, Betrag, Währung, normalisierte Beschreibung, Balance**
+  (Auftrag). Berechnung als reine Funktion in `desktop/core`.
+* Das Feld ändert den Ledger-Hash ⇒ beim nächsten Sync, wenn beide Seiten geändert haben,
+  erscheint **einmalig** ein Konflikt. Das ist unvermeidbar, weil es echte neue Daten sind —
+  aber es muss in der Import-Zusammenfassung und im Sync-Fenster erklärt werden.
+* Ein Fingerprint allein erkennt **denselben** Import, nicht denselben Sachverhalt in einer
+  anderen Datei (z. B. Januar und Februar derselben Abbuchung). Deshalb zusätzlich P2:
+  „mögliches Duplikat" (gleicher Betrag, Datum ±2 Tage, gleiches Konto).
+
+### 4.2 Vertragsdaten → `recurring[]` im Ledger (E2) — **mit einer Anpassung**
+
+Der Auftrag will „`recurring[]` erweitern statt neuer Parallelliste". Das ist richtig, weil
+`transactions[].recurringId` **bereits** der Verweis auf den Vertrag ist
+(`model.mjs:190-191` — der Verweis wird bewusst **nicht** auf Existenz geprüft, damit die
+Provenienz historischer Buchungen überlebt).
+
+**Bestandsform von `recurring[]`** (`model.mjs:171-187`):
+`id`, `type`, `amountCents`, `accountId`, `categoryId`, `interval`, `startDate`,
+`anchorDay?`, `endDate?`, `lastRun?`, `active?`.
+
+**Neue optionale Felder je Regel:**
+
+~~~
+  kind:              "insurance" | "subscription" | "rent" | "mooring"
+                     | "utilities" | "telecom" | "loan"
+                     | "membership" | "tax" | "other"
+  provider?:         "Allianz"
+  subtype?:          "Bootshaftpflicht"
+  expectedAmountCents?:  12345
+  amountToleranceCents?: 500
+  toleranceDays?:    3
+  match?:            { patterns: ["ALLIANZ*"], accountId?: "…" }
+  attributes?:       { …freie Schlüssel nach Vorlage je kind… }
+  status?:           "active" | "paused" | "ended"
+  amountHistory?:    [ { date: "2026-01-01", fromCents: 12000, toCents: 12345 } ]
+  autoBook?:         false
+  createdFrom?:      "<batchId>"
+~~~
+
+**Warum trotzdem ins Ledger (und nicht in die Desktop-Datei):**
+
+* `recurringId` sitzt auf der **Buchung** im Ledger. Ein Vertrag in einer anderen Datei wäre
+  ein Verweis ins Leere.
+* Der Vertrag ist fachlich eine **wiederkehrende Zahlung** — genau das Modell, das es schon gibt.
+* Es gibt keine zweite Parallel-Liste, die auseinanderlaufen könnte.
+
+**Pflichtbedingungen, die der Auftrag nicht nennt, aber die der Code erzwingt:**
+
+| Bedingung | Beleg | Konsequenz |
+|---|---|---|
+| Eine Regel **braucht** eine Kategorie | `model.mjs:172` — `checkFlow(r,p,true)` ⇒ ohne Kategorie `REFERENCE` | Beim Anlegen eines Vertrags muss eine Kategorie gewählt werden |
+| Die Kategorie muss ein **Blatt** sein (keine Eltern) und Typ `expense`/`both` haben | `model.mjs:105-107` (`leaf`), `:159-170` | Die Kategorie „Bankgebühren" muss existieren und ein Blatt sein |
+| `interval` ist ein **harter Enum** | `model.mjs:173` — Enum `daily, weekly, monthly, yearly` | „quartalsweise"/„halbjährlich" brauchen eine Erweiterung → siehe 5.1 |
+| `anchorDay` ist an das Intervall gebunden | `model.mjs:177-186` | Für Quartal/Halbjahr braucht es eine eigene Anker-Regel |
+
+### 4.3 `importRules[]` → **Desktop-Datei** (E3)
+
+~~~
+importRules[]:                     // optional, top-level neben annotations
+  {
+    id: "<uuid>",
+    pattern: "ALLIANZ VERSICHERUNG",   // normalisiert
+    categoryId?: "<uuid>",
+    accountId?: "<uuid>",
+    recurringId?: "<uuid>",
+    ignore?: false,
+    createdFrom?: "<batchId>" | null
+  }
+~~~
+
+**Warum nicht ins Ledger:**
+
+1. Die Ledger-**Wurzel** ist eine Whitelist (`model.mjs:124`) — ein siebter Abschnitt würde
+   **abgewiesen**. Das Ledger ist zudem vertraglich unveränderlich (`CONTRACT.md:103`).
+2. Regeln sind ein **Mac-Werkzeug**: sie entstehen beim Zuordnen im Import-Dialog, nicht beim
+   Buchen. Der iPhone bucht nie nach Regeln.
+3. Regeln sind **Daten, die der Mac pflegt** — genau das Profil der Desktop-Datei
+   (`plans`, `goals`, `envelopes`, `annotations`).
+
+**Warum nicht in `budget`:** siehe 5.4 — es ist eine bewusste Abwägung, keine Versehenheit.
+
+### 4.4 Batch-ID und Rückgängigmachen — **ohne** eigene Liste (E4)
+
+Der Auftrag verlangt: „Jeder Import ist als Ganzes rückgängig zu machen (`importBatchId`)."
+
+**Vorschlag:** Die Batch-ID lebt **in den Provenienzfeldern**:
+
+* importierte Buchung → `transactions[].import.batchId`
+* aus dem Import erzeugte Regel → `recurring[].createdFrom = "<batchId>"`
+* aus dem Import erzeugte Zuordnungsregel → `importRules[].createdFrom = "<batchId>"`
+
+**Rückgängig machen** = alle Records mit dieser Batch-ID entfernen, in **einer** atomaren
+Operation (der Kern schreibt den ganzen Root in einem Zug über `replaceState` ⇒ `before-import.json`
+als Sicherungskopie, `desktop/native/Storage.swift:455-463`).
+
+**Warum keine eigene `importBatches[]`:**
+
+* Eine zusätzliche Top-Level-Liste kostet weitere Allowlist-Eingriffe (siehe 6) und verändert den
+  Budget-Hash **zusätzlich** zur `importRules`-Liste.
+* Die Batch-ID ist über die Provenienz ohnehin ableitbar ⇒ die Liste wäre redundant.
+* Der **Zeitpunkt** steht in `import.importedAt`, der Zustand ergibt sich aus der Existenz der
+  Records.
+
+**Sicherung gegen nachträgliche Bearbeitung:** Wurde eine importierte Buchung nach dem Import
+bearbeitet, darf der Undo sie nicht stillschweigend löschen. Deshalb wird zusätzlich
+`import.importedAt` (ISO-Zeitstempel) geführt und der Undo **verweigert**, wenn eine Buchung des
+Batches seither geändert wurde — mit klarer Meldung statt stillem Datenverlust.
+
+### 4.5 Gesamtübersicht
+
+| Feld | Ort | optional? | überlebt mobilen Push? | Eingriffe |
+|---|---|---|---|---|
+| `transactions[].import` | **Ledger** | ja (Feld + Objekt) | **ja** (belegt 2.2) | keine Struktur-Änderung |
+| `transactions[].import.importedAt` | **Ledger** | ja | ja | — |
+| `recurring[].kind/provider/subtype/…` | **Ledger** | ja, einzeln | ja | Enum-Erweiterung `interval` |
+| `recurring[].autoBook` | **Ledger** | ja (Default: `true`) | ja | 1 Zeile `src/js/app.js` |
+| `recurring[].createdFrom` | **Ledger** | ja | ja | — |
+| `importRules[]` | **Desktop-Datei** | ja, top-level | **nein** (Mac-only, gewollt) | 7 Stellen (Abschnitt 6) |
+| Batch-Status | implizit über die Provenienzfelder | — | — | 0 |
+
+---
+
+## 5. Anpassungen gegenüber dem Auftragsvorschlag (begründet)
+
+### 5.1 Intervall: Enum erweitern statt `intervalMonths`
+
+**Vorschlag des Auftrags:** `interval` (wochentlich, monatlich, quartalsweise, halbjährlich, jährlich).
+
+**Befund:** `interval` ist ein **Pflichtfeld mit hartem Enum**
+(`model.mjs:173`: `enumValue(r.interval, ['daily','weekly','monthly','yearly'], …)`).
+Ein optionales `intervalMonths` wäre zwar additiv, hätte aber einen **Nebeneffekt**: die
+iPhone-Materialisierung wüsste nicht, dass eine Regel quartalsweise läuft.
+
+**Entscheidung (E5):** Das Enum wird erweitert um `quarterly` und `halfyearly`.
+
+* **Warum das gefahrlos ist:** Die mobile `isDue` (`src/js/app.js:71-80`) ist eine
+  `if`-Kette mit `return false` am Ende — ein unbekanntes Intervall wirft **nicht**, es wird
+  schlicht nicht fällig. (Im Übrigen ist `yearly` heute schon auf der Mobilseite wirkungslos —
+  dieselbe Wirkung.)
+* **Was angepasst werden muss:** der Desktop-Kern (`desktop/core/forecast.mjs:78-133`
+  `expandPlanEvents`, `desktop/core/distribution.mjs`) muss Quartal/Halbjahr verstehen.
+* **Die Anker-Regel** (`model.mjs:177-186`) wird um Quartal/Halbjahr erweitert
+  (Ankertag = Tag der ersten Fälligkeit im Quartal).
+
+### 5.2 `autoBook` — die eine nötige Änderung auf der iPhone-Seite
+
+**Problem:** Die iPhone-App materialisiert aktive Regeln selbst
+(`src/js/app.js:192-214` `generateDueRecurring`). Eine **monatliche** Versicherungsregel,
+die der Mac aus einem Import anlegt, würde auf dem iPhone eine Buchung erzeugen — und der
+nächste Revolut-Import würde dieselbe Buchung **noch einmal** importieren ⇒ Doppelbuchung.
+
+**Entscheidung (E6):** Neue optionale Regel `autoBook?: boolean`.
+
+* Alte Regeln haben das Feld nicht ⇒ `undefined` ⇒ Verhalten **wie bisher** ⇒ rückwärtskompatibel.
+* Import-erzeugte Regeln bekommen `autoBook: false` ⇒ die iPhone materialisiert sie **nicht**.
+* **Die einzige nötige Änderung auf der Mobilseite** ist eine Zeile:
+  `src/js/app.js:203` — neben `if (!r.active) continue;` ein `if (r.autoBook === false) continue;`.
+
+Das ist **keine Import-UI** und kein Verlust von Feldern — die iPhone bewahrt alle neuen Felder
+unverändert (`db.js:310`, `app.js:898-903`), sie benutzt nur keines davon.
+
+**Warum nicht `active: false`:** `active: false` würde die Regel auch auf dem Mac deaktivieren
+und damit die Vertragsauswertung (Fixkosten, Kündigungsfristen) verlieren. Vertrag und
+Buchungsautomatik sind zwei verschiedene Dinge und brauchen zwei verschiedene Schalter.
+
+### 5.3 Keine eigene `importBatches[]`
+
+Siehe 4.4 — redundant, kostet Allowlist-Eingriffe und einen zusätzlichen Hash-Effekt.
+
+### 5.4 `importRules`: top-level oder in `budget`? (E7)
+
+| Kriterium | **top-level** (Empfehlung) | `budget.importRules` |
+|---|---|---|
+| Semantik | passt zu `annotations` (ebenfalls kein Budget-Sachverhalt, ebenfalls top-level) | wirkt falsch: `budget` = Monate, Templates, Carryovers, Verteilungsmatrix |
+| JS-Eingriffe | 5 (`model.mjs:216-225`, `model.mjs:229`, `sync.mjs:40`, `sync.mjs:71-162`, Leeren-Behandlung) | 3 (`model.mjs:220`, `model.mjs:244`, `sync.mjs:33`) |
+| Swift-Eingriffe | 2 (`Storage.swift:640`, Validierung) | 1 (`Storage.swift:758`) |
+| **Leere Liste wird nicht gehasht** (kein Massenkonflikt) | braucht eine eigene Behandlung (~`budgetSection` für die Wurzel) | **automatisch** über `OPTIONAL_BUDGET_LISTS` |
+| Reihenfolge/Lesbarkeit der Datei | `importRules` steht neben `annotations` — nachvollziehbar | `budget.importRules` zwischen `carryovers` und `areas` — irritierend |
+
+**Empfehlung: top-level.** Der Aufwand ist einmalig, durch Tests abgesichert und ohnehin
+fällig, weil P3 ohnehin Regeln braucht. Die „leere Liste wird nicht geschrieben/gehasht"-Regel
+wird dabei **explizit** auf `importRules` angewandt — dieselbe Wirkung wie bei
+`budget.areas`.
+
+> **Alternative, falls die Semantik stört:** `budget.importRules` spart 3 Stellen und bringt die
+> Hash-Erhaltung automatisch mit. Sie ist die pragmatische Wahl, wenn die Kosten zählen.
+
+### 5.5 Eigener Dezimalparser (E8)
+
+**Befund:** `desktop/core/entries.mjs:5-15` `parseEuroCents` ist ein **deutscher** Parser:
+`1.234` gilt als Tausendertrennung → **1234,00 €** (`entries.mjs:11`). Revolut schreibt
+**englische Dezimalpunkte** ohne Tausendertrennung (`12.34`).
+
+**Folge:** `parseEuroCents` auf eine Revolut-CSV anzuwenden wäre ein **still falscher Betrag**
+(für `1.234`). Revolut-Beträge haben zwei Nachkommastellen, das Risiko ist real, aber der
+Fehler wäre unauffällig.
+
+**Entscheidung:** Der CSV-Adapter bringt einen **eigenen** strikten Parser mit:
+`±?\d+(\.\d{1,2})?` → Cent-Integer, **keine** Gruppierung, maximal zwei Nachkommastellen,
+Ergebnis über `assertSafeCents` (`model.mjs:50-55`). Kein Float unterwegs.
+
+### 5.6 Keine Kontakte (bestätigt)
+
+Der Auftrag schließt Kontakte aus. Das Datenmodell folgt dem: Empfänger werden als
+**normalisierter Text** in `match.patterns` und `provider` geführt — keine IDs, keine
+Kontaktentitäten, keine fremden Personenverzeichnisse. Der Core-Import-Pfad kennt keine
+Kontaktentität; die einzige Personensystem-Anbindung im Projekt ist der HealthKit-Import in
+`HabitsHealth` (anderes Projekt, andere Entscheidung).
+
+---
+
+## 6. Änderungskatalog für P1–P3
+
+Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste für „additiv".
+
+### 6.1 JavaScript-Kern (`desktop/core`)
+
+| # | Datei:Zeile | Änderung | Zweck |
+|---|---|---|---|
+| A1 | `model.mjs:229` | `importRules` in die Root-Whitelist | neue Top-Level-Liste zulassen |
+| A2 | `model.mjs:216-225` | `importRules: []` in `createEmptyDesktopData` | Leerzustand |
+| A3 | `model.mjs:173` | `interval`-Enum um `quarterly`, `halfyearly` erweitern | Vertragsintervalle |
+| A4 | `model.mjs:177-186` | `anchorDay`-Regel um Quartal/Halbjahr erweitern | Anker |
+| A5 | `model.mjs:171-187` | optionale Vertragsfelder validieren (Enum `kind`, `status`, `attributes` als freie Map, `autoBook` als Boolean) | Vertragsfelder |
+| A6 | `sync.mjs:40` | `budgetPart` um `importRules` erweitern | Datei-Inhalt |
+| A7 | `sync.mjs:33-38` | „leere Liste wird weder geschrieben noch gehasht" auf `importRules` anwenden | Hash-Erhaltung |
+| A8 | `sync.mjs:71-162` | `validateBudgetStructure`: `importRules` zulassen und prüfen | Datei-Struktur |
+| A9 | `forecast.mjs:78-133`, `distribution.mjs` | Quartal/Halbjahr verstehen | Planung/Vorschau |
+| A10 | neu `desktop/core/statements/` | `adapter.mjs`, `csv.mjs`, `revolut.mjs` | Parser + Adapter-Interface |
+| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `matchRule`, `suggestCategory`, `detectRecurring`, `fingerprint` | reine Funktionen, testbar |
+| A12 | neu `desktop/core/import-batch.mjs` | `undoImport(data, batchId)` | Rückgängig |
+
+### 6.2 Native Schicht (`desktop/native`)
+
+| # | Datei:Zeile | Änderung | Zweck |
+|---|---|---|---|
+| B1 | `Storage.swift:640` | erlaubte Journal-Kandidaten-Zusätze um `importRules` erweitern | sonst bricht `beginSyncJournal` ⇒ Sync-Ausfall |
+| B2 | `Storage.swift:758` | `budget`-Whitelist — nur relevant, falls 5.4 „Alternative" gewählt wird | Struktur |
+| B3 | `Storage.swift:34` | `importRules` **nicht** in `rootArrays` aufnehmen | sonst Pflicht ⇒ Altstände brechen |
+| B4 | `Host.swift:117` | `panel.allowedContentTypes` um `.commaSeparatedText` (bzw. `.plainText`) erweitern | **sonst ist die CSV im macOS-Panel unsichtbar** |
+| B5 | `Host.swift:104-135` | Größenbegrenzung für CSV (Vorschlag 10 MB / 50 000 Zeilen) | Schutz |
+
+> **B4 ist der wichtigste native Eingriff.** Der WebView-Dateiinput nutzt
+> `runOpenPanel` (`Host.swift:104-135`), und dort steht `allowedContentTypes = [.json]`.
+> Ein `<input type="file" accept=".csv">` würde im macOS-Panel **ausgeblendet** — der Import
+> wäre unbenutzbar. Alle drei Panels (Import `:117`, Backup `:238`, Export `:278`) sind auf
+> `.json` eingeschränkt.
+
+**Kein weiterer Bridge-Eingriff nötig:** Die CSV wird über den WebView-Dateiinput gelesen
+(`file.text()`, Muster `desktop/ui/settings-ui.mjs:339-364`) und muss **nicht** in den
+Datenordner kopiert werden. Eine neue Bridge-Operation wäre nur nötig, wenn der Import
+außerhalb der WebView bedienbar sein soll.
+
+### 6.3 Mobile Seite (`src/`) — **genau eine** Änderung
+
+| # | Datei:Zeile | Änderung | Zweck |
+|---|---|---|---|
+| C1 | `src/js/app.js:203` | `if (r.autoBook === false) continue;` neben `if (!r.active) continue;` | keine Doppelbuchung durch Materialisierung |
+
+**Was auf der Mobilseite bewusst *nicht* geändert wird:**
+
+| Stelle | Warum nicht |
+|---|---|
+| `src/js/db.js:280` (`meta.version` = 2) | Anheben löst in `db.js:321` stillschweigend `ensureSeed` (Re-Seeding) aus |
+| `src/js/db.js:310` (Import-Spread) | **muss** so bleiben, sonst gehen neue Felder verloren |
+| `src/js/app.js:898-903` (Edit in place) | **muss** so bleiben |
+| `src/js/sync.js:23` (`LEDGER_SECTIONS`) | **muss** so bleiben, sonst sieht die Mobile sechs statt sieben Abschnitte |
+| `src/js/exporter.js:26` (CSV-Export) | Darstellungsfrage, kein Datenverlust im Sync-Pfad — **nicht** Teil dieses Auftrags |
+| `src/js/app.js:385` (Suche) | Darstellungsfrage — **nicht** Teil dieses Auftrags |
+
+---
+
+## 7. Parser- und Adapter-Entwurf
+
+### 7.1 Schnittstelle
+
+~~~
+StatementAdapter {
+  id: "revolut"
+  detect(header: string[], sample: string[]): boolean
+  parse(text: string): { rows: NormalizedRow[], warnings: Warning[] }
+}
+NormalizedRow {
+  externalType: string        // normalisiert: lowercase, ohne Sonderzeichen
+  externalState: string       // normalisiert
+  product: string             // z. B. "Current", "Deposit"
+  startedAt?: string          // YYYY-MM-DD
+  completedAt?: string        // YYYY-MM-DD
+  description: string         // Rohtext
+  amountCents: number         // signiert: negativ = Ausgabe
+  feeCents: number            // >= 0
+  currency: string            // ISO 4217, uppercase
+  balanceCents?: number
+  rowIndex: number            // für Fehlermeldungen
+}
+~~~
+
+**Erweiterbarkeit:** Weitere Banken kommen als eigene Datei in `desktop/core/statements/` dazu.
+Der Kern kennt nur die Schnittstelle. `detect()` entscheidet, welcher Adapter zuständig ist —
+bei Mehrdeutigkeit wird **nicht** geraten, sondern der Nutzer gefragt.
+
+### 7.2 CSV-Leser — tolerant, wo es erlaubt ist, strikt, wo es zählt
+
+| Anforderung | Umsetzung |
+|---|---|
+| BOM | `U+FEFF` am Dateianfang entfernen |
+| Zeilenenden | CRLF, LF, CR |
+| Trennzeichen | Komma (Revolut); der Adapter kann ein anderes Trennzeichen angeben (Semikolon für deutsche Banken) |
+| Quotes | RFC 4180, doppeltes Anführungszeichen als escapes Anführungszeichen |
+| **Zeilenumbruch in der Beschreibung** | der Parser liest **Felder**, nicht Zeilen — ein Feld darf Zeilenumbrüche enthalten |
+| Dezimalformat | eigener strikter Parser (5.5), **kein** `parseEuroCents` |
+| Datum | `YYYY-MM-DD` (Revolut) + tolerant: `DD.MM.YYYY`, `DD/MM/YYYY`; Ergebnis ist immer ein **lokaler Kalendertag** |
+| Leere Pflichtspalte | Zeile wird **nicht** gebucht, sondern als Warnung in der Vorschau gezeigt |
+| Unbekannter `Type` | Zeile wird **nicht** gebucht, Warnung „unbekannter Typ" |
+| Größe | max. 10 MB / 50 000 Zeilen (B5) |
+
+### 7.3 Revolut-Typen und Zustände
+
+**Zustand (`State`):** nur `COMPLETED` wird gebucht. Alle anderen Zustände (pending, reverted,
+failed) erscheinen **in der Vorschau**, werden aber **nicht** gebucht.
+
+**Typen** — der Vergleich ist **case-insensitiv und normalisiert** (Kleinschreibung, ohne
+Sonderzeichen, Leerzeichen zusammengezogen), weil Revolut die Schreibweise zwischen
+Export-Versionen und Sprachen wechselt (englisch `EXCHANGE`, `Exchange`; deutsch `Art`).
+
+| Typ (normalisiert) | Behandlung | Ziel |
+|---|---|---|
+| `cardpayment`, `card payment` | Ausgabe | `transactions[]` (Typ `expense`) |
+| `cashwithdrawal`, `atm` | Ausgabe | `transactions[]` |
+| `fee`, `charge` | Gebührenbuchung | `transactions[]`, Kategorie „Bankgebühren" |
+| `topup` | **keine Ausgabe** | ignorieren (Geld kommt von außen) |
+| `exchange` | **keine Ausgabe** | `transfers[]` **oder** ignorieren — nach Regel |
+| `transfer` (SEPA) | Umbuchung | `transfers[]` |
+| `cardrefund`, `refund`, `chargerefund` | Einnahme | `transactions[]` (Typ `income`) |
+| `interest` | Einnahme | `transactions[]` |
+| `reward` | Einnahme | `transactions[]` |
+| unbekannt | **nicht** buchen | Warnung in der Vorschau |
+
+**Gebühr (`Fee ≠ 0`):** eigene Buchung mit Kategorie „Bankgebühren" (Auftrag). Das Vorzeichen
+der `Fee`-Spalte ist in den verfügbaren Quellen **nicht eindeutig** belegt → siehe Frage F1.
+
+**Mehrwährung:** Revolut exportiert **eine Datei je Konto** (und je Währung). Enthält eine Datei
+mehr als eine Währung, ist das ein **Fehler mit Erklärung** — keine stille Umrechnung
+(Auftrag). Die Zuordnung `Product` → CashCount-Konto erfolgt einmalig im Import-Dialog.
+
+### 7.4 Fingerprint, Duplikate, Undo
+
+**Fingerprint** = SHA-256 über `datum|betrag|währung|normalisiertebeschreibung|balance`
+(hex, 64 Zeichen). Berechnung als reine Funktion; der Hexwert wird in
+`transactions[].import.fingerprint` gespeichert.
+
+**Doppelter Import derselben Datei:** gleicher Fingerprint ⇒ bereits vorhanden ⇒ **nicht** buchen,
+in der Vorschau als „Duplikat" markieren.
+
+**Mögliches Duplikat (P2):** manuell erfasste Gegenstücke — gleicher Betrag, Datum ±2 Tage,
+gleiches Konto, aber **anderer** Fingerprint ⇒ in der Vorschau als „mögliches Duplikat"
+markieren, **nicht** automatisch aussortieren.
+
+**Normalisierung der Beschreibung** (P3): Groß-/Kleinschreibung, Karten-Zusätze
+(`*1234`, `XXXX`), Orte (`AMSTERDAM`), Referenznummern und Datumsfragmente entfernen;
+Ergebnis ist der **Regelschlüssel**. Die Normalisierung ist eine reine Funktion in
+`desktop/core/import-rules.mjs` und wird getestet.
+
+**Vorschlag aus bisherigen Buchungen** (P3): wenn keine Regel greift, wird die Kategorie aus
+früheren Buchungen mit gleichem normalisiertem Empfänger vorgeschlagen (Häufigkeitsrang).
+Bestehende Anzeige-Vorschläge (`desktop/core/expenses.mjs:375`, `:502-529`) sind **keine**
+Regel-Engine — die wird neu gebaut.
+
+**Wiederkehrende Zahlungen erkennen** (P4): gruppieren nach normalisiertem Empfänger, Intervall
+erkennen (wöchentlich, monatlich ±3 Tage, quartalsweise, halbjährlich, jährlich), Betrag stabil
+oder mit Stufen. **Ab 3 Treffern** (jährlich: 2) ein Vorschlag mit Konfidenz und Begründung.
+Vorschlag für `kind`/`provider` aus Schlüsselwörtern
+(`VERSICHERUNG`, `ALLIANZ`, `HUK`, `AXA`, `PANTAENIUS` → insurance;
+`NETFLIX`, `SPOTIFY`, `APPLE.COM/BILL` → subscription; `MARINA` → mooring).
+**Niemals automatisch anlegen** — der Nutzer bestätigt.
+
+---
+
+## 8. Risiken und Fallstricke
+
+| # | Risiko | Wirkung | Gegenmassnahme |
+|---|---|---|---|
+| R1 | **Hash-Änderung** durch neue Felder | einmaliger Sync-Konflikt („beide geändert") | erklären; leere Listen werden nicht gehasht (5.4) |
+| R2 | **Doppelbuchung** durch iPhone-Materialisierung | doppelte Ausgaben | `autoBook: false` + eine Zeile `src/js/app.js` (5.2) |
+| R3 | `meta.version` anheben | stille Re-Seeding in der PWA | Version bleibt 2 (6.3) |
+| R4 | `parseEuroCents` auf englische Dezimalzahlen | **still falscher Betrag** | eigener Parser (5.5) |
+| R5 | Neuer Feldname passt auf den Geheimfilter | Datensatz wird abgewiesen | `persistence.mjs:8-21`, `sync.mjs:6-19`, `Storage.swift:293` — die Namen `token, secret, credential, api_key, access_key, authorization, private_key` sind zu meiden; unsere Namen sind sauber |
+| R6 | Neue Top-Level-Liste in der nativen Pflichtstruktur | Altstände brechen | `importRules` **nicht** in `rootArrays` (B3) |
+| R7 | Journal-Kandidat lehnt die neue Liste ab | **Sync bricht vollständig** | `Storage.swift:640` (B1) |
+| R8 | Swift ↔ JS Fingerprint-Parität | Dauer-Konflikte | Die Import-Fingerprints sind **lokal** (Import-Dedupe) und kein Sync-Fingerprint ⇒ keine Parität mit `canonicalHash` (`Storage.swift:683-706`) nötig |
+| R9 | Regel ohne Kategorie | `REFERENCE` beim Normalisieren | Kategorie im Dialog verlangen (4.2) |
+| R10 | Undo löscht nachträglich bearbeitete Buchungen | Datenverlust | `import.importedAt` + Verweigerung mit Meldung (4.4) |
+| R11 | CSV-Panel blendet die Datei aus | Import unbenutzbar | `Host.swift:117` (B4) |
+| R12 | Deutsche Revolut-Kopfzeilen (`Art`, `Produkt`, …) | Datei wird nicht erkannt | `detect()` erkennt beide Varianten (Frage F2) |
+| R13 | `recurringId` auf Transaktionen ohne Existenzprüfung | kein Fehler — gewollt | Vertrags-Provenienz überlebt gelöschte Regeln (`model.mjs:190-191`) |
+
+---
+
+## 9. Offene Fragen (gesammelt, wie im Auftrag)
+
+| # | Frage | Warum sie wichtig | Vorschlag |
+|---|---|---|---|
+| **F1** | **Vorzeichen und Semantik der `Fee`-Spalte.** Ist `Fee` positiv oder negativ? Ist der Gesamtbetrag `Amount` oder `Amount + Fee`? | entscheidet, ob die Gebührenbuchung den Kontostand verdoppelt | **Ich brauche eine echte (anonymisierte) Revolut-CSV** oder 5–10 Zeilen daraus. Ohne das bleibt die Fee-Regel eine Vermutung. Zusätzliche Absicherung: Der Adapter kann den `Balance`-Sprung gegen `Amount + Fee` prüfen und bei Abweichung warnen |
+| **F2** | **Deutsche Spaltenköpfe** (`Art`, `Produkt`, `Datum des Beginns`, …) unterstützen? | deutsche Revolut-Konten schreiben diese | **Ja**, `detect()` erkennt beide Varianten |
+| **F3** | **Produkt → Konto.** `Product` (`Current`, `Deposit`) auf welches CashCount-Konto? | `accountId` ist Pflicht (`model.mjs:159-170`) | im Import-Dialog **einmalig** je Datei wählen, Vorschlag = Standardkonto |
+| **F4** | **Kategorie „Bankgebühren"**: anlegen oder muss sie existieren? | Kategorie muss ein Blatt mit Typ `expense` sein | Import-Dialog bietet sie an; Anlegen **nur** nach ausdrücklicher Bestätigung (gleiche Regel wie bei Verträgen) |
+| **F5** | **Position von `importRules`: top-level oder `budget.importRules`?** | 2 Eingriffe mehr vs. sauberere Semantik | **top-level** (5.4) |
+| **F6** | **Erstintervall der Regel**: `startDate` = Datum der ersten importierten Buchung, `lastRun` = dieselbe? | verhindert, dass die iPhone-Regel den importierten Monat noch einmal materialisiert | **ja**, beide auf das Datum der importierten Buchung |
+| **F7** | **Was passiert mit `transfer`-Zeilen?** | Revolut `Transfer` = SEPA-Umbuchung | in `transfers[]` buchen (Vorschlag) oder nach Regel ignorieren — Entscheidung bei der ersten echten Datei |
+| **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | aktueller Stand ist **510** Node-Tests; die Swift-Zahl ist zu neu messen | im Bericht ausweisen, nicht als Zielvorgabe behandeln |
+
+---
+
+## 10. Abnahme-Kriterien für dieses Paket
+
+1. Dieses Dokument ist freigegeben.
+2. `docs/import/DATENMODELL.md` ist die verbindliche Grundlage für P1–P8.
+3. Alle offenen Fragen F1–F8 sind beantwortet oder als bewusst offen markiert.
+4. Der Änderungskatalog (Abschnitt 6) wird bei jeder Umsetzung abgearbeitet und im Code
+   nachvollziehbar gehalten.
+
+---
+
+## 11. Was dieses Paket **nicht** ändert
+
+* **Kein** Sync-Formatumbau: Ledger v2 und Budget v1 bleiben, `meta.version` bleibt 2,
+  `budgetDesktopVersion` bleibt 1.
+* **Keine** Änderung an bestehenden Pflichtfeldern, keine Umbenennung.
+* **Keine** Löschung von Daten, kein Eingriff in echte Bestände.
+* **Kein** Import auf der iPhone, **keine** Import-UI in `src/`.
+* **Keine** Kontakte, kein Personenmodell.
+* **Keine** Änderung an `desktop/SYNC.md` **vor** der Implementierung — die Vertragsstexte
+  werden im selben Commit nachgezogen, in dem die Struktur geändert wird
+  (`desktop/SYNC.md:3` Formatdefinition, `desktop/CONTRACT.md:5` Wurzel, `:26` Ledger,
+  `desktop/SYNC.md:81` Muster „leere Liste").
+
