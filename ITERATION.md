@@ -11,7 +11,7 @@ Die Detail-Historie aller Iterationen steht in den Git-Commits.
 ### Nächste Iteration: Belegerfassung per Kamera (CashCount iOS)
 
 Auftrag vom 11.12.2026 — Kassenbelege und Rechnungen fotografieren, per Claude API auslesen,
-Positionen als Produkte (mit Kategorie und Laden) ablegen, fremdsprachige Positionen ins Deutsche
+Artikel einzeln erfassen: jede Position wird eine eigene Buchung (Produkt mit Kategorie und Laden) ablegen, fremdsprachige Positionen ins Deutsche
 übersetzen und auswerten. Beispiel: "Qumësht 1L 1,29" bei Lidl ergibt Produkt "Milch", Kategorie
 Lebensmittel > Milchprodukte, 1 x 1,29 EUR, Original "Qumësht 1L", Sprache sq.
 

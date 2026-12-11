@@ -25,7 +25,7 @@ export const TODO_STRANDS = Object.freeze([
   {
     id: 'receipts',
     title: 'Belegerfassung per Kamera (CashCount iOS)',
-    summary: 'Kassenbelege fotografieren, per Claude API auslesen, Positionen als Produkte mit Kategorie und Laden ablegen.',
+    summary: 'Kassenbelege fotografieren, per Claude API auslesen, Artikel einzeln erfassen: jede Position des Belegs wird eine eigene Buchung mit Produkt, Kategorie und Laden.',
     naechste: true,
   },
   {
