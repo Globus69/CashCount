@@ -14,7 +14,8 @@
   envelopes: { settings: null, buckets: [], allocations: [] },
   refunds: [],
   annotations: [],
-  importRules: []
+  importRules: [],
+  receipts: []
 }
 ```
 
@@ -101,6 +102,34 @@ Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für d
 Der Editor stellt Tags kommagetrennt dar. Tags mit Komma oder Anführungszeichen werden gequotet, innere Anführungszeichen verdoppelt (z. B. `"Obst, Gemüse"`). Dies ist ausschließlich Ein-/Ausgabeformat für Textfelder; persistiert und synchronisiert wird unverändert das `tags`-Array.
 
 Die Brutto-/Erstattungs-/Nettosummen in der Einzelbuchungsansicht beziehen sich auf die ausgewählten Originalausgaben einschließlich aller verknüpften späteren Erstattungen. Die Monatsstatistik verrechnet weiterhin im Buchungsmonat der Erstattung.
+
+### Belege (`receipts[]`)
+
+Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für Kassenbelege, deren Positionen einzeln gebucht werden (Muster `annotations[]`). Fehlt `receipts` im v1-Eingang (ältere Backups oder Sync-Dateien), ergänzt `normalizeDesktopData(input)` sie kanonisch als `[]`. Die Belege sind ein **Mac-Werkzeug**: sie reisen in der Desktop-Budgetdatei und nie im mobilen Ledger-v2-JSON.
+
+- `receipts[]`: `{id,date,store,currency,totalCents,source,positions,photoFileName?,fingerprint?,bookedAt?,accountId?}`. Allowlist; unbekannte Felder werden abgewiesen.
+  - `id`: Pflicht, gültige ID, eindeutig innerhalb `receipts[]`.
+  - `date`: Pflicht, lokaler Kalendertag `YYYY-MM-DD`.
+  - `store`: Pflicht, getrimmter Text 1–120 Zeichen (der Laden).
+  - `currency`: optional; fehlt sie, ist sie kanonisch `EUR`; drei bis fünf Großbuchstaben.
+  - `totalCents`: Pflicht, nichtnegativer sicherer Cent-Integer (die Belegsumme).
+  - `source`: Pflicht, einer von `camera|file|manual` (`RECEIPT_SOURCES`).
+  - `positions[]`: Pflicht, mindestens eine und höchstens 200 Positionen; `{id,product,amountCents,categoryId?,categoryIds?,originalName?,language?,qty?,unitPriceCents?,confidence?,transactionId?}`. Die `id` ist innerhalb des Belegs eindeutig. `product` ist getrimmter Text 1–120 Zeichen, `amountCents` ein positiver sicherer Cent-Integer. `originalName` (Originaltext auf dem Beleg, höchstens 200 Zeichen), `language` (zwei bis fünf Kleinbuchstaben, etwa `sq`), `qty` (positive Zahl mit höchstens drei Nachkommastellen), `unitPriceCents` (nichtnegativer Cent-Integer) und `confidence` (Zahl zwischen 0 und 1) sind optional. `categoryIds` sind die Flags der Position (höchstens zwölf, eindeutig).
+  - `photoFileName?`: Name der lokalen Bilddatei (höchstens 200 Zeichen). Der Bildinhalt reist nie mit den Daten.
+  - `fingerprint?`: SHA-256 über Tag, Laden, Belegsumme und die Beträge der Positionen; er erkennt denselben Einkauf wieder.
+  - `bookedAt?` und `accountId?`: Zeitpunkt und Konto der Buchung.
+
+**Provenienz statt Gültigkeit.** `positions[].categoryId` und `positions[].transactionId` werden **nicht** auf Existenz geprüft: eine gelöschte Kategorie oder Buchung macht den Beleg wirkungslos, aber nicht ungültig (Muster `importRules`). Das Modell rät keine Referenzen.
+
+**Buchen.** `bookReceipt(data,receiptId,{accountId})` in `core/receipts.mjs` prüft Konto, Kalibrierung, Blatt-Kategorie und Duplikat und schreibt **je Position eine eigene Ausgabe** mit `product`, `store`, `receiptId` und `categoryId`; die Flags der Position werden als `categoryIds` mitgeführt. `product`, `store` und `receiptId` sind unbekannte Zusatzfelder für das mobile Ledger v2 und werden dort unverändert mitgeführt. Gebucht wird erst nach dem Prüfbildschirm; ohne Konto, ohne Blatt-Kategorie oder bei einem Duplikat entsteht keine Buchung.
+
+**Summenprüfung.** `receiptCheck(receipt)` liefert die Summe der Positionen, die Belegsumme und die Abweichung. Eine Abweichung ist kein Fehler (Rundung, Rabatt, Gutschrift): sie wird im Prüfbildschirm gezeigt, blockiert das Buchen aber nicht.
+
+**Dublettenschutz.** Ein Beleg, dessen Positionen bereits gebucht sind, wird nicht erneut gebucht. Ein zweiter Beleg mit demselben Fingerabdruck (gleicher Laden, gleicher Tag, gleiche Summe und gleiche Positionsbeträge) wird abgewiesen.
+
+**Rückgang.** `undoReceiptBooking(data,receiptId)` nimmt die Buchungen des Belegs als Ganzes zurück: die Buchungen, ihre Zuordnungen (`annotations[]`) und ihre Planverknüpfungen (`plans.links[]`) verschwinden, der Beleg bleibt unverbucht bestehen. Eine Erstattung auf eine dieser Buchungen verweigert den Rückgang (`RECEIPT_REFUNDED`).
+
+**Lernen und Auswertung.** `suggestReceiptCategory(data,produkt)` schlägt aus früheren Buchungen mit gleichem Produkt die häufigste Kategorie vor — ein Vorschlag, nie gespeichert. `summarizeReceipts(data,{month})` liefert als reine Funktion die Kosten je Beleg, je Produkt und je Kategorie.
 
 ### Import-Zuordnungsregeln (`importRules[]`)
 
