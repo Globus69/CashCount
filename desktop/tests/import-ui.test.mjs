@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { mount } from '../ui/import-ui.mjs';
+import { parseCsv } from '../core/statements/csv.mjs';
+import { revolutAdapter } from '../core/statements/revolut.mjs';
 import { desktopSnapshot, IDS } from './integration/fixtures.mjs';
+import { applyImportPlan, buildImportPlan } from '../core/import-plan.mjs';
+import { createRule } from '../core/import-rules.mjs';
 
 class Node {
   constructor(tag = 'div') { this.tagName = tag; this.children = []; this.listeners = {}; this.value = ''; this.disabled = false; this.checked = false; this.textContent = ''; this.className = ''; }
@@ -25,6 +29,10 @@ const waitFor = async (predicate, tries = 200) => {
 };
 
 const csv = readFileSync(new URL('./fixtures/revolut-klassifikation.csv', import.meta.url), 'utf8');
+const rowsOf = text => {
+  const parsed = parseCsv(text, {});
+  return revolutAdapter.parse(text, { rows: parsed }).rows;
+};
 
 function setup() {
   globalThis.document = { createElement: tag => new Node(tag) };
@@ -32,16 +40,21 @@ function setup() {
   let data = desktopSnapshot();
   let saves = 0;
   let options = null;
+  let listener = null;
   const root = new Node();
   const ctx = {
     getData: () => data,
     updateData: async (next, opts) => { data = next; saves++; options = opts; return data; },
     today: () => '2026-03-20',
     notify() {},
-    subscribe: () => () => {},
+    subscribe: fn => { listener = fn; return () => {}; },
   };
   const cleanup = mount(root, ctx);
-  return { root, ctx, cleanup, saves: () => saves, options: () => options, data: () => data };
+  return {
+    root, ctx, cleanup, saves: () => saves, options: () => options, data: () => data,
+    setData: next => { data = next; },
+    rerender: () => listener?.(),
+};
 }
 
 test('Die Vorschau zeigt die Einordnung der Datei', async () => {
@@ -105,6 +118,42 @@ test('Ein Muster wird zugeordnet und der Import bucht die Zeilen', async () => {
   assert.ok(data.ledger.transactions.length >= 1);
   assert.ok(data.importRules.length >= 1, 'die Zuordnung wurde als Regel gespeichert');
   assert.equal(data.importRules[0].target, 'transfer');
+  app.cleanup();
+});
+
+test('Ein importierter Batch laesst sich zuruecknehmen', async () => {
+  const app = setup();
+  const data = app.data();
+  let counter = 0;
+  const plan = await buildImportPlan({
+    rows: parseCsv(csv, {}) && rowsOf(csv),
+    rules: [createRule({ id: 'r-1', pattern: 'beispielkaffee', target: 'expense', categoryId: IDS.food })],
+    transactions: data.ledger.transactions,
+    annotations: data.annotations,
+    accounts: data.ledger.accounts,
+    categories: data.ledger.categories,
+    accountId: IDS.bank,
+    batchId: 'batch-1',
+    importedAt: '2026-01-20T10:00:00Z',
+    feeCategoryId: 'cat-bankgebuehren',
+    idFactory: () => `id-${++counter}`,
+  });
+  app.setData(applyImportPlan(data, plan));
+  app.rerender();
+  assert.match(text(app.root), /Bisherige Importe/);
+  assert.match(text(app.root), /2 Buchungen/);
+  const checkbox = all(app.root, 'input').find(node => node.type === 'checkbox');
+  checkbox.checked = true;
+  checkbox.fire('change');
+  const undo = all(app.root, 'button').find(node => node.textContent === 'Zurücknehmen');
+  assert.ok(undo);
+  assert.equal(undo.disabled, false);
+  undo.fire('click');
+  await waitFor(() => app.saves() > 0);
+  assert.equal(app.saves(), 1);
+  assert.equal(app.options().reason, 'import');
+  assert.equal(app.data().ledger.transactions.length, data.ledger.transactions.length, 'die Importbuchungen sind weg');
+  assert.ok(app.data().ledger.transactions.every(record => !record.import));
   app.cleanup();
 });
 

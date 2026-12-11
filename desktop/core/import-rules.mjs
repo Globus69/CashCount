@@ -338,6 +338,9 @@ export function importProvenance(row, options = {}) {
   if (row?.completedAt) provenance.completedAt = row.completedAt;
   if (options.importedAt) provenance.importedAt = String(options.importedAt);
   if (Number.isSafeInteger(row?.balanceCents)) provenance.balanceCents = row.balanceCents;
+  // Der Fingerabdruck der geschriebenen Buchung: er zeigt spaeter, ob nach
+  // dem Import etwas geaendert wurde.
+  if (options.recordHash) provenance.recordHash = String(options.recordHash);
   return provenance;
 }
 
@@ -532,6 +535,9 @@ export function ensureFeeCategory(categories, options = {}) {
   const id = String(options.id ?? '').trim();
   if (!id) throw new Error('Die Gebuehrenkategorie braucht eine Id.');
   const category = { id, name, type: 'expense', parentId: null };
+  // Die Kategorie merkt sich ihren Import: dann kann sie mit dem Import
+  // zusammen zurueckgenommen werden.
+  if (options.createdFrom) category.createdFrom = String(options.createdFrom);
   return { category, created: true, categories: [...list, category] };
 }
 // Vergleicht den gespeicherten Kontostand mit dem der Datei. Ein

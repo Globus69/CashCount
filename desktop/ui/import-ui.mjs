@@ -1,5 +1,6 @@
 import { detectStatement } from '../core/statements/index.mjs';
 import { applyImportPlan, buildImportPlan } from '../core/import-plan.mjs';
+import { importBatches, undoImport } from '../core/import-batch.mjs';
 import { classifyRows, createRule, patternWorklist, summarizeClasses } from '../core/import-rules.mjs';
 import { entryCategories } from '../core/entries.mjs';
 
@@ -43,6 +44,7 @@ export function mount(container, ctx) {
   let rules = [];
   let accountId = '';
   let confirm = false;
+  let undoChecks = {};
 
   function setRule(pattern, patch) {
     const index = rules.map(rule => rule.pattern).lastIndexOf(pattern);
@@ -109,6 +111,25 @@ export function mount(container, ctx) {
     }
   }
 
+  async function runUndo(batchId) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      const current = ctx.getData();
+      const result = await undoImport(current, batchId);
+      await ctx.updateData(result.data, { reason: 'import', createBackup: true, allowReplace: true });
+      ctx.notify(`Import zurückgenommen: ${result.removed.transactions + result.removed.transfers} Buchungen entfernt.`, 'success');
+      undoChecks = {};
+    } catch (cause) {
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
   function render() {
     if (!alive) return;
     const data = ctx.getData();
@@ -118,6 +139,34 @@ export function mount(container, ctx) {
     root.append(el('p', 'CSV-Datei einer Bank wählen. Der Import zeigt zuerst die Einordnung je Zeile; gebucht wird erst nach Bestätigung.', 'muted'));
 
     if (error) { const node = el('p', error, 'error'); node.setAttribute('role', 'alert'); root.append(node); }
+
+    const batches = importBatches(data);
+    if (batches.length) {
+      const list = el('section', undefined, 'panel stack');
+      list.append(el('h3', 'Bisherige Importe'));
+      list.append(el('p', 'Ein Import lässt sich als Ganzes zurücknehmen. Wurde eine seiner Buchungen nach dem Import geändert, bleibt der Import bestehen — so geht keine Änderung verloren.', 'muted'));
+      for (const batch of batches) {
+        const line = el('div', undefined, 'row');
+        const info = el('p', `${batch.source ?? 'Import'} · ${batch.firstDate ?? '?'} bis ${batch.lastDate ?? '?'} · ${batch.transactions + batch.transfers} Buchungen · ${batch.rules} Regeln`, 'muted');
+        const confirmBox = document.createElement('input');
+        confirmBox.type = 'checkbox';
+        confirmBox.checked = undoChecks[batch.batchId] === true;
+        confirmBox.disabled = busy;
+        const undoButton = el('button', 'Zurücknehmen', 'primary');
+        undoButton.type = 'button';
+        undoButton.disabled = busy || undoChecks[batch.batchId] !== true;
+        confirmBox.addEventListener('change', () => {
+          undoChecks[batch.batchId] = confirmBox.checked;
+          undoButton.disabled = busy || !confirmBox.checked;
+        });
+        undoButton.addEventListener('click', () => runUndo(batch.batchId));
+        const label = el('label');
+        label.append(el('span', 'Rückgang bestätigen'), confirmBox);
+        line.append(info, label, undoButton);
+        list.append(line);
+      }
+      root.append(list);
+    }
 
     const file = document.createElement('input');
     file.type = 'file';

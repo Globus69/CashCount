@@ -1,4 +1,5 @@
 import { isCalendarDay, normalizeDesktopData } from './model.mjs';
+import { importRecordHash } from './import-batch.mjs';
 import {
   applyRules, classifyRows, ensureFeeCategory, findDuplicates, importFingerprint,
   importProvenance, separateFeeBooking, summarizeClasses, FEE_CATEGORY_NAME,
@@ -76,7 +77,7 @@ export async function buildImportPlan(options = {}) {
     if (!feeCategoryId && !hasFeeCategory(categories)) {
       throw new Error('Fuer die Gebuehrenbuchung braucht es die ID der Kategorie "Bankgebuehren".');
     }
-    const ensured = ensureFeeCategory(categories, { id: feeCategoryId });
+    const ensured = ensureFeeCategory(categories, { id: feeCategoryId, createdFrom: batch });
     feeCategory = ensured.category;
     nextCategories = ensured.categories;
   }
@@ -110,28 +111,30 @@ export async function buildImportPlan(options = {}) {
         continue;
       }
       const outgoing = Number(row?.amountCents ?? 0) < 0;
+      const record = {
+        id: idFactory(), date: row.date, amountCents: amount, note,
+        fromAccountId: outgoing ? accountId : counter,
+        toAccountId: outgoing ? counter : accountId,
+      };
+      record.import = { ...provenance, recordHash: await importRecordHash(record) };
       bookings.push({
         kind: 'transfer', rowIndex: index, class: 'own', duplicate: duplicate?.status === 'possible',
-        record: {
-          id: idFactory(), date: row.date, amountCents: amount, note,
-          fromAccountId: outgoing ? accountId : counter,
-          toAccountId: outgoing ? counter : accountId,
-          import: provenance,
-        },
+        record,
       });
       booked = true;
     } else if (mark.class === 'outgoing' || mark.class === 'incoming') {
       const categoryId = assignment.categoryId;
       if (!categoryId) { skippedRows.push({ index, reason: 'keine Kategorie' }); continue; }
+      const record = {
+        id: idFactory(), date: row.date,
+        type: mark.class === 'incoming' ? 'income' : 'expense',
+        amountCents: amount, accountId, categoryId, recurringId: null, note,
+      };
+      record.import = { ...provenance, recordHash: await importRecordHash(record) };
       bookings.push({
         kind: 'transaction', rowIndex: index, class: mark.class,
         duplicate: duplicate?.status === 'possible',
-        record: {
-          id: idFactory(), date: row.date,
-          type: mark.class === 'incoming' ? 'income' : 'expense',
-          amountCents: amount, accountId, categoryId, recurringId: null, note,
-          import: provenance,
-        },
+        record,
       });
       booked = true;
     } else if (mark.class === 'exchange') {
@@ -147,13 +150,17 @@ export async function buildImportPlan(options = {}) {
     const fee = separateFeeBooking(row, { categoryId: feeCategory?.id ?? null });
     if (fee && (booked || mark.class === 'exchange')) {
       const feeFingerprint = await importFingerprint({ ...row, amountCents: fee.amountCents });
+      const record = {
+        id: idFactory(), date: row.date, type: 'expense', amountCents: fee.amountCents,
+        accountId, categoryId: fee.categoryId, recurringId: null, note: fee.note,
+      };
+      record.import = {
+        ...importProvenance(row, { batchId: batch, fingerprint: feeFingerprint, importedAt }),
+        recordHash: await importRecordHash(record),
+      };
       bookings.push({
         kind: 'transaction', rowIndex: index, class: 'fee', duplicate: false,
-        record: {
-          id: idFactory(), date: row.date, type: 'expense', amountCents: fee.amountCents,
-          accountId, categoryId: fee.categoryId, recurringId: null, note: fee.note,
-          import: importProvenance(row, { batchId: batch, fingerprint: feeFingerprint, importedAt }),
-        },
+        record,
       });
       feeRows.push(index);
     }

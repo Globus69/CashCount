@@ -244,6 +244,24 @@ als Sicherungskopie, `desktop/native/Storage.swift:455-463`).
 * Der **Zeitpunkt** steht in `import.importedAt`, der Zustand ergibt sich aus der Existenz der
   Records.
 
+**Umgesetzt mit P6.** `undoImport(data, batchId)` (`desktop/core/import-batch.mjs`) nimmt den Import
+als Ganzes zurück: die Buchungen und Umbuchungen mit der Batch-ID, die Regeln und Verträge mit
+dieser `createdFrom`-ID und die vom Import angelegte Kategorie. Die Planverknüpfungen
+(`plans.links[]`) und Zuordnungen (`annotations[]`) der entfernten Buchungen werden mitgelöst,
+weil das Modell sie sonst als ungültig zurückweisen würde.
+
+**Erkennung nachträglicher Änderungen:** Beim Import schreibt die App den **Fingerabdruck der
+Buchung** in die Provenienz (`import.recordHash`): SHA-256 über die vom Import geschriebenen
+Felder (Datum, Art, Betrag, Konto, Kategorie, Vertrag, Notiz, bei Umbuchungen die beiden Konten) —
+ohne das Feld `import` selbst. Fremde Felder (`place`, `createdAt`) zählen nicht mit. Beim
+Rückgang wird der Abdruck neu berechnet: stimmt er nicht mehr, wurde die Buchung bearbeitet.
+
+**Verweigerung statt Datenverlust:** Wurde eine Buchung nach dem Import bearbeitet, verweigert
+der Rückgang den **ganzen** Import mit `IMPORT_EDITED` und nennt die betroffenen Buchungen
+(Datum und Notiz). Eine Erstattung, die auf eine Importbuchung zeigt, verweigert den Rückgang
+mit `IMPORT_REFUNDED`. Der Nutzer löst den Konflikt selbst — ein „trotzdem“-Knopf gibt es
+bewusst nicht.
+
 **Sicherung gegen nachträgliche Bearbeitung:** Wurde eine importierte Buchung nach dem Import
 bearbeitet, darf der Undo sie nicht stillschweigend löschen. Deshalb wird zusätzlich
 `import.importedAt` (ISO-Zeitstempel) geführt und der Undo **verweigert**, wenn eine Buchung des
@@ -372,7 +390,7 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 | A10 | neu `desktop/core/statements/` | `adapter.mjs`, `csv.mjs`, `revolut.mjs` | Parser + Adapter-Interface |
 | A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `normalizePattern`, `matchesPattern`, `matchRule`, `suggestCategory`, `createRule`, `applyRules`, `importProvenance` (**P3: umgesetzt**); `classifyRow`, `classifyRows`, `summarizeClasses`, `patternWorklist`, `separateFeeBooking`, `ensureFeeCategory` (**P4: umgesetzt**); `detectRecurring` (P5) | reine Funktionen, testbar |
 | A13 | neu `desktop/core/hash.mjs` | `sha256Hex` über WebCrypto; `sync.mjs` nutzt es weiter und behält seine öffentliche `fingerprint()`-Funktion (**P2: umgesetzt**) | eine Hash-Implementierung für Kern und WebView |
-| A12 | neu `desktop/core/import-batch.mjs` | `undoImport(data, batchId)` | Rückgängig |
+| A12 | neu `desktop/core/import-batch.mjs` | `importRecordHash(record)`, `importBatches(data)`, `undoImport(data, batchId)` (**P6: umgesetzt**) | Rückgängig |
 | A14 | neu `desktop/core/import-plan.mjs` | `buildImportPlan(...)`, `applyImportPlan(...)` (**P5: umgesetzt**) | aus Zeilen und Regeln werden die echten Buchungen |
 | A15 | neu `desktop/ui/import-ui.mjs` | Screen „Import“ mit Statistik, Musterliste, Vorschau und Bestätigung (**P5: umgesetzt**) | der Import wird geprüft und nicht geraten |
 
