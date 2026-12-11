@@ -109,7 +109,9 @@ WebView: Bereich „Belege“ → Entwurf wird gefüllt (mit erkannter Buchungsa
 ```
 
 Das Bild bleibt auf dem Gerät. Die Auswertung läuft ausschließlich in Swift; das WebView erhält
-nur Laden, Datum, Summe und die Positionen. Fehler (offline, kein Key, Limit) landen in der
+nur Laden, Datum, Summe, die erkannte Buchungsart und die Positionen. API-Key und Modell trägt der
+native Dialog der Mac-App ein (Menü „Beleg“ → „Claude API-Key und Modell …“): der Key in die
+Keychain, das Modell in die Benutzereinstellungen des Systems. Fehler (offline, kein Key, Limit) landen in der
 Warteschlange und werden im Bereich „Belege“ angezeigt.
 
 ## Module
