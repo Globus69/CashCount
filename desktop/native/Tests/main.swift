@@ -605,4 +605,62 @@ let module = try fetch("test.mjs")
 check(module.0 == 200 && module.1.contains("text/javascript") && module.2.contains("export const"), "MJS-MIME und Inhalt")
 check(try fetch("absent.mjs").0 == 404, "fehlende Ressource 404")
 check(try fetch("%2e%2e%2fsecret.mjs").0 != 200, "Pfadtraversal abgewiesen")
+
+// Belege (receipts[]): Feldregeln wie core/model.mjs (Allowlist, Pflichtfelder, Centbetraege).
+// Kategorie und Buchung einer Position sind Provenienz und werden nicht auf Existenz geprueft.
+func receiptRoot(_ receipts: Any) -> [String: Any] {
+    var root = empty
+    root["receipts"] = receipts
+    return root
+}
+let validReceipt: [String: Any] = [
+    "id": "receipt-1", "date": "2026-03-10", "store": "Lidl", "currency": "EUR",
+    "totalCents": 129, "source": "manual",
+    "positions": [["id": "p1", "product": "Milch", "amountCents": 129, "categoryId": "food"]],
+]
+try store.save(receiptRoot([validReceipt]))
+let loadedReceipts = try store.load()
+check((loadedReceipts?["receipts"] as? [[String: Any]])?.count == 1, "Root mit receipts[] verlustfrei gespeichert und geladen")
+check((loadedReceipts?["receipts"] as? [[String: Any]])?[0]["store"] as? String == "Lidl", "Beleg mit Laden erhalten")
+let receiptStructural = "Ungueltiger Beleg"
+rejects("receipts als Objekt abgewiesen", message: receiptStructural) { try store.save(receiptRoot(["kein-array"])) }
+rejects("Beleg mit unbekanntem Feld abgewiesen", message: receiptStructural) {
+    var receipt = validReceipt
+    receipt["erfunden"] = true
+    try store.save(receiptRoot([receipt]))
+}
+rejects("Beleg mit ungueltigem Datum abgewiesen", message: receiptStructural) {
+    var receipt = validReceipt
+    receipt["date"] = "10.03.2026"
+    try store.save(receiptRoot([receipt]))
+}
+rejects("Beleg mit Fliesskommabetrag abgewiesen", message: "Centbetrag") {
+    var receipt = validReceipt
+    receipt["totalCents"] = 12.5
+    try store.save(receiptRoot([receipt]))
+}
+rejects("Beleg mit unbekannter Herkunft abgewiesen", message: receiptStructural) {
+    var receipt = validReceipt
+    receipt["source"] = "internet"
+    try store.save(receiptRoot([receipt]))
+}
+rejects("Beleg ohne Positionen abgewiesen", message: receiptStructural) {
+    var receipt = validReceipt
+    receipt["positions"] = []
+    try store.save(receiptRoot([receipt]))
+}
+rejects("Position ohne Produkt abgewiesen", message: receiptStructural) {
+    var receipt = validReceipt
+    receipt["positions"] = [["id": "p1", "amountCents": 129]]
+    try store.save(receiptRoot([receipt]))
+}
+rejects("Beleg mit doppelter id abgewiesen", message: receiptStructural) {
+    try store.save(receiptRoot([validReceipt, validReceipt]))
+}
+rejects("Beleg mit Geheimfeld abgewiesen") {
+    var receipt = validReceipt
+    receipt["apiKey"] = "synthetisch"
+    try store.save(receiptRoot([receipt]))
+}
+check(try store.load()?["receipts"] as? [[String: Any]] != nil, "abgewiesene Belege aendern den gespeicherten Root nicht")
 print("Alle nativen Headless-Tests bestanden")
