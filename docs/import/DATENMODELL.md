@@ -684,6 +684,65 @@ wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
 
 ---
 
+### 7.7 Wiederkehrende Zahlungen erkennen, Vertraege ansehen, auswerten
+
+**Umsetzung (P7/P8).** Zwei neue Kernmodule, beide nur mit **reinen Funktionen**:
+
+* `desktop/core/recurring-detection.mjs` — Erkennung und Vorschlaege
+* `desktop/core/contract-analysis.mjs` — Auswertung
+
+**Erkennung.** Die Gruppe ist der normalisierte Beschreibungstext (der Regelschluessel aus
+`normalizeDescription`) zusammen mit der Richtung (Ausgabe/Einnahme). Eine Umbuchung ist keine
+wiederkehrende Zahlung und bleibt draussen; Buchungen mit gesetztem `recurringId` sind bereits
+zugeordnet und werden uebersprungen. Das Intervall ergibt sich aus den Abstaenden zwischen je
+zwei aufeinanderfolgenden Terminen: woechentlich (6-8 Tage), monatlich (1 Monat, +/- 3 Tage),
+quartalsweise (3 Monate), halbjaehrlich (6 Monate), jaehrlich (12 Monate). Ab **3 Treffern**
+(jaehrlich: 2) entsteht ein Vorschlag mit Konfidenz und Begruendung. Der Betrag gilt als stabil
+oder in Stufen; jeder Betragswechsel wandert in `amountHistory`. Art, Anbieter und Unterart kommen
+aus Schluesselwoertern (z. B. `allianz`, `versicherung` → Versicherung, `netflix` → Abonnement,
+`bootshaftpflicht` → Unterart „Bootsaftpflicht“).
+
+**Niemals automatisch anlegen.** Ein Vorschlag ist nur ein Vorschlag. Erst die Auswahl einer
+Kategorie und die ausdrueckliche Bestaetigung im Bereich „Vertraege“ erzeugen einen Vertrag
+(`buildContractDraft` verlangt Kategorie, Konto und Id).
+
+**Wie ein Vertrag seine Buchungen findet.** Ein neuer Vertrag traegt `match.patterns` (den
+normalisierten Text) und setzt **kein** `recurringId` an den Buchungen. Grund: das Setzen von
+`recurringId` aenderte den Fingerabdruck der Buchung (`import.recordHash`) — der Rueckgang des
+Imports wuerde dann mit `IMPORT_EDITED` verweigern, obwohl niemand etwas geaendert hat. Die
+Auswertung findet die Buchungen ueber das Muster (und ueber `recurringId`, wenn es schon gesetzt
+ist).
+
+**`autoBook: false`.** Jeder aus der Erkennung angelegte Vertrag traegt `autoBook: false`
+(Abschnitt 5.2): die Buchungen liegen bereits im Ledger, ohne dieses Feld wuerde der iPhone sie beim
+Materialisieren ein zweites Mal buchen. Umgesetzt in `src/js/app.js` (eine Zeile) — der
+Freigabe-Stand `desktop/release/mobile-sources.json` ist mit dem neuen Hash nachgezogen.
+
+**Enum-Erweiterung.** `interval` in `model.mjs` kennt jetzt `quarterly` und `halfyearly`
+(`anchorDay` dort `1..31`). `forecast.mjs` (Plantermine) und `distribution.mjs` (Verteilungs-
+Vorschlaege) rechnen beide Intervalle mit.
+
+**Auswertung (`contract-analysis.mjs`).**
+
+| Funktion | Inhalt |
+|---|---|
+| `fixedCosts(contracts)` | Monats- und Jahresrate je Art und insgesamt; Einnahmevertraege getrennt; beendete und pausierte Vertraege zaehlen nicht |
+| `insuranceOverview(contracts)` | Anbieter, Art, Jahresbeitrag, naechste Faelligkeit, Kuendigungsfrist (aus `attributes.noticePeriod` in Tagen) |
+| `priceChanges(contracts)` | Preisaenderungen aus `amountHistory` |
+| `missingPayments(contracts, transactions)` | erwartete Termine ohne Buchung (ueberfaellig) und der naechste offene Termin |
+| `unassignedRegularExpenses(transactions)` | regelmaessige Ausgaben ohne Vertrag |
+| `contractOverview(data)` | die fertige Uebersicht fuer die Oberflaeche |
+
+**Oberflaeche.** Der neue Bereich „Vertraege“ (`desktop/ui/contracts-ui.mjs`, Navigation in
+`desktop/ui/main.mjs`) zeigt die Vertraege nach Art mit Eigenschaften, zugeordneten Buchungen und
+Betragsverlauf, die Auswertung und die Vorschlaege.
+
+**Abnahme.** `desktop/CONTRACT.md` (Vertragsfelder, Intervalle), `desktop/SYNC.md` (Rundlauf) und
+`desktop/UI-CONTRACT.md` (Bereich) sind im selben Commit nachgezogen. Der Rundlauf iPhone ↔ Mac
+ist belegt: `tests/sync.test.mjs` zeigt, dass die Vertragsfelder Push und Pull byteweise ueberleben;
+`tests/mobile-offline.test.mjs` zeigt, dass der mobile Backup-Import jeden Record-Feld mitnimmt
+und der iPhone `autoBook: false` nicht materialisiert.
+
 ## 8. Risiken und Fallstricke
 
 | # | Risiko | Wirkung | Gegenmassnahme |
@@ -719,15 +778,21 @@ wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
 | **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **beantwortet:** ein **Konto für die ganze Datei** (Nutzerentscheidung). Damit landen EUR- und USD-Buchungen im selben Konto. Folge: das Konto führt gemischte Währungen; es wird **nie** umgerechnet, die Währung bleibt an jeder Buchung sichtbar. Der Adapter meldet die Währungen weiterhin (`MULTIPLE_CURRENCIES`), die Zuordnung erfolgt einmal je Datei. |
 | **F10** | **Fingerprint-Definition** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **beantwortet und umgesetzt:** Fingerprint über Begleitzeitstempel (Sekunden), Typ, Produkt, Währung, Betrag in Cent, normalisierte Beschreibung. Kontostand als `import.balanceCents`, nur Zusatzhinweis. Laufende Nummer bei Kollision innerhalb einer Datei, Rückfall auf Datum + laufende Nummer bei fehlender Uhrzeit |
 
+| **F11** | **Vertragszuordnung ueber Textmuster:** ein Vertrag findet seine Buchungen ueber `match.patterns` (normalisierter Text). | ein Muster trifft nur den exakt normalisierten Text; eine geaenderte Beschreibung loest den Vertrag | **als Entwurfsentscheid umgesetzt:** Der Verweis `recurringId` wird bewusst **nicht** gesetzt — sonst aenderte sich der Fingerabdruck der Buchung und der Import-Rueckgang wuerde mit `IMPORT_EDITED` verweigern. Eine geaenderte Beschreibung loest den Vertrag; der Nutzer legt ihn dann neu an. Alternative fuer spaeter: Zuordnung ueber Kategorie und Konto statt ueber Text. |
+| **F12** | **Materialisierung auf dem iPhone:** `isDue` in `src/js/app.js` kennt nur `daily`, `weekly` und `monthly`. | ein Vertrag mit `quarterly` oder `halfyearly` wuerde vom iPhone nie gebucht | **als Luecke markiert:** Die aus dem Import stammenden Vertraege tragen `autoBook: false` und werden ohnehin nicht materialisiert. Handvertraege plant der Mac ueber `forecast.mjs`; der iPhone bucht sie nicht. Eine Erweiterung von `isDue` ist ein eigenes Paket. |
 ---
 
 ## 10. Abnahme-Kriterien für dieses Paket
 
 1. Dieses Dokument ist freigegeben.
 2. `docs/import/DATENMODELL.md` ist die verbindliche Grundlage für P1–P8.
-3. Alle offenen Fragen F1–F8 sind beantwortet oder als bewusst offen markiert.
+3. Alle offenen Fragen F1–F12 sind beantwortet oder als bewusst offen markiert.
 4. Der Änderungskatalog (Abschnitt 6) wird bei jeder Umsetzung abgearbeitet und im Code
    nachvollziehbar gehalten.
+5. **Stand der Umsetzung:** 654 Node-Tests grün, 487 native Assertions, `desktop/scripts/verify-release.sh`
+   meldet `STATUS=PASS` (Ressourcenabschluss, Quellsyntax, Node- und Native-Tests, Snapshot stabil,
+   mobile Baseline). Die Vertragsfelder überstehen den Sync byteweise (`tests/sync.test.mjs`), der
+   mobile Backup-Import nimmt jeden Record-Feld mit (`tests/mobile-offline.test.mjs`).
 
 ---
 
