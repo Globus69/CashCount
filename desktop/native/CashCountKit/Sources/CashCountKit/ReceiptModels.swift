@@ -55,14 +55,18 @@ public struct ReceiptExtraction: Codable, Equatable {
     /// Die Belegsumme in Cent, wenn auf dem Beleg lesbar.
     public var totalCents: Int?
     public var currency: String
+    /// Die erkannte Buchungsart: "expense" (Eingangsrechnung) oder "income"
+    /// (Ausgangsrechnung). Fehlt sie, ist der Beleg eine Ausgabe.
+    public var direction: String?
     public var positions: [ExtractedPosition]
 
     public init(store: String, date: String? = nil, totalCents: Int? = nil, currency: String = "EUR",
-                positions: [ExtractedPosition]) {
+                direction: String? = nil, positions: [ExtractedPosition]) {
         self.store = store
         self.date = date
         self.totalCents = totalCents
         self.currency = currency
+        self.direction = direction
         self.positions = positions
     }
 
