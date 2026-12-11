@@ -12,6 +12,7 @@ const pages = [
   ['entries', 'Erfassen', './entries-ui.mjs'],
   ['categories', 'Kategorien', './categories-ui.mjs'],
   ['import', 'Import', './import-ui.mjs'],
+  ['receipts', 'Belege', './receipts-ui.mjs'],
   ['contracts', 'Verträge', './contracts-ui.mjs'],
   ['budget', 'Budget', './budgets-ui.mjs'],
   ['distribution', 'Verteilung', './distribution-ui.mjs'],
@@ -38,7 +39,7 @@ const isEmptyRoot = data => Object.keys(data.ledger.settings).length === 0 && da
   data.budget.months.length === 0 && data.budget.templates.length === 0 && data.budget.carryovers.length === 0 &&
   data.plans.events.length === 0 && data.plans.links.length === 0 && data.goals.length === 0 &&
   data.envelopes.buckets.length === 0 && data.envelopes.allocations.length === 0 && data.refunds.length === 0 &&
-  (data.annotations?.length ?? 0) === 0;
+  (data.annotations?.length ?? 0) === 0 && (data.receipts?.length ?? 0) === 0;
 
 export function createAppStore(request = nativeRequest, onListenerError = () => {}) {
   let data = null;
