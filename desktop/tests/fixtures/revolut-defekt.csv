@@ -1,0 +1,5 @@
+Art,Produkt,Datum des Beginns,Datum des Abschlusses,Beschreibung,Betrag,Gebühr,Währung,Status,Kontostand
+Kartenbezahlung,Giro,2026-03-01 10:00:00,2026-03-02 08:00:00,Fehlerhafter Betrag,"1.234,00",0.00,EUR,ABGESCHLOSSEN,980.01
+Kartenbezahlung,Giro,32.01.2026 10:00:00,99.99.9999 08:00:00,Fehlerhaftes Datum,-5.00,0.00,EUR,ABGESCHLOSSEN,975.01
+Unbekannte Art,Giro,2026-03-05 10:00:00,2026-03-06 08:00:00,Unbekannter Typ,-4.01,0.00,EUR,ABGESCHLOSSEN,971.00
+Kartenbezahlung,Giro,2026-03-07 10:00:00,2026-03-08 08:00:00,Fehlende Währung,-4.01,0.00,,ABGESCHLOSSEN,966.99

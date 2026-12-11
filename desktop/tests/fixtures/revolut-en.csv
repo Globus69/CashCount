@@ -1,0 +1,9 @@
+Type,Product,Started Date,Completed Date,Description,Amount,Fee,Currency,State,Balance
+Topup,Current,2026-01-05 09:00:00,2026-01-05 09:00:12,Top up from *1234,500.00,0.00,EUR,COMPLETED,500.00
+Card Payment,Current,2026-01-07 12:30:00,2026-01-08 08:00:00,Sample Coffee,-4.90,0.00,EUR,COMPLETED,495.10
+ATM,Current,2026-01-13 19:00:00,2026-01-13 19:00:05,Cash withdrawal,-50.00,1.00,EUR,COMPLETED,444.10
+Fee,Current,2026-01-14 09:00:00,2026-01-14 09:00:05,Plan fee,0.00,12.00,EUR,COMPLETED,432.10
+Exchange,Current,2026-01-15 09:00:00,2026-01-15 09:00:10,Exchanged to EUR,-100.00,0.00,USD,COMPLETED,100.00
+Card Refund,Current,2026-01-16 11:00:00,2026-01-17 09:00:00,Sample Shop,9.90,0.00,EUR,COMPLETED,442.00
+Direct Debit,Current,2026-01-18 20:00:00,2026-01-18 20:00:05,Sample Subscription,-12.00,0.00,EUR,COMPLETED,430.00
+Card Payment,Current,2026-01-19 20:00:00,2026-01-20 09:00:00,Sample Streaming,-8.99,0.00,EUR,PENDING,

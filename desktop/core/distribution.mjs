@@ -411,6 +411,17 @@ function recurringMonthlyAmount(r, month) {
     for (let i = 0; i < n; i += 1) total = add(total, amount);
     return { amountCents: total, note: `${n} Termine im Monat` };
   }
+  if (r.interval === 'quarterly' || r.interval === 'halfyearly') {
+    // Quartals- und Halbjahresraten: der Anker faellt in jedem 3. bzw. 6. Monat
+    // ab dem Startmonat.
+    const step = r.interval === 'quarterly' ? 3 : 6;
+    const anchor = Number.isInteger(r.anchorDay) ? r.anchorDay : Number(r.startDate.slice(8, 10));
+    const anchorMonth = Number(r.startDate.slice(5, 7));
+    const monthNumber = Number(month.slice(5, 7));
+    if (((monthNumber - anchorMonth + 12) % 12) % step !== 0) return null;
+    const anchorDay = Math.min(Math.max(anchor, 1), last);
+    return inRange(dayOf(anchorDay)) ? { amountCents: amount, note: r.interval === 'quarterly' ? 'Quartalsrate' : 'Halbjahresrate' } : null;
+  }
   if (r.interval === 'yearly') {
     // Jahreskosten werden über die 12 Monate bis zur Fälligkeit angespart (1/12-Rate, Centrest im Fälligkeitsmonat).
     const dueMonthNumber = r.startDate.slice(5, 7);

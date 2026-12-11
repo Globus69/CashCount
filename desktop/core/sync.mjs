@@ -1,5 +1,6 @@
 import { createEmptyDesktopData, normalizeDesktopData, validateLedger, isCalendarDay, isCalendarMonth } from './model.mjs';
 import { convertMobileV2Ledger } from './persistence.mjs';
+import { sha256Hex } from './hash.mjs';
 
 export const LEDGER_FILE = 'cashcount-data.json';
 export const BUDGET_FILE = 'cashcount-budget-desktop.json';
@@ -23,9 +24,7 @@ function stable(value) {
   return JSON.stringify(value);
 }
 export async function fingerprint(value) {
-  const data = new TextEncoder().encode(stable(value));
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('');
+  return sha256Hex(stable(value));
 }
 // Optionale Verteilungsmatrix-Listen: leer werden sie weder geschrieben noch gehasht. So bleibt die Budgetdatei
 // (und jeder bereits gespeicherte Checkpoint-Hash) eines Altstands ohne Matrix byte-identisch; ein altes
@@ -37,7 +36,18 @@ const budgetSection = budget => {
   for (const key of OPTIONAL_BUDGET_LISTS) if (Array.isArray(out[key]) && out[key].length === 0) delete out[key];
   return out;
 };
-export const budgetPart = root => ({ budget: budgetSection(root.budget), plans: root.plans, goals: root.goals, envelopes: root.envelopes, refunds: root.refunds, annotations: root.annotations ?? [] });
+// Die Regeliste wird wie die optionalen Matrix-Listen nur geschrieben, wenn sie
+// Inhalt hat. Ein leerer Bestand bleibt damit byte-identisch und bestehende
+// Checkpoint-Hashes bleiben gueltig.
+export const budgetPart = root => ({
+  budget: budgetSection(root.budget),
+  plans: root.plans,
+  goals: root.goals,
+  envelopes: root.envelopes,
+  refunds: root.refunds,
+  annotations: root.annotations ?? [],
+  ...(Array.isArray(root.importRules) && root.importRules.length > 0 ? { importRules: root.importRules } : {}),
+});
 const isEmpty = root => {
   const empty = createEmptyDesktopData();
   return stable(root.ledger) === stable(empty.ledger) && stable(budgetPart(root)) === stable(budgetPart(empty));
@@ -81,6 +91,20 @@ function validateBudgetStructure(v) {
   const unique = (rows, key) => { if (new Set(rows.map(r => r[key])).size !== rows.length) bad(); };
   const limits = rows => { arr(rows); unique(rows, 'categoryId'); for (const r of rows) { obj(r, ['categoryId','limitCents','purposeId']); id(r.categoryId); cents(r.limitCents); opt(r.purposeId,id); } };
   obj(v.budget,['months','templates','carryovers','calibrations','areas','allocations']); obj(v.plans,['events','links']); obj(v.envelopes,['settings','buckets','allocations']);
+  if (v.importRules !== undefined) {
+    arr(v.importRules);
+    const seenRuleIds = new Set();
+    for (const r of v.importRules) {
+      obj(r,['id','pattern','target','categoryId','accountId','counterAccountId','recurringId','createdFrom']);
+      id(r.id);
+      if (seenRuleIds.has(r.id)) bad();
+      seenRuleIds.add(r.id);
+      trimmed(r.pattern,200);
+      opt(r.target,x => { if (!['transfer','expense','income','ignore'].includes(x)) bad(); });
+      opt(r.categoryId,id); opt(r.accountId,id); opt(r.counterAccountId,id); opt(r.recurringId,id);
+      opt(r.createdFrom,x => trimmed(x,64));
+    }
+  }
   if (v.budget.calibrations !== undefined) {
     arr(v.budget.calibrations); unique(v.budget.calibrations,'accountId');
     for (const row of v.budget.calibrations) {
@@ -197,6 +221,7 @@ async function remoteState(transport) {
   if (budget) {
     for (const key of ['budget', 'plans', 'goals', 'envelopes', 'refunds']) parsed.root[key] = budget[key];
     parsed.root.annotations = budget.annotations ?? [];
+    parsed.root.importRules = budget.importRules ?? [];
   }
   // The ledger is validated on its own in parseLedger. During a partial write,
   // every old budget section can still refer to removed ledger IDs.

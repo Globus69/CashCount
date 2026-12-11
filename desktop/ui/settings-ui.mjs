@@ -346,6 +346,7 @@ export function mount(container, ctx) {
       try {
         const selected = file.files?.[0]; if (!selected) return;
         pickedName = selected.name || 'Ausgewählte Datei';
+        if (selected.name && !/\.json$/i.test(selected.name)) throw new Error('Bitte eine JSON-Sicherung wählen.');
         if (selected.size > 20_000_000) throw new Error('Backup überschreitet 20 MB.');
         preview = parseBackup(await selected.text());
         previewFileName = pickedName;

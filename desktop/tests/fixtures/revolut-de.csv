@@ -1,0 +1,14 @@
+Art,Produkt,Datum des Beginns,Datum des Abschlusses,Beschreibung,Betrag,Gebühr,Währung,Status,Kontostand
+Einzahlung,Giro,2026-01-05 09:00:00,2026-01-05 09:00:12,Einzahlung von *1234,500.00,0.00,EUR,ABGESCHLOSSEN,500.00
+Kartenbezahlung,Giro,2026-01-07 12:30:00,2026-01-08 08:00:00,Beispielkaffee,-4.90,0.00,EUR,ABGESCHLOSSEN,495.10
+Kartenbezahlung,Giro,2026-01-09 18:00:00,2026-01-10 08:00:00,Beispielversicherung,-29.90,0.00,EUR,ABGESCHLOSSEN,465.20
+Transfer,Giro,2026-01-11 10:00:00,2026-01-11 10:00:30,Überweisung von Musterperson,10.00,0.00,EUR,ABGESCHLOSSEN,475.20
+Transfer,Giro,2026-01-12 10:00:00,2026-01-12 10:00:30,Überweisung an Musterperson,-100.00,0.00,EUR,ABGESCHLOSSEN,375.20
+Geldautomat:,Giro,2026-01-13 19:00:00,2026-01-13 19:00:05,Bargeldauszahlung bei Musterbank,-50.00,1.00,EUR,ABGESCHLOSSEN,324.20
+Belastung,Giro,2026-01-14 09:00:00,2026-01-14 09:00:09,Musterabo Gebühr,0.00,12.00,EUR,ABGESCHLOSSEN,312.20
+Rückerstattung,Giro,2026-01-16 11:00:00,2026-01-17 09:00:00,Musterladen,9.90,0.00,EUR,ABGESCHLOSSEN,322.10
+Kartenbezahlung,Giro,2026-01-18 20:00:00,,Stornierter Einkauf,-15.00,0.00,EUR,STORNIERT,
+Kartenbezahlung,Giro,2026-01-19 20:00:00,2026-01-20 09:00:00,Musterstreaming,-8.99,0.00,EUR,ABGESCHLOSSEN,313.11
+Kartenbezahlung,Giro,2026-01-21 09:00:00,,Musterladen ohne Abschluss,-3.50,0.00,EUR,ABGESCHLOSSEN,309.61
+Umtausch,Giro,2026-02-01 09:00:00,2026-02-01 09:00:10,Umgetauscht in EUR,-100.00,0.00,USD,ABGESCHLOSSEN,100.00
+Transfer,Giro,2026-02-02 10:00:00,2026-02-02 10:00:30,Überweisung an Musterperson,-99.96,0.04,USD,ABGESCHLOSSEN,0.00
