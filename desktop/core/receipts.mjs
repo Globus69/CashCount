@@ -9,7 +9,7 @@
 //   Bestand den Beleg nicht entwirft (Muster importRules).
 // - Geldbetrage sind stets sichere ganze Centbetrage.
 
-import { addCents, isCalendarDay, normalizeDesktopData, RECEIPT_SOURCES } from './model.mjs';
+import { addCents, isCalendarDay, normalizeDesktopData, RECEIPT_DIRECTIONS, RECEIPT_SOURCES } from './model.mjs';
 import { sha256Hex } from './hash.mjs';
 
 const MAX_STORE = 120;
@@ -112,12 +112,15 @@ export function createReceipt(data, input) {
   if (!store) fail('Bitte den Laden des Belegs angeben.');
   const totalCents = checkCents(input?.totalCents, 'Die Belegsumme');
   const source = RECEIPT_SOURCES.includes(input?.source) ? input.source : 'manual';
+  // Die Buchungsart: eine Eingangsrechnung ist eine Ausgabe, eine Ausgangsrechnung
+  // eine Einnahme. Fehlt die Angabe, ist es eine Ausgabe (der Normalfall).
+  const direction = RECEIPT_DIRECTIONS.includes(input?.direction) ? input.direction : 'expense';
   const positions = Array.isArray(input?.positions) ? input.positions : [];
   if (!positions.length) fail('Ein Beleg braucht mindestens eine Position.');
   if (positions.length > 200) fail('Ein Beleg darf hoechstens 200 Positionen haben.');
   const receipt = {
     id: typeof input?.id === 'string' && input.id.trim() ? input.id.trim() : newId(),
-    date, store, currency: 'EUR', totalCents, source,
+    date, store, currency: 'EUR', totalCents, source, direction,
     positions: positions.map((position, index) => normalizePosition(position, index)),
   };
   const photoFileName = trimmed(input?.photoFileName, MAX_PHOTO_NAME);
@@ -143,6 +146,7 @@ export function updateReceipt(data, receiptId, patch) {
   }
   if (patch?.totalCents !== undefined) receipt.totalCents = checkCents(patch.totalCents, 'Die Belegsumme');
   if (patch?.source !== undefined && RECEIPT_SOURCES.includes(patch.source)) receipt.source = patch.source;
+  if (patch?.direction !== undefined && RECEIPT_DIRECTIONS.includes(patch.direction)) receipt.direction = patch.direction;
   if (patch?.positions !== undefined) {
     const positions = Array.isArray(patch.positions) ? patch.positions : [];
     if (!positions.length) fail('Ein Beleg braucht mindestens eine Position.');
@@ -196,12 +200,16 @@ export async function bookReceipt(data, receiptId, options = {}) {
   if (calibration && receipt.date < calibration.date)
     fail('Die Aufzeichnungen fuer ' + account.name + ' beginnen am ' + calibration.date + '. Bitte das Datum pruefen.');
 
+  // Die Buchungsart entscheidet, ob Ausgaben oder Einnahmen entstehen: eine
+  // Eingangsrechnung ist eine Ausgabe, eine Ausgangsrechnung eine Einnahme.
+  const direction = receipt.direction === 'income' ? 'income' : 'expense';
+  const directionLabel = direction === 'income' ? 'Einnahme' : 'Ausgabe';
   for (const position of receipt.positions) {
     const category = root.ledger.categories.find(row => row.id === position.categoryId);
     if (!category) fail('Fuer die Position "' + position.product + '" fehlt die Kategorie. Bitte im Pruefbildschirm zuweisen.');
     if (category.archived) fail('Die Kategorie "' + category.name + '" der Position "' + position.product + '" ist archiviert.');
-    if (category.type !== 'expense' && category.type !== 'both')
-      fail('Die Kategorie "' + category.name + '" der Position "' + position.product + '" passt nicht zu einer Ausgabe.');
+    if (category.type !== direction && category.type !== 'both')
+      fail('Die Kategorie "' + category.name + '" der Position "' + position.product + '" passt nicht zu einer ' + directionLabel + '.');
     const hasChildren = root.ledger.categories.some(row => row.parentId === category.id);
     if (hasChildren) fail('Fuer die Position "' + position.product + '" bitte eine Blatt-Kategorie waehlen.');
   }
@@ -216,7 +224,7 @@ export async function bookReceipt(data, receiptId, options = {}) {
 
   const bookings = receipt.positions.map(position => {
     const record = {
-      id: idFactory(), date: receipt.date, type: 'expense',
+      id: idFactory(), date: receipt.date, type: direction,
       amountCents: position.amountCents, accountId, categoryId: position.categoryId,
       recurringId: null, note: position.product,
       receiptId: receipt.id, product: position.product, store: receipt.store,
@@ -274,14 +282,24 @@ export function undoReceiptBooking(data, receiptId) {
 /**
  * Lernt die Zuordnung: aus frueheren Buchungen mit gleichem Produkt wird die
  * haeufigste Kategorie vorgeschlagen. Der Vorschlag wird nie gespeichert.
+ *
+ * `type` ist die Buchungsart des Belegs ('expense' oder 'income'). Es zaehlen
+ * nur Buchungen derselben Art: eine Ausgabe lernt keine Einnahme-Kategorie.
  */
-export function suggestReceiptCategory(data, product) {
+export function suggestReceiptCategory(data, product, type = 'expense') {
   const key = String(product ?? '').trim().toLowerCase();
   if (!key) return null;
+  const wanted = type === 'income' ? 'income' : 'expense';
+  const categoryTypes = new Map((data?.ledger?.categories ?? []).map(row => [row.id, row.type]));
+  const fits = categoryId => {
+    const categoryType = categoryTypes.get(categoryId);
+    return categoryType === wanted || categoryType === 'both';
+  };
   const matches = (data?.ledger?.transactions ?? []).filter(row => (
-    row.type === 'expense'
+    row.type === wanted
     && typeof row.product === 'string'
     && row.product.trim().toLowerCase() === key
+    && fits(row.categoryId)
   ));
   if (!matches.length) return null;
   const counts = new Map();
@@ -319,6 +337,7 @@ export function summarizeReceipts(data, options = {}) {
     const check = receiptCheck(receipt);
     return {
       id: receipt.id, date: receipt.date, store: receipt.store, source: receipt.source,
+      direction: receipt.direction === 'income' ? 'income' : 'expense',
       totalCents: receipt.totalCents, bookedCents, positions: receipt.positions.length,
       bookings: bookings.length, booked: bookings.length > 0,
       balanced: check.balanced, differenceCents: check.differenceCents,
@@ -330,13 +349,13 @@ export function summarizeReceipts(data, options = {}) {
   const categoryMap = new Map();
   for (const row of booked) {
     const product = typeof row.product === 'string' && row.product.trim() ? row.product.trim() : 'Ohne Produkt';
-    const productEntry = productMap.get(product) ?? { product, amountCents: 0, count: 0 };
+    const productEntry = productMap.get(product) ?? { product, type: row.type, amountCents: 0, count: 0 };
     productEntry.amountCents = addCents(productEntry.amountCents, row.amountCents);
     productEntry.count += 1;
     productMap.set(product, productEntry);
 
     const categoryId = row.categoryId;
-    const categoryEntry = categoryMap.get(categoryId) ?? { categoryId, name: categories.get(categoryId) ?? categoryId, amountCents: 0, count: 0 };
+    const categoryEntry = categoryMap.get(categoryId) ?? { categoryId, name: categories.get(categoryId) ?? categoryId, type: row.type, amountCents: 0, count: 0 };
     categoryEntry.amountCents = addCents(categoryEntry.amountCents, row.amountCents);
     categoryEntry.count += 1;
     categoryMap.set(categoryId, categoryEntry);
@@ -352,7 +371,10 @@ export function summarizeReceipts(data, options = {}) {
       receipts: receipts.length,
       booked: perReceipt.filter(receipt => receipt.booked).length,
       bookings: booked.length,
+      // Ausgaben und Einnahmen getrennt: eine Summe ueber beide waere irrefuehrend.
       amountCents: booked.reduce((sum, row) => addCents(sum, row.amountCents), 0),
+      expenseCents: booked.filter(row => row.type !== 'income').reduce((sum, row) => addCents(sum, row.amountCents), 0),
+      incomeCents: booked.filter(row => row.type === 'income').reduce((sum, row) => addCents(sum, row.amountCents), 0),
     },
   };
 }

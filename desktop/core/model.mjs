@@ -17,6 +17,9 @@ export const CONTRACT_KINDS = Object.freeze([
 export const CONTRACT_STATUSES = Object.freeze(['active', 'paused', 'ended']);
 // Die Herkunft eines Belegs (`receipts[].source`): Kamera, Bilddatei oder Handeingabe.
 export const RECEIPT_SOURCES = Object.freeze(['camera', 'file', 'manual']);
+// Die Buchungsart eines Belegs (`receipts[].direction`): Ausgabe (Eingangsrechnung)
+// oder Einnahme (Ausgangsrechnung). Der Beleg erkennt seine Art selbst.
+export const RECEIPT_DIRECTIONS = Object.freeze(['expense', 'income']);
 
 export class ModelValidationError extends Error {
   constructor(code, path, message = code) {
@@ -574,12 +577,16 @@ export function normalizeDesktopData(input) {
   // Kategorie und Buchung einer Position sind Provenienz und werden bewusst
   // NICHT auf Existenz geprueft: eine geloeschte Kategorie oder Buchung macht
   // den Beleg wirkungslos, aber nicht ungueltig (Muster importRules).
-  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','photoFileName','fingerprint','bookedAt','accountId','positions'],(r,p) => {
+  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','positions'],(r,p) => {
     id(r.id,`${p}.id`);
     day(r.date,`${p}.date`);
     trimmedText(120)(r.store,`${p}.store`);
     if (!own(r,'currency')) r.currency = 'EUR';
     currency(r.currency,`${p}.currency`);
+    // Die Buchungsart: eine Eingangsrechnung ist eine Ausgabe, eine Ausgangsrechnung
+    // eine Einnahme. Fehlt sie, ist es eine Ausgabe (der Normalfall).
+    if (!own(r,'direction')) r.direction = 'expense';
+    enumValue(r.direction,RECEIPT_DIRECTIONS,`${p}.direction`);
     nonnegative(r.totalCents,`${p}.totalCents`);
     enumValue(r.source,RECEIPT_SOURCES,`${p}.source`);
     optional(r,'photoFileName',trimmedText(200),p);
