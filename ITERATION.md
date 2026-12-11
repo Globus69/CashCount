@@ -8,7 +8,30 @@ Die Detail-Historie aller Iterationen steht in den Git-Commits.
 
 ## Neu (hier neue Anforderungen eintragen)
 
-*(zurzeit leer)*
+### Nächste Iteration: Belegerfassung per Kamera (CashCount iOS)
+
+Auftrag vom 11.12.2026 — Kassenbelege und Rechnungen fotografieren, per Claude API auslesen,
+Positionen als Produkte (mit Kategorie und Laden) ablegen, fremdsprachige Positionen ins Deutsche
+übersetzen und auswerten. Beispiel: "Qumësht 1L 1,29" bei Lidl ergibt Produkt "Milch", Kategorie
+Lebensmittel > Milchprodukte, 1 x 1,29 EUR, Original "Qumësht 1L", Sprache sq.
+
+Pakete: **R1** Datenmodell + Vertrag + Migration + Tests · **R2** ReceiptExtractor + Claude-Client
+in CashCountKit, Keychain-Key, Einstellungen (mit echtem Probelauf) · **R3** Kamera/Import,
+Bildaufbereitung, lokale Ablage, Warteschlange · **R4** Prüfbildschirm, Summenprüfung, Lernen der
+Zuordnungen · **R5** Verknüpfung mit Buchungen (inkl. Revolut-Import), Dublettenschutz · **R6**
+Auswertung als reine Funktionen in `desktop/core` mit Tests · **R7** Abnahme (Kosten pro Beleg,
+Kurzbericht, offene Fragen).
+
+Leitplanken: Branch `receipt-scan`, kleine Commits, bestehende Tests grün · nichts wird ohne
+Prüfbildschirm und Bestätigung gespeichert · Fotos bleiben ausschließlich lokal (App-Group-
+Container `receipts/`), synchronisiert werden nur strukturierte Daten · API-Key nur in der
+Keychain, API-Aufrufe ausschließlich in Swift · ins Ledger schreibt nur der JS-Kern über die
+Bridge · Fragen sammeln und am Paketende stellen.
+
+Voraussetzung: Die native iOS-Hülle (WKWebView + CashCountKit) steht im Repository noch aus
+(Phase 1) — R2 und R3 setzen sie voraus. Details: `docs/receipts/` (noch anzulegen).
+
+Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
 
 ---
 
