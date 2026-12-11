@@ -62,8 +62,38 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         XCTAssertNotNil(request.value(forHTTPHeaderField: "anthropic-version"))
         let body = try XCTUnwrap(request.httpBody)
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertNotNil(json["format"])
+        let outputConfig = try XCTUnwrap(json["output_config"] as? [String: Any])
+        let format = try XCTUnwrap(outputConfig["format"] as? [String: Any])
+        XCTAssertEqual(format["type"] as? String, "json_schema")
+        XCTAssertNotNil(format["schema"])
         XCTAssertEqual(json["model"] as? String, ClaudeReceiptExtractor.defaultModel)
+    }
+
+    func testLiestEineAntwortMitMarkdownFences() async throws {
+        let inner = #"""
+        ```json
+        {"store":"Lidl","totalCents":158,"positions":[{"product":"Milch","amountCents":129}]}
+        ```
+        """#
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.store, "Lidl")
+        XCTAssertEqual(result.totalCents, 158)
+        XCTAssertEqual(result.positions.count, 1)
+    }
+
+    func testLiestEinenVorgesetztenSatzVorDemJson() async throws {
+        let inner = "Hier ist das Ergebnis: {\"store\":\"Lidl\",\"totalCents\":158,\"positions\":[{\"product\":\"Milch\",\"amountCents\":129}]}"
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.store, "Lidl")
+        XCTAssertEqual(result.positions.first?.product, "Milch")
     }
 
     func testDasModellIstEinstellbar() async throws {
@@ -79,6 +109,18 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         let body = try XCTUnwrap(request.httpBody)
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(json["model"] as? String, "claude-haiku-5-5")
+    }
+
+    func testDasSchemaErlaubtKeineZusatzfelder() throws {
+        // Ohne additionalProperties: false weist die API das Schema zurueck.
+        let schema = ClaudeReceiptExtractor.schema
+        XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+        let required = schema["required"] as? [String] ?? []
+        XCTAssertTrue(required.contains("direction"), "die Buchungsart gehoert immer dazu")
+        let properties = schema["properties"] as? [String: Any] ?? [:]
+        let positions = properties["positions"] as? [String: Any] ?? [:]
+        let items = positions["items"] as? [String: Any] ?? [:]
+        XCTAssertEqual(items["additionalProperties"] as? Bool, false)
     }
 
     func testOhneKeyWirdNichtGefragt() async {
