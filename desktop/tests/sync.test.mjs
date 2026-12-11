@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSyncClient, budgetPart, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
+import { createSyncClient, budgetPart, fingerprint, LEDGER_FILE, BUDGET_FILE } from '../core/sync.mjs';
 import { desktopSnapshot, IDS } from './integration/fixtures.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { summarizeFunding } from '../core/funding.mjs';
@@ -516,6 +516,64 @@ test('invalid annotations in remote budget are rejected as SYNC_FORMAT without w
     const invalid = structuredClone(original);
     mutate(invalid);
     t.files.set(BUDGET_FILE, { sha: sha(900 + index), content: JSON.stringify(invalid) });
+    const inspected = await c.inspect(base, point);
+    assert.equal(inspected.status, 'invalid', `case ${index} should be invalid`);
+    assert.equal(inspected.error.code, 'SYNC_FORMAT', `case ${index} should fail with SYNC_FORMAT`);
+  }
+  assert.equal(t.calls.filter(x => x[0] === 'write').length, 2);
+});
+
+test('an empty import rule list is neither written nor hashed, so old checkpoints stay valid', async () => {
+  const root = withBudget();
+  const empty = structuredClone(root);
+  empty.importRules = [];
+  assert.equal('importRules' in budgetPart(empty), false);
+  assert.equal(await fingerprint(budgetPart(empty)), await fingerprint(budgetPart(root)));
+
+  const withRule = structuredClone(root);
+  withRule.importRules = [{ id: 'synthetic-rule', pattern: 'beispielkaffee' }];
+  assert.deepEqual(budgetPart(withRule).importRules, [{ id: 'synthetic-rule', pattern: 'beispielkaffee' }]);
+  assert.notEqual(await fingerprint(budgetPart(withRule)), await fingerprint(budgetPart(root)));
+});
+
+test('import rules survive push, inspect and pull byte for byte', async () => {
+  const t = fake(), c = createSyncClient(t), local = withBudget();
+  local.importRules = [{ id: 'synthetic-rule', pattern: 'beispielkaffee', categoryId: IDS.food, accountId: IDS.bank }];
+  const before = JSON.stringify(normalizeDesktopData(local));
+  const point = (await c.inspect(local)).checkpoint;
+  const pushed = await c.push(local, point, { confirmed: true });
+  assert.equal(pushed.status, 'synced');
+  assert.deepEqual(JSON.parse(t.files.get(BUDGET_FILE).content).importRules, local.importRules);
+  const fresh = createSyncClient(t);
+  const inspected = await fresh.inspect(local, pushed.checkpoint);
+  assert.equal(inspected.status, 'ready');
+  const pulled = await fresh.pull(local, pushed.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.equal(JSON.stringify(pulled.data), before);
+});
+
+test('invalid import rules in the remote budget are rejected as SYNC_FORMAT without writing', async () => {
+  const t = fake(), c = createSyncClient(t), base = withBudget();
+  let point = (await c.inspect(base)).checkpoint;
+  point = (await c.push(base, point, { confirmed: true })).checkpoint;
+  const original = JSON.parse(t.files.get(BUDGET_FILE).content);
+
+  const invalidCases = [
+    budget => { budget.importRules = null; },
+    budget => { budget.importRules = {}; },
+    budget => { budget.importRules = [null]; },
+    budget => { budget.importRules = [{}]; },
+    budget => { budget.importRules = [{ id: 'r1' }]; },
+    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', unexpected: true }]; },
+    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee' }, { id: 'r1', pattern: 'tee' }]; },
+    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', ignore: 'yes' }]; },
+    budget => { budget.importRules = [{ id: 'r1', pattern: 'kaffee', categoryId: ' ' }]; },
+  ];
+
+  for (const [index, mutate] of invalidCases.entries()) {
+    const invalid = structuredClone(original);
+    mutate(invalid);
+    t.files.set(BUDGET_FILE, { sha: sha(950 + index), content: JSON.stringify(invalid) });
     const inspected = await c.inspect(base, point);
     assert.equal(inspected.status, 'invalid', `case ${index} should be invalid`);
     assert.equal(inspected.error.code, 'SYNC_FORMAT', `case ${index} should fail with SYNC_FORMAT`);

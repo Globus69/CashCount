@@ -13,11 +13,12 @@
   goals: [],
   envelopes: { settings: null, buckets: [], allocations: [] },
   refunds: [],
-  annotations: []
+  annotations: [],
+  importRules: []
 }
 ```
 
-`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays (einschließlich `annotations`, `budget.areas` und `budget.allocations` in Alt-v1-Daten) werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels, und bei Einträgen in `annotations[]` wird ein fehlendes `tags` kanonisch als `[]` ergänzt. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
+`createEmptyDesktopData()` liefert genau diese leere Struktur; sie erzeugt weder Konten noch echte Buchungen. `normalizeDesktopData(input)` prüft alles und liefert eine **tiefe Kopie** im kanonischen Shape. Fehlende optionale Bereiche/Arrays (einschließlich `annotations`, `importRules`, `budget.areas` und `budget.allocations` in Alt-v1-Daten) werden leer ergänzt; bei alten v1-Zielen werden `purposeId: goal.id` und `assignments: []` ergänzt, ein Ereignis mit `goalId` erbt bei fehlendem `purposeId` den Zweck des Ziels, und bei Einträgen in `annotations[]` wird ein fehlendes `tags` kanonisch als `[]` ergänzt. Unbekannte Wurzel- und Planfelder werden abgewiesen, unbekannte Ledger-Felder erhalten. Fehler werfen `ModelValidationError` mit `code` und `path`; nach Fehler gibt es keine Teilmutation. `validateDesktopData(input)` ist ein Alias der Normalisierung. `validateLedger(input)` validiert und kopiert nur die sechs Ledger-Bereiche. `isCalendarDay`, `isCalendarMonth`, `monthOfDay`, `assertSafeCents`, `addCents` sind die gemeinsamen Zeit- und Geldhelfer.
 
 **Zweck- und Referenztypen:** `goal.id` ist die Zielreferenz für `plans.events[].goalId`; `goal.purposeId` ist eine separate Zweckkennung für die fachliche Zuordnung von Ziel, Kategorieplan und Fälligkeit. Fehlt sie im v1-Eingang, gilt `goal.id`. Jede Ziel-Zweckkennung ist eindeutig. `categoryLimits[].purposeId` und `plans.events[].purposeId` sind optionale Zweckkennungen; sie dürfen auch einen Zweck ohne Ziel bezeichnen. Bei einem Ereignis mit `goalId` wird ein fehlender `purposeId` kanonisch aus `goal.purposeId` übernommen; sind beide angegeben, müssen sie übereinstimmen. `goalId` bezeichnet dieselbe Verpflichtung und erzeugt keine zweite Reservierung. Umschläge haben ihren eigenen `bucketId`-Namensraum; eine gleichlautende Zielkennung begründet allein keine Kollision. IDs werden nicht aus Namen, Kategorien, Betrag oder Datum erraten.
 
@@ -29,6 +30,7 @@
 - `accounts[]`: `{id,name,startBalanceCents,order?,archived?,...}`. Anfangsbestand ist sicherer vorzeichenbehafteter Cent-Integer; Name nichtleer. IDs und Namen jeweils eindeutig.
 - `categories[]`: `{id,name,type:'expense'|'income'|'both',parentId?:string|null,group?,order?,archived?,...}`. Elternreferenz existiert; keine Zyklen. Der mobile Bestand erlaubt gemischte Eltern-/Kindtypen bei `both`; der Import deutet sie nicht um. Ausgabe-Kategorielimits beziehen sich auf `expense`- oder `both`-Blatt-IDs.
 - `transactions[]`: `{id,date,type:'expense'|'income',amountCents,accountId,categoryId,recurringId?:string|null,...}`. Betrag positiv; Konto existiert; eine vorhandene Kategorie akzeptiert die Flussart (`both` akzeptiert beide). Gelöschte Kategorien und `recurringId` aus historischen mobilen Buchungen bleiben als Provenienz unverändert erhalten.
+- `transactions[].import?`: optionale Import-Provenienz `{source:string,batchId:string,fingerprint:string,rawDescription?:string,completedAt?:day,importedAt?:string,balanceCents?:integer}`. `batchId` und `fingerprint` sind innerhalb des Objekts Pflicht, das Objekt selbst ist optional. Der Fingerprint ist der SHA-256 über Begleitzeitstempel (Sekunden), Typ, Produkt, Waehrung, Betrag in Cent und normalisierte Beschreibung; er enthaelt **keinen** Kontostand, weil der Kontostand ueber den Exportzeitraum laeuft. `balanceCents` ist deshalb nur ein gespeicherter Zusatzhinweis. Das Feld gehoert zum mobilen Ledger, damit der Dedupe beim naechsten Import denselben Vorgang wiedererkennt.
 - `transfers[]`: `{id,date,amountCents,fromAccountId,toAccountId,...}`. Beide Konten existieren und sind verschieden. Transfer zählt nicht zum Ausgaben-Ist.
 - `recurring[]`: `{id,type,amountCents,accountId,categoryId,interval:'daily'|'weekly'|'monthly'|'yearly',anchorDay?,startDate,endDate?,lastRun?,active?,...}`. Datums- und Referenzregeln wie Buchung; Enddatum nicht vor Startdatum. `anchorDay` darf fehlen. Beim mobilen Format ist er für `daily` gleich `1`, für `weekly` ein Wochentag `0..6` (Sonntag `0`, Samstag `6`), für `monthly` ein Monatstag `1..31` (am Monatsende begrenzt). `yearly` ist ein Desktop-Zusatz: der Termin folgt Monat und Tag von `startDate`; ein vorhandener `anchorDay` muss dessen Tag entsprechen. Das mobile Ledger-v2-JSON wird dafür nicht erweitert oder umgeschrieben.
 
@@ -97,6 +99,19 @@ Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für d
 Der Editor stellt Tags kommagetrennt dar. Tags mit Komma oder Anführungszeichen werden gequotet, innere Anführungszeichen verdoppelt (z. B. `"Obst, Gemüse"`). Dies ist ausschließlich Ein-/Ausgabeformat für Textfelder; persistiert und synchronisiert wird unverändert das `tags`-Array.
 
 Die Brutto-/Erstattungs-/Nettosummen in der Einzelbuchungsansicht beziehen sich auf die ausgewählten Originalausgaben einschließlich aller verknüpften späteren Erstattungen. Die Monatsstatistik verrechnet weiterhin im Buchungsmonat der Erstattung.
+
+### Import-Zuordnungsregeln (`importRules[]`)
+
+Rückwärtskompatible Erweiterung innerhalb von `budgetDesktopVersion: 1` für die Zuordnung beim CSV-Import. Fehlt `importRules` im v1-Eingang (ältere Backups oder Sync-Dateien), ergänzt `normalizeDesktopData(input)` es kanonisch als `[]`. Die Regeln sind ein **Mac-Werkzeug**: sie entstehen beim Zuordnen im Import-Dialog und reisen nie in das mobile Ledger-v2-JSON.
+
+- `importRules[]`: `{id,pattern,categoryId?,accountId?,recurringId?,ignore?,createdFrom?}`. Zulässige Felder (Allowlist): `id`, `pattern`, `categoryId`, `accountId`, `recurringId`, `ignore`, `createdFrom`; unbekannte Felder werden abgewiesen.
+- `id`: Pflicht, gültige ID (`id`), eindeutig innerhalb `importRules[]`.
+- `pattern`: Pflicht, getrimmter nichtleerer String, höchstens 200 Zeichen. Das Muster ist ein normalisierter Regelschlüssel (Kleinschreibung, ohne Umlaute, ohne Ziffern); `*` steht für eine beliebige Zeichenfolge. Ohne `*` muss der normalisierte Zeilentext **vollständig** übereinstimmen — ein Teiltreffer („abo“ in „tabort“) ist kein Treffer.
+- `categoryId?`, `accountId?`, `recurringId?`: optionale Verweise. Sie werden **bewusst nicht auf Existenz geprüft**: eine gelöschte Kategorie, ein gelöschtes Konto oder ein gelöschter Vertrag macht die Regel wirkungslos, aber nicht ungültig. So bleibt die Zuordnung historischer Buchungen erhalten.
+- `ignore?`: optionaler Boolean. `true` heißt: Zeilen mit diesem Muster werden nicht gebucht.
+- `createdFrom?`: optionale Import-Batch-ID; zeigt, aus welchem Import die Regel entstanden ist.
+
+Die Zuordnung selbst ist eine reine Funktion in `core/import-rules.mjs`: `applyRules(rows,{rules,transactions,accountId,annotations})` liefert je Zeile `{rule,source:'rule'|'suggestion'|'none',categoryId,accountId,recurringId,ignore,suggestion}`. Eine Regel hat Vorrang vor dem Vorschlag; eine Regel ohne Kategorie fällt auf den Vorschlag zurück; eine Regel mit `ignore` bucht die Zeile nicht. Der Vorschlag stammt aus früheren Buchungen mit gleichem normalisiertem Text und gleicher Richtung (Häufigkeitsrang) und ist ein **Vorschlag**: er wird nie automatisch gespeichert. Ohne Treffer bleibt die Zeile offen (`source: 'none'`) und wird in der Vorschau zur Bestätigung vorgelegt. Regeln werden nie automatisch angelegt — eine Bestätigung im Import-Dialog kann eine Regel auslösen.
 
 ## Integrität und Persistenz
 

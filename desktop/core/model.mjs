@@ -220,13 +220,14 @@ export function createEmptyDesktopData() {
     budget: { months: [], templates: [], carryovers: [], areas: [], allocations: [] },
     plans: { events: [], links: [] }, goals: [],
     envelopes: { settings: null, buckets: [], allocations: [] }, refunds: [],
-    annotations: []
+    annotations: [],
+    importRules: []
   };
 }
 
 export function normalizeDesktopData(input) {
   const raw = object(input, 'root');
-  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations'], 'root');
+  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations','importRules'], 'root');
   if (raw.budgetDesktopVersion !== BUDGET_DESKTOP_VERSION) fail('VERSION', 'budgetDesktopVersion');
   const d = createEmptyDesktopData();
   d.ledger = validateLedger(raw.ledger);
@@ -247,9 +248,12 @@ export function normalizeDesktopData(input) {
   d.goals = raw.goals === undefined ? [] : clone(array(raw.goals,'goals'),'goals');
   d.refunds = raw.refunds === undefined ? [] : clone(array(raw.refunds,'refunds'),'refunds');
   d.annotations = raw.annotations === undefined ? [] : clone(array(raw.annotations,'annotations'),'annotations');
+  d.importRules = raw.importRules === undefined ? [] : clone(array(raw.importRules,'importRules'),'importRules');
   const rows = (items,p,key,allowed,fn) => {
-    array(items,p); unique(items,key,p);
-    items.forEach((row,i) => { const q = `${p}[${i}]`; object(row,q); fields(row,allowed,q); fn(row,q); });
+    array(items,p);
+    items.forEach((row,i) => { object(row,`${p}[${i}]`); });
+    unique(items,key,p);
+    items.forEach((row,i) => { const q = `${p}[${i}]`; fields(row,allowed,q); fn(row,q); });
   };
   if (d.budget.calibrations !== undefined) {
     rows(d.budget.calibrations,'budget.calibrations','accountId',
@@ -464,6 +468,18 @@ export function normalizeDesktopData(input) {
   }
   for (const [key,total] of expenseTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
   for (const [key,total] of refundTotals) if (total > tx.get(key).amountCents) fail('REFUND_OVERPAYMENT','refunds');
+  // Zuordnungsregeln aus dem Import. Kategorie, Konto und Vertrag werden
+  // bewusst NICHT auf Existenz geprueft: eine geloeschte Kategorie darf die
+  // Regel nicht entwerten, sondern nur wirkungslos machen.
+  rows(d.importRules,'importRules','id',['id','pattern','categoryId','accountId','recurringId','ignore','createdFrom'],(r,p) => {
+    id(r.id,`${p}.id`);
+    trimmedText(200)(r.pattern,`${p}.pattern`);
+    optional(r,'categoryId',(v,q)=>id(v,q),p,true);
+    optional(r,'accountId',(v,q)=>id(v,q),p,true);
+    optional(r,'recurringId',(v,q)=>id(v,q),p,true);
+    optional(r,'ignore',bool,p,true);
+    optional(r,'createdFrom',trimmedText(64),p,true);
+  });
   rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {
     ref(id(a.transactionId,`${p}.transactionId`),tx,`${p}.transactionId`);
     optional(a,'costType',(v,q) => enumValue(v,['fixed','variable','one_off'],q),p,true);

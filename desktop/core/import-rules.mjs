@@ -177,6 +177,166 @@ export async function findDuplicates(rows, options = {}) {
   return results;
 }
 
+// --- Zuordnung: Regeln und Vorschlaege (P3) ------------------------------
+
+// Normalisiert ein Regelmuster. Es wird wie eine Beschreibung normalisiert
+// (Kleinschreibung, ohne Umlaute, ohne Ziffern), aber der Platzhalter "*"
+// bleibt erhalten: er steht fuer eine beliebige Zeichenfolge.
+export function normalizePattern(pattern) {
+  let value = String(pattern ?? '');
+  value = stripDiacritics(value).toLowerCase();
+  value = value.replace(/\d+/g, ' ');
+  value = value.replace(/[^a-z0-9.*&+ ]+/g, ' ');
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+// Prueft ein Muster gegen einen normalisierten Text. Das Muster muss den Text
+// vollstaendig treffen; "*" steht fuer eine beliebige Zeichenfolge. Ohne
+// Verankerung wuerde "abo" auch in "tabort" greifen.
+export function matchesPattern(normalized, pattern) {
+  const text = String(normalized ?? '').trim();
+  const raw = normalizePattern(pattern);
+  if (!text || !raw) return false;
+  // Alle Metazeichen ausser "*" ausschalten, dann "*" zum Platzhalter machen.
+  // Der Leerraum vor "*" wird mit verschluckt: "einzahlung von *" trifft auch
+  // den Text "einzahlung von".
+  const source = raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s*\\\*/g, '.*');
+  return new RegExp('^' + source + '$', 'i').test(text);
+}
+
+// Die passende Regel. Die juengste Regel gewinnt: gesucht wird von hinten.
+export function matchRule(rules, row) {
+  const key = normalizeDescription(row?.description);
+  if (!key) return null;
+  const list = Array.isArray(rules) ? rules : [];
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const rule = list[index];
+    if (!rule || typeof rule.pattern !== 'string') continue;
+    if (matchesPattern(key, rule.pattern)) return rule;
+  }
+  return null;
+}
+
+// Der Text einer bestehenden Buchung: bei importierten die Originalbeschreibung,
+// sonst die Notiz.
+export function transactionText(transaction) {
+  return transaction?.import?.rawDescription ?? transaction?.note ?? '';
+}
+
+// Vorschlag aus bisherigen Buchungen: die haeufigste Kategorie zu derselben
+// normalisierten Beschreibung und derselben Richtung. Beruecksichtigt werden
+// die Originalbeschreibung importierter Buchungen, die Notiz und der als
+// Geschaeft hinterlegte Name.
+export function suggestCategory(row, transactions = [], options = {}) {
+  const key = normalizeDescription(row?.description);
+  if (!key) return null;
+  const direction = directionOfRow(row);
+  const merchants = new Map();
+  for (const annotation of (Array.isArray(options.annotations) ? options.annotations : [])) {
+    if (annotation && typeof annotation.transactionId === 'string' && typeof annotation.merchant === 'string') {
+      merchants.set(annotation.transactionId, annotation.merchant);
+    }
+  }
+  const counts = new Map();
+  for (const transaction of transactions) {
+    if (!transaction || typeof transaction.id !== 'string') continue;
+    if (directionOfTransaction(transaction) !== direction) continue;
+    if (!transaction.categoryId) continue;
+    const candidates = [transactionText(transaction), merchants.get(transaction.id) ?? ''];
+    if (!candidates.some(text => normalizeDescription(text) === key)) continue;
+    counts.set(transaction.categoryId, (counts.get(transaction.categoryId) ?? 0) + 1);
+  }
+  if (counts.size === 0) return null;
+  let best = null;
+  for (const [categoryId, count] of counts) {
+    if (!best || count > best.count) best = { categoryId, count };
+  }
+  return best;
+}
+
+// Erzeugt eine Regel. Das Muster wird normalisiert gespeichert; die ID
+// kommt von aussen (der Core ratet keine IDs). Kategorie, Konto und Vertrag
+// werden bewusst NICHT auf Existenz geprueft: eine geloeschte Kategorie macht
+// die Regel wirkungslos, aber nicht ungueltig.
+export function createRule(options = {}) {
+  const pattern = normalizePattern(options.pattern);
+  if (!pattern) {
+    throw new Error('Eine Regel braucht ein Muster.');
+  }
+  if (typeof options.id !== 'string' || !options.id.trim()) {
+    throw new Error('Eine Regel braucht eine Id.');
+  }
+  const rule = { id: options.id, pattern };
+  if (options.categoryId) rule.categoryId = options.categoryId;
+  if (options.accountId) rule.accountId = options.accountId;
+  if (options.recurringId) rule.recurringId = options.recurringId;
+  if (options.ignore === true) rule.ignore = true;
+  if (options.batchId) rule.createdFrom = options.batchId;
+  return rule;
+}
+
+// Ordnet jeder Zeile eine Regel oder einen Vorschlag zu. Eine Regel hat Vorrang
+// vor dem Vorschlag; eine Regel ohne Kategorie faellt auf den Vorschlag zurueck.
+export function applyRules(rows, options = {}) {
+  const { rules = [], transactions = [], accountId = null, annotations = [] } = options;
+  const list = Array.isArray(rows) ? rows : [];
+  return list.map(row => {
+    const rule = matchRule(rules, row);
+    if (rule && rule.ignore === true) {
+      return {
+        rule,
+        source: 'rule',
+        categoryId: null,
+        accountId: rule.accountId ?? accountId,
+        recurringId: null,
+        ignore: true,
+        suggestion: null,
+      };
+    }
+    const suggestion = rule?.categoryId ? null : suggestCategory(row, transactions, { annotations });
+    if (rule) {
+      return {
+        rule,
+        source: 'rule',
+        categoryId: rule.categoryId ?? suggestion?.categoryId ?? null,
+        accountId: rule.accountId ?? accountId,
+        recurringId: rule.recurringId ?? null,
+        ignore: false,
+        suggestion,
+      };
+    }
+    return {
+      rule: null,
+      source: suggestion ? 'suggestion' : 'none',
+      categoryId: suggestion?.categoryId ?? null,
+      accountId,
+      recurringId: null,
+      ignore: false,
+      suggestion,
+    };
+  });
+}
+
+// Die Provenienz einer importierten Buchung. Sie reist mit der Buchung ins
+// Ledger, damit der naechste Import denselben Vorgang wiedererkennt. Der
+// Kontostand gehoert dazu, aber nicht in den Fingerprint.
+export function importProvenance(row, options = {}) {
+  const batchId = String(options.batchId ?? '').trim();
+  if (!batchId) throw new Error('Ein Import braucht eine Batch-Id.');
+  const fingerprint = String(options.fingerprint ?? '').trim();
+  if (!fingerprint) throw new Error('Ein Import braucht einen Fingerprint.');
+  const provenance = {
+    source: String(options.source ?? 'revolut'),
+    batchId,
+    fingerprint,
+    rawDescription: String(row?.description ?? '').slice(0, 500),
+  };
+  if (row?.completedAt) provenance.completedAt = row.completedAt;
+  if (options.importedAt) provenance.importedAt = String(options.importedAt);
+  if (Number.isSafeInteger(row?.balanceCents)) provenance.balanceCents = row.balanceCents;
+  return provenance;
+}
+
 // Vergleicht den gespeicherten Kontostand mit dem der Datei. Ein
 // abweichender Kontostand ist kein Fehler, aber ein Hinweis, dass der
 // Treffer zusaetzlich angesehen werden sollte.

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   normalizeDescription, importFingerprint, importFileFingerprint, findDuplicates,
+  normalizePattern, matchesPattern, matchRule, suggestCategory, createRule,
+  applyRules, importProvenance,
 } from '../core/import-rules.mjs';
 
 const row = (over = {}) => ({
@@ -210,4 +212,162 @@ test('Ohne gewaehltes Konto wird das Gegenstueck nicht markiert', async () => {
   });
   assert.equal(results[0].status, 'new');
   assert.equal(results[0].scoped, false);
+});
+
+// --- Zuordnung: Regeln und Vorschlaege (P3) ----------------------------
+
+test('Ein Muster trifft den normalisierten Text vollstaendig', () => {
+  assert.equal(matchesPattern('beispielkaffee', 'beispielkaffee'), true);
+  assert.equal(matchesPattern('beispielkaffee', 'Beispielkaffee'), true);
+  assert.equal(matchesPattern('beispielkaffee 2', 'beispielkaffee'), false);
+});
+
+test('Der Platzhalter "*" trifft eine beliebige Zeichenfolge', () => {
+  assert.equal(matchesPattern('allianz versicherung', 'allianz*'), true);
+  assert.equal(matchesPattern('netflix abo', 'netflix*abo'), true);
+  assert.equal(matchesPattern('einzahlung von', 'einzahlung von *5024'), true);
+});
+
+test('Ein Muster ohne Platzhalter trifft nur den ganzen Text', () => {
+  assert.equal(matchesPattern('tabort', 'abo'), false);
+  assert.equal(matchesPattern('abo', 'abo'), true);
+});
+
+test('Das normalisierte Muster verliert Ziffern, aber nicht den Platzhalter', () => {
+  assert.equal(normalizePattern('Einzahlung von *5024'), 'einzahlung von *');
+  assert.equal(normalizePattern('Caffe\u0300 Nero'), 'caffe nero');
+  assert.equal(normalizePattern('Allianz*'), 'allianz*');
+});
+
+test('Die juengste passende Regel gewinnt', () => {
+  const rules = [
+    { id: 'alt', pattern: 'beispiel*', categoryId: 'cat-alt' },
+    { id: 'neu', pattern: 'beispielkaffee', categoryId: 'cat-neu' },
+  ];
+  assert.equal(matchRule(rules, row()).id, 'neu');
+  assert.equal(matchRule([rules[0]], row()).id, 'alt');
+});
+
+test('Ohne passende Regel kommt null zurueck', () => {
+  assert.equal(matchRule([{ id: 'r', pattern: 'allianz*' }], row()), null);
+  assert.equal(matchRule([], row()), null);
+  assert.equal(matchRule(null, row()), null);
+});
+
+test('Der Vorschlag kommt aus frueheren Buchungen mit gleichem Text', () => {
+  const suggestion = suggestCategory(row({ description: 'Beispielkaffee' }), [
+    manualTransaction({ id: 'tx-1', note: 'Beispielkaffee', categoryId: 'cat-1' }),
+    manualTransaction({ id: 'tx-2', note: 'Beispielkaffee', categoryId: 'cat-1' }),
+    manualTransaction({ id: 'tx-3', note: 'Beispielkaffee', categoryId: 'cat-2' }),
+  ]);
+  assert.equal(suggestion.categoryId, 'cat-1');
+  assert.equal(suggestion.count, 2);
+});
+
+test('Der Vorschlag nutzt die Originalbeschreibung einer importierten Buchung', () => {
+  const suggestion = suggestCategory(row({ description: 'Beispielkaffee' }), [
+    { id: 'tx-1', type: 'expense', categoryId: 'cat-1', import: { rawDescription: 'Beispielkaffee' } },
+  ]);
+  assert.equal(suggestion.categoryId, 'cat-1');
+});
+
+test('Der Vorschlag nutzt den als Geschaeft hinterlegten Namen', () => {
+  const suggestion = suggestCategory(row({ description: 'Beispielkaffee' }), [
+    manualTransaction({ id: 'tx-1', note: '', categoryId: 'cat-9' }),
+  ], { annotations: [{ transactionId: 'tx-1', merchant: 'Beispielkaffee' }] });
+  assert.equal(suggestion.categoryId, 'cat-9');
+});
+
+test('Ein Vorschlag mit umgekehrter Richtung wird nicht genommen', () => {
+  const suggestion = suggestCategory(row({ description: 'Beispielkaffee' }), [
+    manualTransaction({ type: 'income', note: 'Beispielkaffee', categoryId: 'cat-1' }),
+  ]);
+  assert.equal(suggestion, null);
+});
+
+test('Ohne passende Buchung gibt es keinen Vorschlag', () => {
+  assert.equal(suggestCategory(row({ description: 'Beispielkaffee' }), []), null);
+});
+
+test('Eine Regel braucht Muster und Id', () => {
+  assert.throws(() => createRule({ id: 'r1' }), /Muster/);
+  assert.throws(() => createRule({ pattern: 'kaffee' }), /Id/);
+});
+
+test('Eine Regel traegt nur gesetzte Felder', () => {
+  const created = createRule({
+    id: 'r1', pattern: 'Einzahlung von *5024', categoryId: 'cat-1',
+    accountId: 'acc-1', recurringId: 'rec-1', batchId: 'b-1',
+  });
+  assert.deepEqual(created, {
+    id: 'r1', pattern: 'einzahlung von *', categoryId: 'cat-1',
+    accountId: 'acc-1', recurringId: 'rec-1', createdFrom: 'b-1',
+  });
+});
+
+test('Eine Ignorier-Regel traegt das Kennzeichen', () => {
+  assert.equal(createRule({ id: 'r1', pattern: 'kaffee', ignore: true }).ignore, true);
+  assert.equal(createRule({ id: 'r1', pattern: 'kaffee', ignore: false }).ignore, undefined);
+});
+
+test('Eine Regel hat Vorrang vor dem Vorschlag', () => {
+  const results = applyRules([row({ description: 'Beispielkaffee' })], {
+    rules: [{ id: 'r1', pattern: 'beispielkaffee', categoryId: 'cat-regel' }],
+    transactions: [manualTransaction({ note: 'Beispielkaffee', categoryId: 'cat-alt' })],
+    accountId: 'konto-1',
+  });
+  assert.equal(results[0].source, 'rule');
+  assert.equal(results[0].categoryId, 'cat-regel');
+  assert.equal(results[0].accountId, 'konto-1');
+});
+
+test('Eine Regel ohne Kategorie faellt auf den Vorschlag zurueck', () => {
+  const results = applyRules([row({ description: 'Beispielkaffee' })], {
+    rules: [{ id: 'r1', pattern: 'beispielkaffee', accountId: 'konto-2' }],
+    transactions: [manualTransaction({ note: 'Beispielkaffee', categoryId: 'cat-alt' })],
+    accountId: 'konto-1',
+  });
+  assert.equal(results[0].source, 'rule');
+  assert.equal(results[0].categoryId, 'cat-alt');
+  assert.equal(results[0].accountId, 'konto-2');
+});
+
+test('Eine Ignorier-Regel bucht die Zeile nicht', () => {
+  const results = applyRules([row()], {
+    rules: [{ id: 'r1', pattern: 'beispielkaffee', ignore: true }],
+    transactions: [manualTransaction({ note: 'Beispielkaffee', categoryId: 'cat-alt' })],
+  });
+  assert.equal(results[0].ignore, true);
+  assert.equal(results[0].categoryId, null);
+  assert.equal(results[0].suggestion, null);
+});
+
+test('Ohne Regel und ohne Vorschlag bleibt die Zeile offen', () => {
+  const results = applyRules([row()], { transactions: [], accountId: 'konto-1' });
+  assert.equal(results[0].source, 'none');
+  assert.equal(results[0].categoryId, null);
+  assert.equal(results[0].accountId, 'konto-1');
+});
+
+test('Die Provenienz traegt Quelle, Batch, Fingerprint und Originaltext', () => {
+  const provenance = importProvenance(row({ completedAt: '2026-01-08' }), {
+    batchId: 'b-1', fingerprint: 'abc', importedAt: '2026-01-09T10:00:00Z',
+  });
+  assert.equal(provenance.source, 'revolut');
+  assert.equal(provenance.batchId, 'b-1');
+  assert.equal(provenance.fingerprint, 'abc');
+  assert.equal(provenance.rawDescription, 'Beispielkaffee');
+  assert.equal(provenance.completedAt, '2026-01-08');
+  assert.equal(provenance.importedAt, '2026-01-09T10:00:00Z');
+  assert.equal(provenance.balanceCents, 49510);
+});
+
+test('Die Provenienz braucht Batch und Fingerprint', () => {
+  assert.throws(() => importProvenance(row(), { fingerprint: 'abc' }), /Batch/);
+  assert.throws(() => importProvenance(row(), { batchId: 'b-1' }), /Fingerprint/);
+});
+
+test('Der Originaltext der Provenienz ist auf 500 Zeichen begrenzt', () => {
+  const provenance = importProvenance(row({ description: 'x'.repeat(600) }), { batchId: 'b-1', fingerprint: 'abc' });
+  assert.equal(provenance.rawDescription.length, 500);
 });

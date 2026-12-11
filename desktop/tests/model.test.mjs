@@ -361,3 +361,47 @@ test('invalid transaction annotations are rejected without input mutation', () =
   bad(d => { d.annotations = [{ transactionId: 'out', tags: Array.from({ length: 21 }, (_, i) => `tag-${i}`) }]; }, 'ARRAY');
   bad(d => { d.annotations = [{ transactionId: 'out', extraField: 'nope' }]; }, 'UNKNOWN_FIELD');
 });
+
+test('import rules normalize canonically and stay a deep copy', () => {
+  const d = fixture();
+  d.importRules = [{ id: 'rule-import', pattern: 'beispielkaffee', categoryId: 'food', accountId: 'cash', recurringId: 'rule', ignore: false, createdFrom: 'batch-1' }];
+  const result = normalizeDesktopData(d);
+  assert.equal(result.importRules.length, 1);
+  assert.deepEqual(result.importRules[0], d.importRules[0]);
+  assert.notStrictEqual(result.importRules[0], d.importRules[0]);
+});
+
+test('legacy input without import rules normalizes backward-compatibly to an empty array', () => {
+  const legacy = fixture();
+  delete legacy.importRules;
+  const normalized = normalizeDesktopData(legacy);
+  assert.deepEqual(normalized.importRules, []);
+  assert.equal('importRules' in legacy, false);
+});
+
+test('an empty desktop root carries an empty import rule list', () => {
+  assert.deepEqual(createEmptyDesktopData().importRules, []);
+});
+
+test('invalid import rules are rejected without input mutation', () => {
+  bad(d => { d.importRules = null; }, 'ARRAY');
+  bad(d => { d.importRules = [null]; }, 'OBJECT');
+  bad(d => { d.importRules = [{ id: 'r1' }]; }, 'STRING');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: '' }]; }, 'STRING');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: ' kaffee ' }]; }, 'STRING');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'k'.repeat(201) }]; }, 'STRING');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', unexpected: true }]; }, 'UNKNOWN_FIELD');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee' }, { id: 'r1', pattern: 'tee' }]; }, 'DUPLICATE');
+  bad(d => { d.importRules = [{ id: '', pattern: 'kaffee' }]; }, 'ID');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', ignore: 'yes' }]; }, 'BOOLEAN');
+  bad(d => { d.importRules = [{ id: 'r1', pattern: 'kaffee', categoryId: '' }]; }, 'ID');
+});
+
+test('import rules keep references to deleted categories, accounts and contracts valid', () => {
+  const d = fixture();
+  d.importRules = [{ id: 'r1', pattern: 'kaffee', categoryId: 'geloeschte-kategorie', accountId: 'geloeschtes-konto', recurringId: 'geloeschter-vertrag' }];
+  const result = normalizeDesktopData(d);
+  assert.equal(result.importRules[0].categoryId, 'geloeschte-kategorie');
+  assert.equal(result.importRules[0].accountId, 'geloeschtes-konto');
+  assert.equal(result.importRules[0].recurringId, 'geloeschter-vertrag');
+});

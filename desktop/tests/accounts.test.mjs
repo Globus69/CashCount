@@ -25,6 +25,7 @@ function fixture() {
     envelopes: { settings: null, buckets: [], allocations: [] },
     refunds: [],
     annotations: [],
+    importRules: [],
   };
 }
 

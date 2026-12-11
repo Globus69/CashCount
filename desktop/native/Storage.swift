@@ -82,7 +82,45 @@ enum NativeJSON {
             let ids = Set(transactions.compactMap { ($0 as? [String: Any])?["id"] as? String })
             try validateAnnotations(rawAnnotations, transactionIds: ids)
         }
+        if let rawRules = root["importRules"] {
+            try validateImportRules(rawRules)
+        }
         try validateMatrix(root, full: true)
+    }
+
+    /// Zuordnungsregeln des Imports (`importRules[]`), gleichwertig zur JS-Regel
+    /// (`core/model.mjs`, `core/sync.mjs`). Optionaler Bestandteil: fehlt er, bleibt
+    /// der Bestand gueltig. Kategorie, Konto und Vertrag werden bewusst NICHT auf
+    /// Existenz geprueft - eine geloeschte Kategorie macht die Regel wirkungslos,
+    /// aber nicht ungueltig.
+    static func validateImportRules(_ rawRules: Any) throws {
+        func bad(_ detail: String) -> NativeError { .invalid("Ungueltige Importregel (importRules): \(detail)") }
+        func trimmed(_ value: Any?, max: Int, _ field: String) throws -> String {
+            guard let text = value as? String, !text.isEmpty,
+                  text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.hasPrefix("\u{FEFF}"), !text.hasSuffix("\u{FEFF}"),
+                  text.utf16.count <= max else { throw bad(field) }
+            return text
+        }
+        func optional(_ row: [String: Any], _ key: String, _ check: (Any) throws -> Void) throws {
+            guard let value = row[key], !(value is NSNull) else { return }
+            try check(value)
+        }
+        let allowed: Set<String> = ["id", "pattern", "categoryId", "accountId", "recurringId", "ignore", "createdFrom"]
+        guard let rows = rawRules as? [Any] else { throw bad("kein Array") }
+        var seenIds = Set<String>()
+        for raw in rows {
+            guard let row = raw as? [String: Any] else { throw bad("Eintrag ist kein Objekt") }
+            guard Set(row.keys).isSubset(of: allowed) else { throw bad("unbekanntes Feld") }
+            let ruleId = try trimmed(row["id"], max: Int.max, "id")
+            guard seenIds.insert(ruleId).inserted else { throw bad("doppelte id") }
+            _ = try trimmed(row["pattern"], max: 200, "pattern")
+            try optional(row, "categoryId") { _ = try trimmed($0, max: Int.max, "categoryId") }
+            try optional(row, "accountId") { _ = try trimmed($0, max: Int.max, "accountId") }
+            try optional(row, "recurringId") { _ = try trimmed($0, max: Int.max, "recurringId") }
+            try optional(row, "ignore") { guard let n = $0 as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { throw bad("ignore") } }
+            try optional(row, "createdFrom") { _ = try trimmed($0, max: 64, "createdFrom") }
+        }
     }
 
     /// Verteilungsmatrix `budget.areas[]` / `budget.allocations[]`, gleichwertig zur JS-Regel
@@ -637,7 +675,7 @@ final class NativeStore {
               let budgetHash = journal["budgetHash"] as? String, validHash(budgetHash),
               let writesLedger = journal["writesLedger"] as? NSNumber, CFGetTypeID(writesLedger) == CFBooleanGetTypeID(),
               candidateRequired.isSubset(of: Set(candidate.keys)),
-              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations"]),
+              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations", "importRules"]),
               candidate["budget"] is [String: Any], candidate["plans"] is [String: Any],
               candidate["goals"] is [Any], candidate["envelopes"] is [String: Any], candidate["refunds"] is [Any],
               (candidate["annotations"] == nil || candidate["annotations"] is [Any]) else {
@@ -803,6 +841,9 @@ final class NativeStore {
         if let rawAnnotations = root["annotations"] {
             // Das Journal enthält kein Ledger: nur die Feldregeln, keine Buchungsreferenz.
             try NativeJSON.validateAnnotations(rawAnnotations, transactionIds: nil)
+        }
+        if let rawRules = root["importRules"] {
+            try NativeJSON.validateImportRules(rawRules)
         }
         // Verteilungsmatrix: Ziele/Umschläge aus dem Kandidaten, Kategorie-/Wiederkehrend-Verweise nur im vollen Root.
         try NativeJSON.validateMatrix(root, full: false)

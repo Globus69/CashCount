@@ -1,6 +1,6 @@
 # Datenmodell für den Revolut-CSV-Import (CashCount, Mac)
 
-**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1 umgesetzt**
+**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1–P3 umgesetzt**
 **Vorgänger:** `desktop/CONTRACT.md`, `desktop/SYNC.md`, `desktop/UI-CONTRACT.md`
 **Bezug:** Auftrag „Revolut-CSV-Import mit Zuordnung zu wiederkehrenden Zahlungen" (Paket P1–P8)
 
@@ -370,7 +370,7 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 | A8 | `sync.mjs:71-162` | `validateBudgetStructure`: `importRules` zulassen und prüfen | Datei-Struktur |
 | A9 | `forecast.mjs:78-133`, `distribution.mjs` | Quartal/Halbjahr verstehen | Planung/Vorschau |
 | A10 | neu `desktop/core/statements/` | `adapter.mjs`, `csv.mjs`, `revolut.mjs` | Parser + Adapter-Interface |
-| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `matchRule`, `suggestCategory`, `detectRecurring` (P3/P4) | reine Funktionen, testbar |
+| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `normalizePattern`, `matchesPattern`, `matchRule`, `suggestCategory`, `createRule`, `applyRules`, `importProvenance` (**P3: umgesetzt**); `detectRecurring` (P4) | reine Funktionen, testbar |
 | A13 | neu `desktop/core/hash.mjs` | `sha256Hex` über WebCrypto; `sync.mjs` nutzt es weiter und behält seine öffentliche `fingerprint()`-Funktion (**P2: umgesetzt**) | eine Hash-Implementierung für Kern und WebView |
 | A12 | neu `desktop/core/import-batch.mjs` | `undoImport(data, batchId)` | Rückgängig |
 
@@ -378,7 +378,7 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 
 | # | Datei:Zeile | Änderung | Zweck |
 |---|---|---|---|
-| B1 | `Storage.swift:640` | erlaubte Journal-Kandidaten-Zusätze um `importRules` erweitern | sonst bricht `beginSyncJournal` ⇒ Sync-Ausfall |
+| B1 | `Storage.swift:640` | erlaubte Journal-Kandidaten-Zusätze um `importRules` erweitern (**P3: umgesetzt**) | sonst bricht `beginSyncJournal` ⇒ Sync-Ausfall |
 | B2 | `Storage.swift:758` | `budget`-Whitelist — nur relevant, falls 5.4 „Alternative" gewählt wird | Struktur |
 | B3 | `Storage.swift:34` | `importRules` **nicht** in `rootArrays` aufnehmen | sonst Pflicht ⇒ Altstände brechen |
 | B4 | `Host.swift:117` | `panel.allowedContentTypes` um `.commaSeparatedText` (bzw. `.plainText`) erweitern | **sonst ist die CSV im macOS-Panel unsichtbar** |
@@ -395,9 +395,14 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 Datenordner kopiert werden. Eine neue Bridge-Operation wäre nur nötig, wenn der Import
 außerhalb der WebView bedienbar sein soll.
 
-> **Stand nach P2:** A10 ist umgesetzt (Modul `desktop/core/statements/`, 25 Tests). A11 ist
-> zur Hälfte umgesetzt (Normalisierung, Fingerprint, Duplikaterkennung, 19 Tests); die Regel-
-> und Vorschlagslogik folgt mit P3/P4. A12 (Undo) und A13 (Hash) sind umgesetzt.
+> **Stand nach P3:** A10 ist umgesetzt (Modul `desktop/core/statements/`, 25 Tests). A11 ist
+> umgesetzt bis auf `detectRecurring` (Normalisierung, Fingerprint, Duplikaterkennung, Regeln,
+> Vorschlag, Provenienz; zusammen 40 Tests in `tests/import-rules.test.mjs`). A12 (Undo) und
+> A13 (Hash) sind umgesetzt. A1, A2, A6, A7, A8 und B1 sind umgesetzt; `importRules` ist
+> zusätzlich in `model.mjs` (Root-Whitelist, Leerzustand, Regelprüfung), `sync.mjs`
+> (`budgetPart`, `validateBudgetStructure`, Übernahme aus der Remote-Datei) und `Storage.swift`
+> (`validateImportRules` im Root **und** im Journal-Kandidaten) verankert. `CONTRACT.md` und
+> `SYNC.md` sind im selben Commit nachgezogen.
 
 ### 6.3 Mobile Seite (`src/`) — **genau eine** Änderung
 
@@ -567,6 +572,8 @@ markieren, **nicht** automatisch aussortieren.
 Ergebnis ist der **Regelschlüssel**. Die Normalisierung ist eine reine Funktion in
 `desktop/core/import-rules.mjs` und wird getestet.
 
+**Regelwerk** (P3): Ein Regelmuster wird wie eine Beschreibung normalisiert (Kleinschreibung, ohne Umlaute, ohne Ziffern); der Platzhalter `*` bleibt dabei erhalten und steht für eine beliebige Zeichenfolge. Das Muster muss den normalisierten Zeilentext **vollständig** treffen — ein Teiltreffer (`abo` in `tabort`) ist kein Treffer. Bei mehreren passenden Regeln gewinnt die **jüngste** (zuletzt angelegte). Eine Regel mit `ignore: true` bucht die Zeile nicht; eine Regel ohne Kategorie fällt auf den Vorschlag zurück. Regeln werden **nie automatisch angelegt** — eine Bestätigung im Import-Dialog kann eine Regel auslösen, die danach in `importRules[]` der Desktop-Datei steht.
+
 **Vorschlag aus bisherigen Buchungen** (P3): wenn keine Regel greift, wird die Kategorie aus
 früheren Buchungen mit gleichem normalisiertem Empfänger vorgeschlagen (Häufigkeitsrang).
 Bestehende Anzeige-Vorschläge (`desktop/core/expenses.mjs:375`, `:502-529`) sind **keine**
@@ -637,7 +644,7 @@ wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
 | **F6** | **Erstintervall der Regel**: `startDate` = Datum der ersten importierten Buchung, `lastRun` = dieselbe? | verhindert, dass die iPhone-Regel den importierten Monat noch einmal materialisiert | **ja**, beide auf das Datum der importierten Buchung |
 | **F7** | **Was passiert mit `Transfer`- und `Umtausch`-Zeilen?** | in der echten Datei 121 Transfers und 4 Umtausche | **offen** — Entscheidung mit P2/P3. Vorschlag: `Transfer` → `transfers[]`, `Umtausch` → `transfers[]` oder je Regel ignorieren |
 | **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | veraltet | **geklärt:** aktuell **535** Node-Tests (510 bestehende + 25 neue aus P1), alle grün. Die Swift-Zahl ist neu zu messen (P3/P8) |
-| **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **offen** — Vorschlag: der Import-Dialog fragt je Währung ein Konto; ohne Zuordnung wird die Währung nicht gebucht, aber in der Vorschau gezeigt |
+| **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **beantwortet:** ein **Konto für die ganze Datei** (Nutzerentscheidung). Damit landen EUR- und USD-Buchungen im selben Konto. Folge: das Konto führt gemischte Währungen; es wird **nie** umgerechnet, die Währung bleibt an jeder Buchung sichtbar. Der Adapter meldet die Währungen weiterhin (`MULTIPLE_CURRENCIES`), die Zuordnung erfolgt einmal je Datei. |
 | **F10** | **Fingerprint-Definition** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **beantwortet und umgesetzt:** Fingerprint über Begleitzeitstempel (Sekunden), Typ, Produkt, Währung, Betrag in Cent, normalisierte Beschreibung. Kontostand als `import.balanceCents`, nur Zusatzhinweis. Laufende Nummer bei Kollision innerhalb einer Datei, Rückfall auf Datum + laufende Nummer bei fehlender Uhrzeit |
 
 ---
