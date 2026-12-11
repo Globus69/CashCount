@@ -248,6 +248,22 @@ export function validateLedger(input) {
     const p = `ledger.transactions[${i}]`; checkFlow(t,p,false); day(t.date, `${p}.date`);
     // Historical provenance survives deletion of a recurring rule or category in the mobile app.
     if (t.recurringId != null) id(t.recurringId, `${p}.recurringId`);
+    // Flags: zusaetzliche Kategorien derselben Buchung (z. B. ein Einkauf im
+    // Laden, der Lebensmittel und Urlaub betrifft). Unbekanntes Zusatzfeld fuer
+    // das mobile Ledger v2 - dort wird es unveraendert mitgefuehrt.
+    if (own(t, 'categoryIds') && t.categoryIds != null) {
+      array(t.categoryIds, `${p}.categoryIds`);
+      if (t.categoryIds.length > 12) fail('ARRAY', `${p}.categoryIds`, 'at most 12 flags allowed');
+      const flags = new Set();
+      t.categoryIds.forEach((categoryId, index) => {
+        const q = `${p}.categoryIds[${index}]`;
+        id(categoryId, q);
+        if (flags.has(categoryId)) fail('DUPLICATE', q);
+        flags.add(categoryId);
+        const category = categories.get(categoryId);
+        if (category && !acceptsFlow(category, t.type)) fail('REFERENCE', q);
+      });
+    }
   });
   const transactionIds = new Set(l.transactions.map(x => x.id));
   l.transfers.forEach((t,i) => {
@@ -539,11 +555,12 @@ export function normalizeDesktopData(input) {
   // Zuordnungsregeln aus dem Import. Kategorie, Konto und Vertrag werden
   // bewusst NICHT auf Existenz geprueft: eine geloeschte Kategorie darf die
   // Regel nicht entwerten, sondern nur wirkungslos machen.
-  rows(d.importRules,'importRules','id',['id','pattern','target','categoryId','accountId','counterAccountId','recurringId','createdFrom'],(r,p) => {
+  rows(d.importRules,'importRules','id',['id','pattern','target','categoryId','categoryIds','accountId','counterAccountId','recurringId','createdFrom'],(r,p) => {
     id(r.id,`${p}.id`);
     trimmedText(200)(r.pattern,`${p}.pattern`);
     optional(r,'target',(v,q)=>enumValue(v,RULE_TARGETS,q),p,true);
     optional(r,'categoryId',(v,q)=>id(v,q),p,true);
+    optional(r,'categoryIds',(v,q)=>{ array(v,q); v.forEach((flag,index)=>id(flag,`${q}[${index}]`)); },p,true);
     optional(r,'accountId',(v,q)=>id(v,q),p,true);
     optional(r,'counterAccountId',(v,q)=>id(v,q),p,true);
     optional(r,'recurringId',(v,q)=>id(v,q),p,true);

@@ -239,6 +239,9 @@ export function suggestCategory(row, transactions = [], options = {}) {
     }
   }
   const counts = new Map();
+  // Die Flags werden je Kategorie mitgezaehlt: der Vorschlag traegt die Flag-
+  // Kombination, die bei derselben Beschreibung am haeufigsten war.
+  const flagCounts = new Map();
   for (const transaction of transactions) {
     if (!transaction || typeof transaction.id !== 'string') continue;
     if (directionOfTransaction(transaction) !== direction) continue;
@@ -246,13 +249,26 @@ export function suggestCategory(row, transactions = [], options = {}) {
     const candidates = [transactionText(transaction), merchants.get(transaction.id) ?? ''];
     if (!candidates.some(text => normalizeDescription(text) === key)) continue;
     counts.set(transaction.categoryId, (counts.get(transaction.categoryId) ?? 0) + 1);
+    const flags = Array.isArray(transaction.categoryIds) ? transaction.categoryIds.filter(Boolean) : [];
+    const flagKey = [...flags].sort().join('|');
+    const perCategory = flagCounts.get(transaction.categoryId) ?? new Map();
+    perCategory.set(flagKey, (perCategory.get(flagKey) ?? 0) + 1);
+    flagCounts.set(transaction.categoryId, perCategory);
   }
   if (counts.size === 0) return null;
   let best = null;
   for (const [categoryId, count] of counts) {
     if (!best || count > best.count) best = { categoryId, count };
   }
-  return best;
+  const perCategory = flagCounts.get(best.categoryId);
+  let bestFlags = null;
+  if (perCategory) {
+    for (const [flagKey, count] of perCategory) {
+      if (!bestFlags || count > bestFlags.count) bestFlags = { flagKey, count };
+    }
+  }
+  const categoryIds = bestFlags ? bestFlags.flagKey.split('|').filter(Boolean) : [];
+  return { categoryId: best.categoryId, count: best.count, categoryIds };
 }
 
 // Erzeugt eine Regel. Das Muster wird normalisiert gespeichert; die ID
@@ -273,6 +289,7 @@ export function createRule(options = {}) {
     rule.target = options.target;
   }
   if (options.categoryId) rule.categoryId = options.categoryId;
+  if (Array.isArray(options.categoryIds) && options.categoryIds.length) rule.categoryIds = [...options.categoryIds];
   if (options.accountId) rule.accountId = options.accountId;
   if (options.counterAccountId) rule.counterAccountId = options.counterAccountId;
   if (options.recurringId) rule.recurringId = options.recurringId;
@@ -311,6 +328,7 @@ export function applyRules(rows, options = {}) {
       class: mark.class,
       target: mark.target,
       categoryId: rule?.categoryId ?? suggestion?.categoryId ?? null,
+      categoryIds: rule?.categoryIds ?? suggestion?.categoryIds ?? [],
       accountId: rule?.accountId ?? accountId,
       counterAccountId: rule?.counterAccountId ?? mark.counterAccountId ?? null,
       recurringId: rule?.recurringId ?? null,

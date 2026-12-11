@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { mount } from '../ui/import-ui.mjs';
-import { NEW_CATEGORY } from '../ui/category-picker.mjs';
 import { parseCsv } from '../core/statements/csv.mjs';
 import { revolutAdapter } from '../core/statements/revolut.mjs';
 import { desktopSnapshot, IDS } from './integration/fixtures.mjs';
@@ -202,16 +201,17 @@ test('Nach dem Buchen bleibt die Datei geladen und ein zweiter Durchlauf bucht n
   accountSelect.fire('change');
   await tick();
   const rowOf = description => all(app.root, 'tr').find(row => text(row).includes(description));
-  const assign = async (description, categoryId) => {
+  const names = { 'Test Lebensmittel': IDS.food, 'Test Mobilität': IDS.mobility };
+  const assign = async (description, categoryName) => {
     const target = all(rowOf(description), 'select')[0];
     target.value = 'expense';
     target.fire('change');
     await tick();
-    const categorySelect = all(rowOf(description), 'select').find(control => all(control, 'option')
-      .some(option => option.textContent.includes('Bitte Kategorie wählen')));
-    assert.ok(categorySelect, `${description}: die Kategorie wird abgefragt`);
-    categorySelect.value = categoryId;
-    categorySelect.fire('change');
+    const label = all(rowOf(description), 'label').find(node => text(node).includes(categoryName));
+    const check = all(label, 'input').find(node => node.type === 'checkbox');
+    assert.ok(check, `${description}: die Kategorie wird abgefragt`);
+    check.checked = true;
+    check.fire('change');
     await tick();
   };
   const book = async target => {
@@ -225,17 +225,64 @@ test('Nach dem Buchen bleibt die Datei geladen und ein zweiter Durchlauf bucht n
     submit.fire('click');
     await waitFor(() => app.saves() >= target);
   };
-  await assign('Beispielkaffee', IDS.food);
+  await assign('Beispielkaffee', 'Test Lebensmittel');
   await book(1);
   const afterFirst = app.data().ledger.transactions.length;
   assert.ok(afterFirst >= 1, 'die zugeordnete Zeile wurde gebucht');
   assert.match(text(app.root), /Import gebucht: \d+ Buchungen/);
   assert.match(text(app.root), /Muster zuordnen/);
   assert.match(text(app.root), /Datei: kontoauszug\.csv/);
-  await assign('To Musterfirma GmbH', IDS.food);
+  await assign('To Musterfirma GmbH', 'Test Lebensmittel');
   await book(2);
   assert.equal(app.saves(), 2, `zweiter Durchlauf: ${text(app.root)}`);
   assert.equal(app.data().ledger.transactions.length, afterFirst + 1, 'nur die neue Zeile kam dazu');
+  app.cleanup();
+});
+
+test('Die Kategorieliste ist eine Checkbox-Liste: eine Buchung kann mehrere Flags bekommen', async () => {
+  const app = setup();
+  const file = all(app.root, 'input').find(node => node.type === 'file');
+  file.files = [{ name: 'kontoauszug.csv', size: csv.length, text: async () => csv }];
+  file.fire('change');
+  await tick();
+  const accountSelect = all(app.root, 'select')[0];
+  accountSelect.value = IDS.bank;
+  accountSelect.fire('change');
+  await tick();
+  const rowOf = description => all(app.root, 'tr').find(row => text(row).includes(description));
+  const checkFor = (name, root) => {
+    const label = all(root, 'label').find(node => text(node).includes(name));
+    return all(label, 'input').find(node => node.type === 'checkbox');
+  };
+  const target = all(rowOf('Beispielkaffee'), 'select')[0];
+  target.value = 'expense';
+  target.fire('change');
+  await tick();
+  const first = checkFor('Test Lebensmittel', rowOf('Beispielkaffee'));
+  assert.ok(first, 'jede Kategorie hat eine Checkbox');
+  first.checked = true;
+  first.fire('change');
+  await tick();
+  assert.match(text(rowOf('Beispielkaffee')), /Hauptkategorie/);
+  const second = checkFor('Test Mobilität', rowOf('Beispielkaffee'));
+  second.checked = true;
+  second.fire('change');
+  await tick();
+  const label = all(app.root, 'label').find(node => text(node).includes('Import bestätigen'));
+  const checkbox = all(label, 'input').find(node => node.type === 'checkbox');
+  checkbox.checked = true;
+  checkbox.fire('change');
+  const submit = all(app.root, 'button').find(node => node.textContent.includes('Import buchen'));
+  submit.fire('click');
+  await waitFor(() => app.saves() > 0);
+  const booked = app.data().ledger.transactions.find(row => (row.note ?? '').includes('Beispielkaffee'));
+  assert.ok(booked, 'die Zeile wurde gebucht');
+  assert.equal(booked.categoryId, IDS.food, 'die erste Auswahl ist die Hauptkategorie');
+  assert.deepEqual(booked.categoryIds, [IDS.mobility], 'die zweite Auswahl ist ein Flag');
+  const rule = app.data().importRules.find(entry => entry.pattern === 'beispielkaffee');
+  assert.ok(rule, 'die Regel merkt sich beide Auswahlen');
+  assert.equal(rule.categoryId, IDS.food);
+  assert.deepEqual(rule.categoryIds, [IDS.mobility]);
   app.cleanup();
 });
 
@@ -249,33 +296,29 @@ test('In der Musterliste laesst sich eine Kategorie on the fly anlegen', async (
   accountSelect.value = IDS.bank;
   accountSelect.fire('change');
   await tick();
-  const targetSelect = all(all(app.root, 'table')[1], 'tr')[1];
-  const target = all(targetSelect, 'select')[0];
+  const rowOf = description => all(app.root, 'tr').find(row => text(row).includes(description));
+  const target = all(rowOf('Beispielkaffee'), 'select')[0];
   target.value = 'expense';
   target.fire('change');
   await tick();
-  const rowOf = () => all(app.root, 'tr').find(node => all(node, 'select')
-    .some(control => all(control, 'option').some(option => option.textContent.includes('Neue Kategorie anlegen'))));
-  const row = rowOf();
-  assert.ok(row, 'die Musterliste bietet das Anlegen einer Kategorie an');
-  const categorySelect = all(row, 'select').find(control => all(control, 'option')
-    .some(option => option.textContent.includes('Neue Kategorie anlegen')));
-  categorySelect.value = NEW_CATEGORY;
-  categorySelect.fire('change');
+  const add = all(rowOf('Beispielkaffee'), 'button').find(node => node.textContent.includes('Neue Kategorie anlegen'));
+  assert.ok(add, 'die Musterliste bietet das Anlegen einer Kategorie an');
+  add.fire('click');
   await tick();
-  const nameInput = all(app.root, 'input').find(node => node.type === 'text');
+  const label = all(app.root, 'label').find(node => text(node).includes('neuen Kategorie'));
+  const nameInput = all(label, 'input').find(node => node.type === 'text');
   assert.ok(nameInput, 'das Anlegen fragt den Namen ab');
   nameInput.value = 'Test Neu';
   nameInput.fire('input');
-  const create = all(app.root, 'button').find(node => node.textContent.includes('Kategorie anlegen'));
+  const create = all(app.root, 'button').find(node => node.textContent === 'Kategorie anlegen');
   assert.ok(create, 'das Anlegen wird ausgefuehrt');
   create.fire('click');
   await waitFor(() => app.saves() > 0);
   const created = app.data().ledger.categories.find(entry => entry.name === 'Test Neu');
   assert.ok(created, 'die Kategorie wurde angelegt');
-  const after = rowOf();
-  const selected = all(after, 'select').find(control => all(control, 'option')
-    .some(option => option.textContent.includes('Neue Kategorie anlegen')));
-  assert.equal(selected.value, created.id, 'die neue Kategorie ist ausgewaehlt');
+  const newLabel = all(rowOf('Beispielkaffee'), 'label').find(node => text(node).includes('Test Neu'));
+  const check = all(newLabel, 'input').find(node => node.type === 'checkbox');
+  assert.ok(check, 'die neue Kategorie steht in der Liste');
+  assert.equal(check.checked, true, 'die neue Kategorie ist ausgewaehlt');
   app.cleanup();
 });
