@@ -111,6 +111,7 @@ final class ReceiptService {
         var out: [String: Any] = ["store": extraction.store, "currency": extraction.currency]
         if let date = extraction.date { out["date"] = date }
         if let total = extraction.totalCents { out["totalCents"] = total }
+        if let direction = extraction.direction { out["direction"] = direction }
         out["positions"] = extraction.positions.map { position -> [String: Any] in
             var row: [String: Any] = ["product": position.product, "amountCents": position.amountCents,
                                       "confidence": position.confidence]

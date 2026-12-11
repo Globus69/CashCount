@@ -663,4 +663,13 @@ rejects("Beleg mit Geheimfeld abgewiesen") {
     try store.save(receiptRoot([receipt]))
 }
 check(try store.load()?["receipts"] as? [[String: Any]] != nil, "abgewiesene Belege aendern den gespeicherten Root nicht")
+var incomeReceipt = validReceipt
+incomeReceipt["direction"] = "income"
+try store.save(receiptRoot([incomeReceipt]))
+check((try store.load()?["receipts"] as? [[String: Any]])?[0]["direction"] as? String == "income", "Beleg mit Buchungsart erhalten")
+rejects("Beleg mit ungueltiger Buchungsart abgewiesen", message: receiptStructural) {
+    var receipt = validReceipt
+    receipt["direction"] = "beides"
+    try store.save(receiptRoot([receipt]))
+}
 print("Alle nativen Headless-Tests bestanden")

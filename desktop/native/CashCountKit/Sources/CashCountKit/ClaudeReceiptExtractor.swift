@@ -45,6 +45,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
     Regeln:
     - Jede Position wird eine eigene Zeile: der Produktname auf Deutsch, der Betrag in Cent, die Menge, wenn sie auf dem Beleg steht.
     - Fremdsprachige Produktnamen uebersetzt du ins Deutsche. Den Originaltext behaltst du in "originalName" und die Sprachkennung in "language" (etwa "sq" fuer Albanisch, "en" fuer Englisch).
+    - Du erkennst die Art der Rechnung: eine Rechnung, die der Kunde dem Laden schuldet, ist eine Eingangsrechnung ("direction": "expense"); eine Rechnung, die das Geschaeft dem Kunden ausstellt, ist eine Ausgangsrechnung ("direction": "income").
     - Ist ein Produktname nur schwer lesbar, nimmst du die lesbare Variante und senkst die "confidence".
     - Nicht lesbare Angaben (Datum, Summe) lässt du weg, statt sie zu raten.
     - Antworte ausschliesslich mit JSON in der vorgegebenen Form.
@@ -58,6 +59,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
             "date": ["type": "string"],
             "totalCents": ["type": "integer"],
             "currency": ["type": "string"],
+            "direction": ["type": "string", "enum": ["expense", "income"]],
             "positions": [
                 "type": "array",
                 "items": [
@@ -95,6 +97,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         var date: String?
         var totalCents: Int?
         var currency: String?
+        var direction: String?
         var positions: [RawPosition]
     }
 
@@ -225,10 +228,13 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         guard !positions.isEmpty else {
             throw ReceiptExtractionError.invalidResponse("auf dem Beleg wurde keine Position gelesen")
         }
+        // Die Buchungsart wird nur uebernommen, wenn sie eine der beiden erlaubten ist.
+        let direction: String? = raw.direction == "income" ? "income" : (raw.direction == "expense" ? "expense" : nil)
         return ReceiptExtraction(store: raw.store.trimmingCharacters(in: .whitespacesAndNewlines),
                                  date: raw.date,
                                  totalCents: raw.totalCents,
                                  currency: raw.currency ?? "EUR",
+                                 direction: direction,
                                  positions: positions)
     }
 }

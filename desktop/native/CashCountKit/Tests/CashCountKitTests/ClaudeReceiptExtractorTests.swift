@@ -153,4 +153,24 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
             XCTFail("unerwarteter Fehler: \(error)")
         }
     }
+
+    func testErkenntDieBuchungsart() async throws {
+        let inner = #"{"store":"Kunden GmbH","totalCents":5000,"currency":"EUR","direction":"income","positions":[{"product":"Beratung","amountCents":5000}]}"#
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.direction, "income")
+    }
+
+    func testUnbekannteBuchungsartWirdVerworfen() async throws {
+        let inner = #"{"store":"Lidl","totalCents":129,"direction":"beides","positions":[{"product":"Milch","amountCents":129}]}"#
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertNil(result.direction)
+    }
 }

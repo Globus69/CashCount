@@ -168,7 +168,7 @@ enum NativeJSON {
                   cal.component(.day, from: date) == parts[2] else { throw bad(field) }
         }
         guard let rows = rawReceipts as? [Any] else { throw bad("kein Array") }
-        let allowed: Set<String> = ["id", "date", "store", "currency", "totalCents", "source",
+        let allowed: Set<String> = ["id", "date", "store", "currency", "totalCents", "source", "direction",
                                     "photoFileName", "fingerprint", "bookedAt", "accountId", "positions"]
         let positionAllowed: Set<String> = ["id", "product", "originalName", "language", "qty",
                                             "unitPriceCents", "amountCents", "categoryId", "categoryIds",
@@ -188,6 +188,9 @@ enum NativeJSON {
             try centsValue(receipt["totalCents"], positive: false, "totalCents")
             guard let source = receipt["source"] as? String, ["camera", "file", "manual"].contains(source) else {
                 throw bad("source")
+            }
+            try optional(receipt, "direction") { value in
+                guard let text = value as? String, ["expense", "income"].contains(text) else { throw bad("direction") }
             }
             try optional(receipt, "photoFileName") { _ = try trimmed($0, max: 200, "photoFileName") }
             try optional(receipt, "fingerprint") { _ = try trimmed($0, max: 64, "fingerprint") }
