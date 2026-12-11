@@ -72,9 +72,15 @@
     const d = new Date(iso + 'T00:00:00');
     if (rule.interval === 'daily') return true;
     if (rule.interval === 'weekly') return d.getDay() === rule.anchorDay;
-    if (rule.interval === 'monthly') {
+    if (rule.interval === 'monthly' || rule.interval === 'quarterly' || rule.interval === 'halfyearly') {
       const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-      return d.getDate() === Math.min(rule.anchorDay || 1, dim);
+      const anchor = rule.anchorDay || 1;
+      if (d.getDate() !== Math.min(anchor, dim)) return false;
+      // Der Anker faellt in jedem step-Monat ab dem Startmonat.
+      const step = rule.interval === 'monthly' ? 1 : rule.interval === 'quarterly' ? 3 : 6;
+      const startMonth = Number(String(rule.startDate || '').slice(5, 7));
+      if (!startMonth) return false;
+      return ((d.getMonth() + 1 - startMonth + 12) % 12) % step === 0;
     }
     return false;
   }
@@ -124,7 +130,9 @@
       bal += t.type === 'income' ? t.amountCents : -t.amountCents;
     }
     for (const tr of state.transfers) {
-      if (tr.toAccountId === accId) bal += tr.amountCents;
+      // Bei einer Mehrwaehrungs-Umbuchung traegt das Zielkonto den
+      // umgerechneten Betrag (gleiche Regel wie im Mac-Kern).
+      if (tr.toAccountId === accId) bal += tr.toAmountCents ?? tr.amountCents;
       if (tr.fromAccountId === accId) bal -= tr.amountCents;
     }
     return bal;

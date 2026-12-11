@@ -31,3 +31,17 @@ test('the mobile backup keeps unknown contract fields and honours autoBook',()=>
   const app=readFileSync(resolve(root,'js/app.js'),'utf8');
   assert.match(app,/if \(r\.autoBook === false\) continue;/,'the iPhone does not materialize contracts from the import');
 });
+
+test('the iPhone counts the converted amount of a multi-currency transfer',()=>{
+  const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../src');
+  const app=readFileSync(resolve(root,'js/app.js'),'utf8');
+  assert.match(app,/tr\.toAmountCents \?\? tr\.amountCents/,'the target account counts the converted amount');
+});
+
+test('the iPhone materialises quarterly and half-yearly rules',()=>{
+  const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../src');
+  const app=readFileSync(resolve(root,'js/app.js'),'utf8');
+  assert.match(app,/rule\.interval === 'quarterly'/);
+  assert.match(app,/rule\.interval === 'halfyearly'/);
+  assert.match(app,/\(\(d\.getMonth\(\) \+ 1 - startMonth \+ 12\) % 12\) % step === 0/);
+});
