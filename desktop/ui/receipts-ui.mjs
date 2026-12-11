@@ -10,6 +10,7 @@ import {
   receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
 } from '../core/receipts.mjs';
 import { categoryFlags } from './category-flags.mjs';
+import { onNativeEvent } from './native-events.mjs';
 
 const el = (tag, text, cls) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node; };
 const button = (text, action, cls) => { const node = el('button', text, cls); node.type = 'button'; node.addEventListener('click', action); return node; };
@@ -46,6 +47,14 @@ export function mount(container, ctx) {
   let draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
   let review = null;
   let undoArmed = '';
+  let keyState = null;
+
+  const offReceipt = onNativeEvent('receipt', payload => applyExtraction(payload, 'camera'));
+  const offReceiptError = onNativeEvent('receiptError', detail => {
+    error = detail?.message ?? 'Die Belegauswertung ist fehlgeschlagen.';
+    ctx.notify(error, 'error');
+    if (alive) render();
+  });
 
   const setDraft = next => { draft = { ...draft, ...next }; };
   const setPosition = (id, patch) => {
@@ -375,6 +384,17 @@ export function mount(container, ctx) {
     const positions = el('div', undefined, 'stack');
     for (const [index, position] of draft.positions.entries()) positions.append(renderPositionRow(data, position, index));
     create.append(positions);
+    const imageActions = el('div', undefined, 'row');
+    const pick = button('Belegbild wählen …', () => pickImage(), 'primary');
+    pick.disabled = busy;
+    const keyButton = button('Claude API-Key', () => setKey());
+    keyButton.disabled = busy;
+    imageActions.append(pick, keyButton);
+    create.append(imageActions);
+    create.append(el('p', keyState?.hasKey
+      ? 'API-Key hinterlegt. Belege werden beim Klicken auf „Belegbild wählen" ausgewertet.'
+      : 'Für die Auswertung der Belege wird ein Claude API-Key benötigt (Keychain, nur auf diesem Gerät).',
+      'muted'));
     const actions = el('div', undefined, 'row');
     const add = button('+ Position hinzufuegen', () => {
       draft = { ...draft, positions: [...draft.positions, newPosition(data)] };
@@ -386,6 +406,82 @@ export function mount(container, ctx) {
     actions.append(add, reviewButton);
     create.append(actions);
     root.append(create);
+  }
+
+  /// Das Ergebnis der nativen Auswertung fuellt den Belegentwurf: Laden, Summe
+  /// und jede Position mit ihrer Kategorie (Vorschlag aus der Auswertung oder
+  /// aus frueheren Buchungen).
+  function applyExtraction(payload, source) {
+    const data = ctx.getData();
+    const categories = leafCategories(data);
+    const byName = new Map(categories.map(row => [row.name.trim().toLowerCase(), row.id]));
+    const positions = (payload?.positions ?? []).map(row => {
+      const hint = typeof row.categoryHint === 'string' ? row.categoryHint.trim().toLowerCase() : '';
+      const learned = suggestReceiptCategory(data, row.product);
+      const categoryId = byName.get(hint) ?? learned?.categoryId ?? categories[0]?.id ?? '';
+      const flags = (learned?.categoryIds ?? []).filter(flag => flag !== categoryId);
+      return {
+        id: uuid(),
+        product: String(row.product ?? '').trim(),
+        originalName: String(row.originalName ?? '').trim(),
+        amount: (Number(row.amountCents ?? 0) / 100).toFixed(2).replace('.', ','),
+        qty: row.quantity === undefined ? '' : String(row.quantity),
+        categoryIds: categoryId ? [categoryId, ...flags] : [],
+      };
+    });
+    if (!positions.length) {
+      ctx.notify('Auf dem Beleg wurde keine Position gelesen.', 'error');
+      return;
+    }
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.date ?? '')) ? payload.date : ctx.today();
+    setDraft({
+      date,
+      store: String(payload.store ?? '').trim(),
+      total: payload.totalCents === undefined ? '' : (Number(payload.totalCents) / 100).toFixed(2).replace('.', ','),
+      source: source === 'file' ? 'file' : 'camera',
+      positions,
+    });
+    ctx.notify('Beleg gelesen: ' + positions.length + ' Positionen. Bitte pruefen und buchen.', 'success');
+    render();
+  }
+
+  /// Bild aus dem Dateidialog der Mac-App holen und auswerten lassen.
+  async function pickImage() {
+    if (busy) return;
+    error = '';
+    try {
+      const payload = await ctx.nativeRequest('receipt.pickImage', null);
+      if (payload) applyExtraction(payload, 'file');
+    } catch (cause) {
+      if (cause?.code === 'USER_CANCELLED') return;
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+      if (alive) render();
+    }
+  }
+
+  /// Den API-Key im nativen Fenster hinterlegen (die Keychain der Mac-App).
+  async function setKey() {
+    if (busy) return;
+    try {
+      await ctx.nativeRequest('receipt.setKey', null);
+      keyState = { hasKey: true };
+      ctx.notify('API-Key in der Keychain gespeichert.', 'success');
+    } catch (cause) {
+      if (cause?.code === 'USER_CANCELLED') return;
+      ctx.notify(cause.message || String(cause), 'error');
+      return;
+    }
+    if (alive) render();
+  }
+
+  async function loadKeyState() {
+    try {
+      keyState = await ctx.nativeRequest('receipt.keyStatus', null);
+    } catch {
+      keyState = null;
+    }
+    if (alive) render();
   }
 
   function render() {
@@ -436,5 +532,6 @@ export function mount(container, ctx) {
 
   const unsubscribe = ctx.subscribe(render);
   render();
-  return () => { alive = false; unsubscribe?.(); container.replaceChildren(); };
+  loadKeyState();
+  return () => { alive = false; unsubscribe?.(); offReceipt?.(); offReceiptError?.(); container.replaceChildren(); };
 }
