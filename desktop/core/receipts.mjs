@@ -1,0 +1,358 @@
+// Belege: Erfassung, Pruefung, Buchung, Rueckgang und Auswertung.
+//
+// Grundsaetze:
+// - Eine Belegposition wird eine eigene Buchung (Produkt, Kategorie, Laden).
+// - Nichts wird ohne Pruefbildschirm gebucht: der Aufrufer legt die Buchung an,
+//   der Core prueft sie (Konto, Kategorie, Kalibrierung, Duplikat).
+// - Die Kategorie einer Position und die Buchung einer Position sind Provenienz:
+//   sie werden nicht auf Existenz geprueft, damit ein spaeter geloeschter
+//   Bestand den Beleg nicht entwirft (Muster importRules).
+// - Geldbetrage sind stets sichere ganze Centbetrage.
+
+import { addCents, isCalendarDay, normalizeDesktopData, RECEIPT_SOURCES } from './model.mjs';
+import { sha256Hex } from './hash.mjs';
+
+const MAX_STORE = 120;
+const MAX_PRODUCT = 120;
+const MAX_ORIGINAL = 200;
+const MAX_PHOTO_NAME = 200;
+
+const fail = message => { throw new Error(message); };
+
+const newId = () => {
+  const source = globalThis.crypto;
+  if (source && typeof source.randomUUID === 'function') return source.randomUUID();
+  return 'receipt-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+};
+
+const trimmed = (value, max) => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text || text.length > max) return '';
+  return text;
+};
+
+const checkCents = (value, label, positive = false) => {
+  if (!Number.isSafeInteger(value)) fail(label + ' muss ein ganzer Centbetrag sein.');
+  if (positive && value <= 0) fail(label + ' muss groesser als null sein.');
+  if (!positive && value < 0) fail(label + ' darf nicht negativ sein.');
+  return value;
+};
+
+/** Alle Belege des Bestands, der neueste zuerst. */
+export function receiptList(data) {
+  const receipts = Array.isArray(data?.receipts) ? data.receipts : [];
+  return [...receipts].sort((a, b) => String(b.date).localeCompare(String(a.date))
+    || String(a.store).localeCompare(String(b.store), 'de'));
+}
+
+export function findReceipt(data, receiptId) {
+  return (data?.receipts ?? []).find(row => row.id === receiptId) ?? null;
+}
+
+/**
+ * Die Summenpruefung des Belegs: die Summe der Positionen gegen die Belegsumme.
+ * Eine Abweichung ist kein Fehler (Rundung, Rabatt, Gutschrift) - sie wird
+ * dem Nutzer im Pruefbildschirm gezeigt.
+ */
+export function receiptCheck(receipt) {
+  const positions = Array.isArray(receipt?.positions) ? receipt.positions : [];
+  const positionsCents = positions.reduce((sum, position) => addCents(sum, Number(position?.amountCents) || 0), 0);
+  const totalCents = Number(receipt?.totalCents) || 0;
+  const differenceCents = positionsCents - totalCents;
+  return { positionsCents, totalCents, differenceCents, balanced: differenceCents === 0 };
+}
+
+/** Die Positionen eines Belegs, deren Buchung noch im Bestand liegt. */
+export function receiptBookings(data, receipt) {
+  const existing = new Set((data?.ledger?.transactions ?? []).map(row => row.id));
+  return (receipt?.positions ?? []).filter(position => position.transactionId && existing.has(position.transactionId));
+}
+
+export function isReceiptBooked(data, receipt) {
+  return receiptBookings(data, receipt).length > 0;
+}
+
+const normalizePosition = (position, index) => {
+  const where = 'Position ' + (index + 1);
+  if (!position || typeof position !== 'object' || Array.isArray(position)) fail(where + ' ist unvollstaendig.');
+  const product = trimmed(position.product, MAX_PRODUCT);
+  if (!product) fail(where + ' braucht einen Produktnamen.');
+  const amountCents = checkCents(position.amountCents, where + ': Betrag', true);
+  const out = { id: typeof position.id === 'string' && position.id.trim() ? position.id.trim() : newId(), product, amountCents };
+  const originalName = trimmed(position.originalName, MAX_ORIGINAL);
+  if (originalName) out.originalName = originalName;
+  if (typeof position.language === 'string' && /^[a-z]{2,5}$/.test(position.language.trim())) out.language = position.language.trim();
+  if (position.qty !== undefined && position.qty !== null) {
+    const qty = Number(position.qty);
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 10000 || Math.abs(qty * 1000 - Math.round(qty * 1000)) > 1e-6)
+      fail(where + ': Menge muss eine positive Zahl mit hoechstens drei Nachkommastellen sein.');
+    out.qty = qty;
+  }
+  if (position.unitPriceCents !== undefined && position.unitPriceCents !== null)
+    out.unitPriceCents = checkCents(position.unitPriceCents, where + ': Einzelpreis');
+  if (typeof position.categoryId === 'string' && position.categoryId.trim()) out.categoryId = position.categoryId.trim();
+  if (Array.isArray(position.categoryIds) && position.categoryIds.length) out.categoryIds = [...new Set(position.categoryIds.filter(Boolean))];
+  if (position.confidence !== undefined && position.confidence !== null) {
+    const confidence = Number(position.confidence);
+    if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) fail(where + ': Konfidenz muss zwischen 0 und 1 liegen.');
+    out.confidence = confidence;
+  }
+  return out;
+};
+
+/**
+ * Legt einen Beleg mit seinen Positionen an. Die Positionen werden nicht
+ * gebucht - das Buchen ist ein eigener, bestaetigter Schritt.
+ */
+export function createReceipt(data, input) {
+  const root = normalizeDesktopData(data);
+  const date = input?.date;
+  if (!isCalendarDay(date)) fail('Bitte ein gueltiges Belegdatum waehlen.');
+  const store = trimmed(input?.store, MAX_STORE);
+  if (!store) fail('Bitte den Laden des Belegs angeben.');
+  const totalCents = checkCents(input?.totalCents, 'Die Belegsumme');
+  const source = RECEIPT_SOURCES.includes(input?.source) ? input.source : 'manual';
+  const positions = Array.isArray(input?.positions) ? input.positions : [];
+  if (!positions.length) fail('Ein Beleg braucht mindestens eine Position.');
+  if (positions.length > 200) fail('Ein Beleg darf hoechstens 200 Positionen haben.');
+  const receipt = {
+    id: typeof input?.id === 'string' && input.id.trim() ? input.id.trim() : newId(),
+    date, store, currency: 'EUR', totalCents, source,
+    positions: positions.map((position, index) => normalizePosition(position, index)),
+  };
+  const photoFileName = trimmed(input?.photoFileName, MAX_PHOTO_NAME);
+  if (photoFileName) receipt.photoFileName = photoFileName;
+  root.receipts.push(receipt);
+  return normalizeDesktopData(root);
+}
+
+/** Aendert die Kopfdaten und die Positionen eines Belegs. Gebuchte Belege bleiben unveraendert. */
+export function updateReceipt(data, receiptId, patch) {
+  const root = normalizeDesktopData(data);
+  const receipt = root.receipts.find(row => row.id === receiptId);
+  if (!receipt) fail('Dieser Beleg existiert nicht.');
+  if (isReceiptBooked(root, receipt)) fail('Ein gebuchter Beleg laesst sich nicht mehr aendern.');
+  if (patch?.date !== undefined) {
+    if (!isCalendarDay(patch.date)) fail('Bitte ein gueltiges Belegdatum waehlen.');
+    receipt.date = patch.date;
+  }
+  if (patch?.store !== undefined) {
+    const store = trimmed(patch.store, MAX_STORE);
+    if (!store) fail('Bitte den Laden des Belegs angeben.');
+    receipt.store = store;
+  }
+  if (patch?.totalCents !== undefined) receipt.totalCents = checkCents(patch.totalCents, 'Die Belegsumme');
+  if (patch?.source !== undefined && RECEIPT_SOURCES.includes(patch.source)) receipt.source = patch.source;
+  if (patch?.positions !== undefined) {
+    const positions = Array.isArray(patch.positions) ? patch.positions : [];
+    if (!positions.length) fail('Ein Beleg braucht mindestens eine Position.');
+    receipt.positions = positions.map((position, index) => normalizePosition(position, index));
+  }
+  return normalizeDesktopData(root);
+}
+
+/** Entfernt einen Beleg. Gebuchte Belege bleiben bestehen, damit keine Buchung verschwindet. */
+export function removeReceipt(data, receiptId) {
+  const root = normalizeDesktopData(data);
+  const receipt = root.receipts.find(row => row.id === receiptId);
+  if (!receipt) fail('Dieser Beleg existiert nicht.');
+  if (isReceiptBooked(root, receipt)) fail('Der Beleg ist gebucht. Bitte zuerst die Buchung zuruecknehmen.');
+  root.receipts = root.receipts.filter(row => row.id !== receiptId);
+  return normalizeDesktopData(root);
+}
+
+/**
+ * Der Fingerabdruck eines Belegs: Tag, Laden, Summe und die Betraege der
+ * Positionen. Zwei Belege mit demselben Fingerabdruck sind derselbe Einkauf.
+ */
+export async function receiptFingerprint(receipt) {
+  const amounts = (receipt?.positions ?? [])
+    .map(position => String(position?.amountCents ?? ''))
+    .sort()
+    .join(',');
+  const parts = [
+    String(receipt?.date ?? ''),
+    String(receipt?.store ?? '').trim().toLowerCase(),
+    String(receipt?.totalCents ?? ''),
+    amounts,
+  ];
+  return sha256Hex('receipt|' + parts.join('|'));
+}
+
+/**
+ * Bucht einen Beleg: jede Position wird eine eigene Ausgabe mit Produkt,
+ * Kategorie und Laden. Die Buchungen tragen die Belegprovenienz, damit sie
+ * spaeter als Ganzes zurueckgenommen werden koennen.
+ */
+export async function bookReceipt(data, receiptId, options = {}) {
+  const { accountId, idFactory = newId, bookedAt = null } = options;
+  const root = normalizeDesktopData(data);
+  const receipt = root.receipts.find(row => row.id === receiptId);
+  if (!receipt) fail('Dieser Beleg existiert nicht.');
+  if (isReceiptBooked(root, receipt)) fail('Dieser Beleg ist bereits gebucht.');
+  const account = root.ledger.accounts.find(row => row.id === accountId && !row.archived);
+  if (!account) fail('Bitte ein aktives Konto waehlen.');
+  const calibration = (root.budget.calibrations ?? []).find(row => row.accountId === accountId);
+  if (calibration && receipt.date < calibration.date)
+    fail('Die Aufzeichnungen fuer ' + account.name + ' beginnen am ' + calibration.date + '. Bitte das Datum pruefen.');
+
+  for (const position of receipt.positions) {
+    const category = root.ledger.categories.find(row => row.id === position.categoryId);
+    if (!category) fail('Fuer die Position "' + position.product + '" fehlt die Kategorie. Bitte im Pruefbildschirm zuweisen.');
+    if (category.archived) fail('Die Kategorie "' + category.name + '" der Position "' + position.product + '" ist archiviert.');
+    if (category.type !== 'expense' && category.type !== 'both')
+      fail('Die Kategorie "' + category.name + '" der Position "' + position.product + '" passt nicht zu einer Ausgabe.');
+    const hasChildren = root.ledger.categories.some(row => row.parentId === category.id);
+    if (hasChildren) fail('Fuer die Position "' + position.product + '" bitte eine Blatt-Kategorie waehlen.');
+  }
+
+  // Dublettenschutz: derselbe Einkauf darf nicht zweimal gebucht werden.
+  const fingerprint = await receiptFingerprint(receipt);
+  for (const other of root.receipts) {
+    if (other.id === receipt.id) continue;
+    if (other.fingerprint === fingerprint && isReceiptBooked(root, other))
+      fail('Dieser Beleg ist bereits gebucht: gleicher Laden, gleicher Tag und gleiche Summe.');
+  }
+
+  const bookings = receipt.positions.map(position => {
+    const record = {
+      id: idFactory(), date: receipt.date, type: 'expense',
+      amountCents: position.amountCents, accountId, categoryId: position.categoryId,
+      recurringId: null, note: position.product,
+      receiptId: receipt.id, product: position.product, store: receipt.store,
+    };
+    if (position.originalName) record.originalName = position.originalName;
+    if (position.language) record.language = position.language;
+    const flags = (position.categoryIds ?? []).filter(flag => flag && flag !== position.categoryId);
+    if (flags.length) record.categoryIds = [...new Set(flags)];
+    return { positionId: position.id, record };
+  });
+
+  root.ledger.transactions.push(...bookings.map(entry => entry.record));
+  receipt.positions = receipt.positions.map(position => {
+    const entry = bookings.find(item => item.positionId === position.id);
+    return entry ? { ...position, transactionId: entry.record.id } : position;
+  });
+  receipt.fingerprint = fingerprint;
+  receipt.accountId = accountId;
+  receipt.bookedAt = bookedAt ?? new Date().toISOString();
+
+  return { data: normalizeDesktopData(root), bookings: bookings.map(entry => entry.record) };
+}
+
+/**
+ * Nimmt die Buchung eines Belegs als Ganzes zurueck. Die Buchungen und ihre
+ * Zuordnungen verschwinden, der Beleg selbst bleibt (unverbucht) bestehen.
+ */
+export function undoReceiptBooking(data, receiptId) {
+  const root = normalizeDesktopData(data);
+  const receipt = root.receipts.find(row => row.id === receiptId);
+  if (!receipt) fail('Dieser Beleg existiert nicht.');
+  const transactions = root.ledger.transactions.filter(row => row.receiptId === receiptId);
+  if (!transactions.length) fail('Zu diesem Beleg gibt es keine Buchungen zurueckzunehmen.');
+  const ids = new Set(transactions.map(row => row.id));
+  const refunds = root.refunds.filter(refund => ids.has(refund.expenseTransactionId) || ids.has(refund.refundTransactionId));
+  if (refunds.length) {
+    const error = new Error(refunds.length + ' Erstattung' + (refunds.length === 1 ? '' : 'en')
+      + ' verweist auf eine Buchung dieses Belegs. Bitte die Erstattung zuerst aufloesen.');
+    error.code = 'RECEIPT_REFUNDED';
+    error.refunds = refunds.map(refund => refund.id);
+    throw error;
+  }
+  root.ledger.transactions = root.ledger.transactions.filter(row => row.receiptId !== receiptId);
+  root.annotations = (root.annotations ?? []).filter(annotation => !ids.has(annotation.transactionId));
+  root.plans.links = root.plans.links.filter(link => !(link.transactionId && ids.has(link.transactionId)));
+  receipt.positions = receipt.positions.map(position => {
+    const copy = { ...position };
+    delete copy.transactionId;
+    return copy;
+  });
+  delete receipt.bookedAt;
+  return { data: normalizeDesktopData(root), removed: transactions.length };
+}
+
+/**
+ * Lernt die Zuordnung: aus frueheren Buchungen mit gleichem Produkt wird die
+ * haeufigste Kategorie vorgeschlagen. Der Vorschlag wird nie gespeichert.
+ */
+export function suggestReceiptCategory(data, product) {
+  const key = String(product ?? '').trim().toLowerCase();
+  if (!key) return null;
+  const matches = (data?.ledger?.transactions ?? []).filter(row => (
+    row.type === 'expense'
+    && typeof row.product === 'string'
+    && row.product.trim().toLowerCase() === key
+  ));
+  if (!matches.length) return null;
+  const counts = new Map();
+  for (const row of matches) {
+    const entry = counts.get(row.categoryId) ?? { categoryId: row.categoryId, count: 0, categoryIds: [] };
+    entry.count += 1;
+    if (Array.isArray(row.categoryIds) && row.categoryIds.length) entry.categoryIds = [...row.categoryIds];
+    counts.set(row.categoryId, entry);
+  }
+  const best = [...counts.values()].sort((a, b) => b.count - a.count)[0];
+  return { categoryId: best.categoryId, count: best.count, categoryIds: best.categoryIds };
+}
+
+/** Die Monate, in denen Belege liegen. */
+export function receiptMonths(data) {
+  const months = new Set((data?.receipts ?? []).map(receipt => String(receipt.date).slice(0, 7)).filter(Boolean));
+  return [...months].sort((a, b) => b.localeCompare(a));
+}
+
+/**
+ * Die Auswertung der Belege als reine Funktion: Kosten je Beleg, je Produkt
+ * und je Kategorie. Ohne Monat werden alle Belege ausgewertet.
+ */
+export function summarizeReceipts(data, options = {}) {
+  const { month = null } = options;
+  const transactions = data?.ledger?.transactions ?? [];
+  const receipts = (data?.receipts ?? [])
+    .filter(receipt => !month || String(receipt.date).slice(0, 7) === month)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const categories = new Map((data?.ledger?.categories ?? []).map(row => [row.id, row.name]));
+
+  const perReceipt = receipts.map(receipt => {
+    const bookings = transactions.filter(row => row.receiptId === receipt.id);
+    const bookedCents = bookings.reduce((sum, row) => addCents(sum, row.amountCents), 0);
+    const check = receiptCheck(receipt);
+    return {
+      id: receipt.id, date: receipt.date, store: receipt.store, source: receipt.source,
+      totalCents: receipt.totalCents, bookedCents, positions: receipt.positions.length,
+      bookings: bookings.length, booked: bookings.length > 0,
+      balanced: check.balanced, differenceCents: check.differenceCents,
+    };
+  });
+
+  const booked = transactions.filter(row => row.receiptId && (!month || String(row.date).slice(0, 7) === month));
+  const productMap = new Map();
+  const categoryMap = new Map();
+  for (const row of booked) {
+    const product = typeof row.product === 'string' && row.product.trim() ? row.product.trim() : 'Ohne Produkt';
+    const productEntry = productMap.get(product) ?? { product, amountCents: 0, count: 0 };
+    productEntry.amountCents = addCents(productEntry.amountCents, row.amountCents);
+    productEntry.count += 1;
+    productMap.set(product, productEntry);
+
+    const categoryId = row.categoryId;
+    const categoryEntry = categoryMap.get(categoryId) ?? { categoryId, name: categories.get(categoryId) ?? categoryId, amountCents: 0, count: 0 };
+    categoryEntry.amountCents = addCents(categoryEntry.amountCents, row.amountCents);
+    categoryEntry.count += 1;
+    categoryMap.set(categoryId, categoryEntry);
+  }
+
+  const byAmount = (a, b) => b.amountCents - a.amountCents || a.name.localeCompare(b.name, 'de');
+  return {
+    month,
+    receipts: perReceipt,
+    products: [...productMap.values()].sort((a, b) => byAmount({ ...a, name: a.product }, { ...b, name: b.product })),
+    categories: [...categoryMap.values()].sort(byAmount),
+    totals: {
+      receipts: receipts.length,
+      booked: perReceipt.filter(receipt => receipt.booked).length,
+      bookings: booked.length,
+      amountCents: booked.reduce((sum, row) => addCents(sum, row.amountCents), 0),
+    },
+  };
+}
