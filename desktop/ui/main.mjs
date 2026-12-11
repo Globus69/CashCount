@@ -3,6 +3,7 @@ import { createSyncClient, fingerprint, budgetPart, LEDGER_FILE, BUDGET_FILE } f
 import { localSyncHashes, sameSyncHashes, pendingSyncState, SYNC_PENDING, SYNC_SYNCED, SYNC_UNKNOWN } from '../core/sync-pending.mjs';
 import { reconcileAdditionalAccounts } from '../core/accounts.mjs';
 import { hasNativeBridge, nativeRequest } from './native-bridge.mjs';
+import { bindNativeEvents } from './native-events.mjs';
 
 if (typeof globalThis.structuredClone !== 'function') {
   globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));
@@ -109,6 +110,7 @@ export function createAppStore(request = nativeRequest, onListenerError = () => 
 }
 
 export function mountApp(root = document) {
+  bindNativeEvents(root);
   const navigation = root.getElementById('navigation');
   const view = root.getElementById('view');
   const title = root.getElementById('page-title');

@@ -78,6 +78,8 @@ xcrun swiftc -swift-version 5 -O -module-cache-path "$build_root/ModuleCache" \
   "$desktop_root/native/LocalHTTPServer.swift" \
   "$desktop_root/native/GitHubTransport.swift" \
   "$desktop_root/native/Host.swift" \
+  "$desktop_root/native/Receipts.swift" \
+  "$desktop_root/native/CashCountKit/Sources/CashCountKit/"*.swift \
   "$desktop_root/native/main.swift" \
   -o "$app/Contents/MacOS/CashCountBudget"
 

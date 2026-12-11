@@ -46,6 +46,12 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                   }
                 })
               });
+              Object.defineProperty(window, 'cashCountNativeEvents', {
+                configurable: false, enumerable: false,
+                value: Object.freeze({
+                  emit(name, detail) { window.dispatchEvent(new CustomEvent('cashcount:' + name, { detail })); }
+                })
+              });
             })();
             """
             controller.addUserScript(WKUserScript(source: boot, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -53,9 +59,11 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             configuration.userContentController = controller
             configuration.websiteDataStore = .nonPersistent()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-            let webView = WKWebView(frame: .zero, configuration: configuration)
+            let webView = ReceiptWebView(frame: .zero, configuration: configuration)
             webView.navigationDelegate = self
             webView.uiDelegate = self
+            webView.onImageDrop = { [weak self] url in self?.handleDroppedImage(url) }
+            webView.onPasteboardImage = { [weak self] data in self?.handlePasteboardImage(data) }
             self.webView = webView
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -65,6 +73,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             window.contentView = webView
             window.delegate = self
             self.window = window
+            buildMenu()
             window.makeKeyAndOrderFront(nil)
             webView.load(URLRequest(url: entry, cachePolicy: .reloadIgnoringLocalCacheData))
             NSApp.activate(ignoringOtherApps: true)
@@ -155,6 +164,31 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 presentExportBackupPanel(callId: call.id, data: data)
                 return
             }
+            if call.operation == "receipt.setKey" {
+                presentReceiptKeyPrompt(callId: call.id)
+                return
+            }
+            if call.operation == "receipt.pickImage" {
+                presentReceiptImagePanel(callId: call.id)
+                return
+            }
+            if call.operation == "receipt.extract" {
+                let payload = call.payload as! [String: Any]
+                let imageRef = payload["imageRef"] as! String
+                Task { [weak self] in
+                    do {
+                        let extraction = try await ReceiptService.shared.extract(named: imageRef)
+                        DispatchQueue.main.async { self?.settle(call.id, result: extraction, error: nil) }
+                    } catch let error as ReceiptExtractionError {
+                        let failure = NativeError.receipt(error.localizedDescription + " (" + error.queueReason + ")")
+                        DispatchQueue.main.async { self?.settle(call.id, result: nil, error: failure) }
+                    } catch {
+                        let failure = NativeError.receipt("Die Belegauswertung ist fehlgeschlagen.")
+                        DispatchQueue.main.async { self?.settle(call.id, result: nil, error: failure) }
+                    }
+                }
+                return
+            }
             if call.operation == "github" {
                 let payload = call.payload as! [String: Any]
                 github.perform(action: payload["action"] as! String, payload: payload) { [weak self] outcome in
@@ -228,6 +262,8 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
             try store.discardSyncJournal(repo: configuredRepo)
             return ["saved": true]
+        case "receipt.keyStatus": return ["hasKey": ReceiptService.shared.hasAPIKey()]
+        case "receipt.queue": return ReceiptService.shared.queueState()
         case "exportBackup": throw NativeError.unavailable
         case "github": throw NativeError.unavailable
         default: throw NativeError.invalid("Unbekannte Operation")
@@ -307,6 +343,210 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             settle(callId, result: nil, error: error)
         } catch {
             settle(callId, result: nil, error: .io("Backup konnte nicht vorbereitet werden"))
+        }
+    }
+
+    // MARK: - Belege
+
+    /// Die Menueleiste: Belege vom iPhone (Continuity Camera), Bild waehlen, Key.
+    private func buildMenu() {
+        let mainMenu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(NSMenuItem(title: "CashCount Budget beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+        let belegItem = NSMenuItem()
+        let belegMenu = NSMenu(title: "Beleg")
+        let continuity = NSMenuItem(title: "Vom iPhone aufnehmen (Continuity Camera)", action: #selector(takeReceiptFromPasteboard), keyEquivalent: "")
+        continuity.target = self
+        belegMenu.addItem(continuity)
+        let pick = NSMenuItem(title: "Belegbild wählen …", action: #selector(pickReceiptImage), keyEquivalent: "")
+        pick.target = self
+        belegMenu.addItem(pick)
+        let key = NSMenuItem(title: "Claude API-Key …", action: #selector(editReceiptAPIKey), keyEquivalent: "")
+        key.target = self
+        belegMenu.addItem(key)
+        belegItem.submenu = belegMenu
+        mainMenu.addItem(belegItem)
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func takeReceiptFromPasteboard() {
+        guard let image = NSImage(pasteboard: NSPasteboard.general),
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            presentMessage(title: "Kein Bild gefunden",
+                           text: "Nimm mit dem iPhone ein Foto auf oder wähle eine Bilddatei. Das Bild liegt dann in der Zwischenablage.")
+            return
+        }
+        handleReceiptImage(png, name: "iphone")
+    }
+
+    @objc private func pickReceiptImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.jpeg, .png, .heic, .pdf]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        guard let window else { return }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                let data = try Data(contentsOf: url)
+                self.handleReceiptImage(data, name: "beleg")
+            } catch {
+                self.presentMessage(title: "Belegbild nicht lesbar", text: error.localizedDescription)
+            }
+        }
+    }
+
+    @objc private func editReceiptAPIKey() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        guard let key = askForAPIKey() else { return }
+        do {
+            try ReceiptService.shared.setAPIKey(key)
+            presentMessage(title: "Key gespeichert", text: "Der Key liegt in der Keychain dieses Geräts.")
+        } catch {
+            presentMessage(title: "Key nicht gespeichert", text: error.localizedDescription)
+        }
+    }
+
+    /// Die native Abfrage des Keys: der Key beruehrt das WebView nie.
+    private func askForAPIKey() -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Claude API-Key"
+        alert.informativeText = "Der Key wird in der Keychain gespeichert (nur auf diesem Gerät) und nie in die Daten geschrieben."
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Speichern")
+        alert.addButton(withTitle: "Abbrechen")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return field.stringValue
+    }
+
+    private func handleDroppedImage(_ url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            handleReceiptImage(data, name: "beleg")
+        } catch {
+            presentMessage(title: "Belegbild nicht lesbar", text: error.localizedDescription)
+        }
+    }
+
+    private func handlePasteboardImage(_ data: Data) {
+        handleReceiptImage(data, name: "iphone")
+    }
+
+    /// Legt das Bild lokal ab, wertet es aus und schickt das Ergebnis an den Pruefbildschirm.
+    private func handleReceiptImage(_ data: Data, name: String) {
+        do {
+            let stored = try ReceiptService.shared.store(data, suggestedName: name)
+            Task { [weak self] in
+                do {
+                    let extraction = try await ReceiptService.shared.extract(named: stored)
+                    DispatchQueue.main.async { self?.deliverReceipt(extraction) }
+                } catch let error as ReceiptExtractionError {
+                    DispatchQueue.main.async { self?.deliverReceiptError(error.localizedDescription + " (" + error.queueReason + ")") }
+                } catch {
+                    DispatchQueue.main.async { self?.deliverReceiptError("Die Belegauswertung ist fehlgeschlagen.") }
+                }
+            }
+        } catch let error as ReceiptExtractionError {
+            presentMessage(title: "Belegbild nicht verarbeitet", text: error.localizedDescription)
+        } catch {
+            presentMessage(title: "Belegbild nicht gespeichert", text: error.localizedDescription)
+        }
+    }
+
+    private func deliverReceipt(_ payload: [String: Any]) {
+        guard let webView else { return }
+        webView.callAsyncJavaScript("window.cashCountNativeEvents.emit",
+                                    arguments: ["name": "receipt", "detail": payload], in: nil, in: .page) { _ in }
+    }
+
+    private func deliverReceiptError(_ message: String) {
+        guard let webView else { return }
+        webView.callAsyncJavaScript("window.cashCountNativeEvents.emit",
+                                    arguments: ["name": "receiptError", "detail": ["message": message]], in: nil, in: .page) { _ in }
+    }
+
+    private func presentReceiptKeyPrompt(callId: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.window?.makeKeyAndOrderFront(nil)
+            guard let key = self.askForAPIKey() else {
+                self.settle(callId, result: nil, error: .cancelled)
+                return
+            }
+            do {
+                try ReceiptService.shared.setAPIKey(key)
+                self.settle(callId, result: ["saved": true], error: nil)
+            } catch {
+                self.settle(callId, result: nil, error: .invalid("Der Key konnte nicht gespeichert werden."))
+            }
+        }
+    }
+
+    private func presentReceiptImagePanel(callId: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.jpeg, .png, .heic, .pdf]
+            panel.allowsMultipleSelection = false
+            panel.canChooseDirectories = false
+            panel.canChooseFiles = true
+            NSApp.activate(ignoringOtherApps: true)
+            self.window?.makeKeyAndOrderFront(nil)
+            let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+                guard let self else { return }
+                guard response == .OK, let url = panel.url else {
+                    self.settle(callId, result: nil, error: .cancelled)
+                    return
+                }
+                do {
+                    let data = try Data(contentsOf: url)
+                    let stored = try ReceiptService.shared.store(data, suggestedName: "beleg")
+                    Task { [weak self] in
+                        do {
+                            let extraction = try await ReceiptService.shared.extract(named: stored)
+                            DispatchQueue.main.async { self?.settle(callId, result: extraction, error: nil) }
+                        } catch let error as ReceiptExtractionError {
+                            let failure = NativeError.receipt(error.localizedDescription + " (" + error.queueReason + ")")
+                            DispatchQueue.main.async { self?.settle(callId, result: nil, error: failure) }
+                        } catch {
+                            let failure = NativeError.receipt("Die Belegauswertung ist fehlgeschlagen.")
+                            DispatchQueue.main.async { self?.settle(callId, result: nil, error: failure) }
+                        }
+                    }
+                } catch let error as ReceiptExtractionError {
+                    self.settle(callId, result: nil, error: .receipt(error.localizedDescription))
+                } catch {
+                    self.settle(callId, result: nil, error: .io("Das Belegbild liess sich nicht lesen"))
+                }
+            }
+            if let window = self.window {
+                panel.beginSheetModal(for: window, completionHandler: handleResponse)
+            } else {
+                panel.begin(completionHandler: handleResponse)
+            }
+        }
+    }
+
+    private func presentMessage(title: String, text: String) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = text
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
         }
     }
 
