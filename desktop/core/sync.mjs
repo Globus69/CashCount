@@ -1,5 +1,6 @@
 import { createEmptyDesktopData, normalizeDesktopData, validateLedger, isCalendarDay, isCalendarMonth } from './model.mjs';
 import { convertMobileV2Ledger } from './persistence.mjs';
+import { sha256Hex } from './hash.mjs';
 
 export const LEDGER_FILE = 'cashcount-data.json';
 export const BUDGET_FILE = 'cashcount-budget-desktop.json';
@@ -23,9 +24,7 @@ function stable(value) {
   return JSON.stringify(value);
 }
 export async function fingerprint(value) {
-  const data = new TextEncoder().encode(stable(value));
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('');
+  return sha256Hex(stable(value));
 }
 // Optionale Verteilungsmatrix-Listen: leer werden sie weder geschrieben noch gehasht. So bleibt die Budgetdatei
 // (und jeder bereits gespeicherte Checkpoint-Hash) eines Altstands ohne Matrix byte-identisch; ein altes

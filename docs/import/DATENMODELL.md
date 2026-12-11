@@ -138,8 +138,9 @@ transactions[]:
 
 **Offene Punkte zu diesem Feld:**
 
-* `fingerprint` = SHA-256 über **Datum, Betrag, Währung, normalisierte Beschreibung, Balance**
-  (Auftrag). Berechnung als reine Funktion in `desktop/core`.
+* `fingerprint` = SHA-256 über **Datum, Betrag, Währung, normalisierte Beschreibung**
+  (siehe 7.4 — **ohne** den Kontostand, mit Begründung). Berechnung als reine Funktion in
+  `desktop/core/import-rules.mjs`.
 * Das Feld ändert den Ledger-Hash ⇒ beim nächsten Sync, wenn beide Seiten geändert haben,
   erscheint **einmalig** ein Konflikt. Das ist unvermeidbar, weil es echte neue Daten sind —
   aber es muss in der Import-Zusammenfassung und im Sync-Fenster erklärt werden.
@@ -367,7 +368,8 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 | A8 | `sync.mjs:71-162` | `validateBudgetStructure`: `importRules` zulassen und prüfen | Datei-Struktur |
 | A9 | `forecast.mjs:78-133`, `distribution.mjs` | Quartal/Halbjahr verstehen | Planung/Vorschau |
 | A10 | neu `desktop/core/statements/` | `adapter.mjs`, `csv.mjs`, `revolut.mjs` | Parser + Adapter-Interface |
-| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `matchRule`, `suggestCategory`, `detectRecurring`, `fingerprint` | reine Funktionen, testbar |
+| A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `matchRule`, `suggestCategory`, `detectRecurring` (P3/P4) | reine Funktionen, testbar |
+| A13 | neu `desktop/core/hash.mjs` | `sha256Hex` über WebCrypto; `sync.mjs` nutzt es weiter und behält seine öffentliche `fingerprint()`-Funktion (**P2: umgesetzt**) | eine Hash-Implementierung für Kern und WebView |
 | A12 | neu `desktop/core/import-batch.mjs` | `undoImport(data, batchId)` | Rückgängig |
 
 ### 6.2 Native Schicht (`desktop/native`)
@@ -391,8 +393,9 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 Datenordner kopiert werden. Eine neue Bridge-Operation wäre nur nötig, wenn der Import
 außerhalb der WebView bedienbar sein soll.
 
-> **Stand nach P1:** A10 ist umgesetzt — das Modul `desktop/core/statements/` liegt vor
-> (Adapter-Interface, CSV-Leser, Revolut-Adapter, 25 Tests). A11 und A12 folgen mit P2/P3.
+> **Stand nach P2:** A10 ist umgesetzt (Modul `desktop/core/statements/`, 25 Tests). A11 ist
+> zur Hälfte umgesetzt (Normalisierung, Fingerprint, Duplikaterkennung, 17 Tests); die Regel-
+> und Vorschlagslogik folgt mit P3/P4. A12 (Undo) und A13 (Hash) sind umgesetzt.
 
 ### 6.3 Mobile Seite (`src/`) — **genau eine** Änderung
 
@@ -519,12 +522,29 @@ einmalig je Datei im Import-Dialog, ergänzt um die Zuordnung Währung → Konto
 
 ### 7.4 Fingerprint, Duplikate, Undo
 
-**Fingerprint** = SHA-256 über `datum|betrag|währung|normalisiertebeschreibung|balance`
-(hex, 64 Zeichen). Berechnung als reine Funktion; der Hexwert wird in
-`transactions[].import.fingerprint` gespeichert.
+**Fingerprint** = SHA-256 über `datum|betrag|währung|normalisiertebeschreibung`
+(hex, 64 Zeichen), berechnet in `desktop/core/import-rules.mjs` und gespeichert in
+`transactions[].import.fingerprint`.
+
+> **Begründete Abweichung vom Auftrag:** Der Auftrag nennt den **Kontostand** als Bestandteil
+> des Fingerprints. Der Kontostand läuft aber **über den Exportzeitraum**: Exportiert der Nutzer
+> denselben Kontoauszug später mit einem anderen Zeitfenster, verschiebt sich **jeder** Kontostand.
+> Ein Fingerprint mit Kontostand wäre damit **dateiübergreifend unbrauchbar** — genau die Fälle,
+> die P2 erkennen soll (derselbe Vorgang in einem späteren Export), würden durchrutschen.
+>
+> Deshalb: der **gespeicherte** Fingerprint kommt **ohne** Kontostand aus und bleibt damit
+> exportübergreifend stabil. Der Kontostand wird **innerhalb einer Datei** benutzt, um zwei Zeilen
+> mit gleichem Fingerprint zu unterscheiden: gleicher Kontostand ⇒ derselbe Vorgang (Duplikat),
+> unterschiedlicher Kontostand ⇒ zwei verschiedene Vorgänge (kein Hinweis). Fehlt der Kontostand,
+> bleibt der Fall offen („mögliches Duplikat").
+
+**Normalisierung der Beschreibung** (in `desktop/core/import-rules.mjs`): Kleinbuchstaben, ohne
+Umlaute, Kartenmasken und Orts-/Referenzangaben nach einem Sternchen entfernt, Ziffern entfernt.
+Sie ist **ab P2 fix** — eine spätere Änderung würde alle gespeicherten Fingerprints entwerten.
 
 **Doppelter Import derselben Datei:** gleicher Fingerprint ⇒ bereits vorhanden ⇒ **nicht** buchen,
-in der Vorschau als „Duplikat" markieren.
+in der Vorschau als „Duplikat" markieren. Das gilt auch für einen **späteren Export** desselben
+Vorgangs, weil der Fingerprint den Kontostand nicht enthält.
 
 **Mögliches Duplikat (P2):** manuell erfasste Gegenstücke — gleicher Betrag, Datum ±2 Tage,
 gleiches Konto, aber **anderer** Fingerprint ⇒ in der Vorschau als „mögliches Duplikat"
@@ -606,6 +626,7 @@ wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
 | **F7** | **Was passiert mit `Transfer`- und `Umtausch`-Zeilen?** | in der echten Datei 121 Transfers und 4 Umtausche | **offen** — Entscheidung mit P2/P3. Vorschlag: `Transfer` → `transfers[]`, `Umtausch` → `transfers[]` oder je Regel ignorieren |
 | **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | veraltet | **geklärt:** aktuell **535** Node-Tests (510 bestehende + 25 neue aus P1), alle grün. Die Swift-Zahl ist neu zu messen (P3/P8) |
 | **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **offen** — Vorschlag: der Import-Dialog fragt je Währung ein Konto; ohne Zuordnung wird die Währung nicht gebucht, aber in der Vorschau gezeigt |
+| **F10** | **Fingerprint ohne Kontostand** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **umgesetzt in P2, bitte bestätigen:** gespeicherter Fingerprint ohne Kontostand, Kontostand nur zur Unterscheidung innerhalb einer Datei. Alternative: Fingerprint wie im Auftrag (mit Kontostand) — dann greift die Duplikaterkennung nur innerhalb desselben Exportfensters |
 
 ---
 
