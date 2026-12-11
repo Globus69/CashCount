@@ -1,4 +1,4 @@
-import { TODO_STATUS, TODO_UPDATED, todoStrands } from '../core/todo.mjs';
+import { TODO_KIND, TODO_STATUS, TODO_UPDATED, todoStrands } from '../core/todo.mjs';
 
 // Der Bereich "TODO" zeigt die Iterationsliste: was als Naechstes umgesetzt
 // werden kann. Der Bereich liest nur - die Entscheidung und die Reihenfolge
@@ -35,6 +35,7 @@ export function mount(container) {
       const line = el('tr');
       const title = el('td');
       title.append(el('span', item.id, 'row-title'));
+      if (item.kind === TODO_KIND.frage) title.append(el('span', TODO_KIND.frage, 'badge'));
       title.append(el('span', item.title, 'muted'));
       line.append(title);
       line.append(el('td', STATUS_LABELS[item.status] ?? item.status));
