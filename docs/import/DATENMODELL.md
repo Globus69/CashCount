@@ -138,9 +138,11 @@ transactions[]:
 
 **Offene Punkte zu diesem Feld:**
 
-* `fingerprint` = SHA-256 über **Datum, Betrag, Währung, normalisierte Beschreibung**
-  (siehe 7.4 — **ohne** den Kontostand, mit Begründung). Berechnung als reine Funktion in
+* `fingerprint` = SHA-256 über **Begleitzeitstempel mit Sekunden, Typ, Produkt, Währung,
+  Betrag in Cent, normalisierte Beschreibung** (siehe 7.4). Berechnung als reine Funktion in
   `desktop/core/import-rules.mjs`.
+* `balanceCents` = Kontostand nach der Zeile — **nicht** Teil des Fingerprints, sondern nur
+  ein **Zusatzhinweis** bei unklaren Treffern.
 * Das Feld ändert den Ledger-Hash ⇒ beim nächsten Sync, wenn beide Seiten geändert haben,
   erscheint **einmalig** ein Konflikt. Das ist unvermeidbar, weil es echte neue Daten sind —
   aber es muss in der Import-Zusammenfassung und im Sync-Fenster erklärt werden.
@@ -394,7 +396,7 @@ Datenordner kopiert werden. Eine neue Bridge-Operation wäre nur nötig, wenn de
 außerhalb der WebView bedienbar sein soll.
 
 > **Stand nach P2:** A10 ist umgesetzt (Modul `desktop/core/statements/`, 25 Tests). A11 ist
-> zur Hälfte umgesetzt (Normalisierung, Fingerprint, Duplikaterkennung, 17 Tests); die Regel-
+> zur Hälfte umgesetzt (Normalisierung, Fingerprint, Duplikaterkennung, 19 Tests); die Regel-
 > und Vorschlagslogik folgt mit P3/P4. A12 (Undo) und A13 (Hash) sind umgesetzt.
 
 ### 6.3 Mobile Seite (`src/`) — **genau eine** Änderung
@@ -522,21 +524,31 @@ einmalig je Datei im Import-Dialog, ergänzt um die Zuordnung Währung → Konto
 
 ### 7.4 Fingerprint, Duplikate, Undo
 
-**Fingerprint** = SHA-256 über `datum|betrag|währung|normalisiertebeschreibung`
+**Fingerprint** = SHA-256 über
+
+    Begleitzeitstempel mit Sekunden | Typ | Produkt | Währung | Betrag in Cent | normalisierte Beschreibung
+
 (hex, 64 Zeichen), berechnet in `desktop/core/import-rules.mjs` und gespeichert in
 `transactions[].import.fingerprint`.
 
-> **Begründete Abweichung vom Auftrag:** Der Auftrag nennt den **Kontostand** als Bestandteil
-> des Fingerprints. Der Kontostand läuft aber **über den Exportzeitraum**: Exportiert der Nutzer
-> denselben Kontoauszug später mit einem anderen Zeitfenster, verschiebt sich **jeder** Kontostand.
-> Ein Fingerprint mit Kontostand wäre damit **dateiübergreifend unbrauchbar** — genau die Fälle,
-> die P2 erkennen soll (derselbe Vorgang in einem späteren Export), würden durchrutschen.
+> **Begründete Abweichung vom Auftrag (vom Nutzer bestätigt):** Der Auftrag nennt den
+> **Kontostand** als Bestandteil. Der Kontostand läuft aber **über den Exportzeitraum**:
+> Exportiert der Nutzer denselben Kontoauszug später mit einem anderen Zeitfenster, verschiebt
+> sich **jeder** Kontostand. Ein Fingerprint mit Kontostand wäre damit **dateiübergreifend
+> unbrauchbar** — genau die Fälle, die P2 erkennen soll, würden durchrutschen.
 >
-> Deshalb: der **gespeicherte** Fingerprint kommt **ohne** Kontostand aus und bleibt damit
-> exportübergreifend stabil. Der Kontostand wird **innerhalb einer Datei** benutzt, um zwei Zeilen
-> mit gleichem Fingerprint zu unterscheiden: gleicher Kontostand ⇒ derselbe Vorgang (Duplikat),
-> unterschiedlicher Kontostand ⇒ zwei verschiedene Vorgänge (kein Hinweis). Fehlt der Kontostand,
-> bleibt der Fall offen („mögliches Duplikat").
+> Deshalb: der **gespeicherte** Fingerprint kommt **ohne** Kontostand aus. Der Kontostand wird
+> als `import.balanceCents` mitgespeichert und **nur als Zusatzhinweis** bei unklaren Treffern
+> verwendet.
+
+**Innerhalb einer Datei:** Tritt derselbe Fingerprint mehrfach auf (zwei echte Vorgänge in
+derselben Sekunde), bekommen die Zeilen eine **laufende Nummer** („#1", „#2"). Sie werden
+**beide importiert** und **nicht** als Duplikat verworfen. Die Nummern sind dateibezogen und
+bei einem erneuten Import derselben Datei stabil — derselbe Import wird also wieder als
+Duplikat erkannt.
+
+**Fehlt die Uhrzeit** (Formatabweichung): Der Fingerprint fällt auf **Datum + laufende Nummer**
+zurück, und die Zeile wird in der Vorschau als **„Duplikatprüfung unsicher"** markiert.
 
 **Normalisierung der Beschreibung** (in `desktop/core/import-rules.mjs`): Kleinbuchstaben, ohne
 Umlaute, Kartenmasken und Orts-/Referenzangaben nach einem Sternchen entfernt, Ziffern entfernt.
@@ -626,7 +638,7 @@ wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
 | **F7** | **Was passiert mit `Transfer`- und `Umtausch`-Zeilen?** | in der echten Datei 121 Transfers und 4 Umtausche | **offen** — Entscheidung mit P2/P3. Vorschlag: `Transfer` → `transfers[]`, `Umtausch` → `transfers[]` oder je Regel ignorieren |
 | **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | veraltet | **geklärt:** aktuell **535** Node-Tests (510 bestehende + 25 neue aus P1), alle grün. Die Swift-Zahl ist neu zu messen (P3/P8) |
 | **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **offen** — Vorschlag: der Import-Dialog fragt je Währung ein Konto; ohne Zuordnung wird die Währung nicht gebucht, aber in der Vorschau gezeigt |
-| **F10** | **Fingerprint ohne Kontostand** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **umgesetzt in P2, bitte bestätigen:** gespeicherter Fingerprint ohne Kontostand, Kontostand nur zur Unterscheidung innerhalb einer Datei. Alternative: Fingerprint wie im Auftrag (mit Kontostand) — dann greift die Duplikaterkennung nur innerhalb desselben Exportfensters |
+| **F10** | **Fingerprint-Definition** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **beantwortet und umgesetzt:** Fingerprint über Begleitzeitstempel (Sekunden), Typ, Produkt, Währung, Betrag in Cent, normalisierte Beschreibung. Kontostand als `import.balanceCents`, nur Zusatzhinweis. Laufende Nummer bei Kollision innerhalb einer Datei, Rückfall auf Datum + laufende Nummer bei fehlender Uhrzeit |
 
 ---
 

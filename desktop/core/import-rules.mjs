@@ -3,18 +3,25 @@ import { stripDiacritics } from './statements/normalize.mjs';
 
 // Doppelte und moegliche Duplikate beim Import erkennen.
 //
+// Der Fingerprint enthaelt den **Begleitzeitstempel mit Sekunden**, den Typ,
+// das Produkt, die Waehrung, den Betrag in Cent und die normalisierte
+// Beschreibung. Er enthaelt bewusst **nicht** den Kontostand: der
+// Kontostand laeuft ueber den Exportzeitraum und verschiebt sich, sobald ein
+// spaeterer Export ein anderes Zeitfenster abdeckt. Ein Fingerprint mit
+// Kontostand waere damit ueber Exportgrenzen hinweg unbrauchbar - genau die
+// Faelle, die hier erkannt werden sollen, wuerden durchrutschen.
+//
+// Innerhalb **einer** Datei kann derselbe Fingerprint mehrfach vorkommen:
+// zwei echte Vorgaenge in derselben Sekunde. Sie werden nicht verworfen,
+// sondern bekommen eine laufende Nummer ("#1", "#2"). Die Nummern sind
+// dateibezogen und damit bei einem erneuten Import derselben Datei stabil.
+//
+// Fehlt der Zeitstempel (Formatabweichung), faellt der Fingerprint auf das
+// Datum zurueck und die Zeile wird als "Duplikatpruefung unsicher" gemeldet.
+//
 // Wichtig: Die Normalisierung der Beschreibung ist ab hier fix. Sie geht in
 // den Fingerprint ein, und ein spaeterer Aenderungsalgorithmus wuerde alle
 // bereits gespeicherten Fingerprints entwerten.
-//
-// Der Fingerprint enthaelt bewusst NICHT den Kontostand: der Kontostand
-// laeuft ueber den Exportzeitraum und verschiebt sich, sobald ein spaeterer
-// Export ein anderes Zeitfenster abdeckt. Ein Fingerprint mit Kontostand
-// waere damit ueber Exportgrenzen hinweg unbrauchbar - genau die Faelle, die
-// hier erkannt werden sollen, wuerden durchrutschen. Der Kontostand wird
-// stattdessen genutzt, um innerhalb einer Datei zwei Zeilen mit gleichem
-// Fingerprint zu unterscheiden: gleicher Kontostand bedeutet derselbe
-// Vorgang, unterschiedlicher Kontostand bedeutet zwei verschiedene Vorgaenge.
 
 export const DUPLICATE_TOLERANCE_DAYS = 2;
 
@@ -32,24 +39,27 @@ export function normalizeDescription(text) {
   return value.replace(/\s+/g, ' ').trim();
 }
 
+// Der Fingerprint einer Zeile. Ohne Zeitstempel wird das Datum verwendet.
 export async function importFingerprint(row) {
-  return sha256Hex([
-    String(row?.date ?? ''),
-    String(row?.amountCents ?? 0),
-    String(row?.currency ?? '').toUpperCase(),
-    normalizeDescription(row?.description),
-  ].join('|'));
+  return sha256Hex(fingerprintKey(row));
 }
 
-// Zusaetzlicher Fingerprint mit Kontostand. Er wird nur innerhalb einer
-// Datei zum Unterscheiden zweier Zeilen mit gleichem Inhalt benutzt und
-// nicht dauerhaft gespeichert.
+export function fingerprintKey(row) {
+  return [
+    String(row?.startedAtTime ?? row?.date ?? ''),
+    String(row?.typeRaw ?? '').trim(),
+    String(row?.product ?? '').trim(),
+    String(row?.currency ?? '').toUpperCase(),
+    String(row?.amountCents ?? 0),
+    normalizeDescription(row?.description),
+  ].join('|');
+}
+
+// Zusaetzlicher Fingerprint mit Kontostand. Er dient nur als Hinweis bei
+// unklaren Treffern und wird nicht dauerhaft gespeichert.
 export async function importFileFingerprint(row) {
   return sha256Hex([
-    String(row?.date ?? ''),
-    String(row?.amountCents ?? 0),
-    String(row?.currency ?? '').toUpperCase(),
-    normalizeDescription(row?.description),
+    fingerprintKey(row),
     String(row?.balanceCents ?? ''),
   ].join('|'));
 }
@@ -70,7 +80,7 @@ const directionOfTransaction = transaction => (
   transaction?.type === 'income' ? 'income' : 'expense'
 );
 
-// Prueft je Zeile gegen den Bestand und gegen die uebrigen Zeilen der Datei.
+// Prueft je Zeile gegen den Bestand.
 //
 // status: 'new'      - nichts gefunden
 //         'duplicate'- derselbe Vorgang existiert bereits
@@ -84,9 +94,24 @@ export async function findDuplicates(rows, options = {}) {
   const list = Array.isArray(rows) ? rows : [];
 
   const prints = await Promise.all(list.map(async row => ({
-    fingerprint: await importFingerprint(row),
+    base: await importFingerprint(row),
     fileFingerprint: await importFileFingerprint(row),
+    timeMissing: !row?.startedAtTime,
   })));
+
+  // Laufende Nummer je Basis-Fingerprint. Mehrere Zeilen mit gleichem
+  // Fingerprint in einer Datei sind verschiedene Vorgaenge in derselben
+  // Sekunde und werden nicht verworfen.
+  const totals = new Map();
+  for (const entry of prints) totals.set(entry.base, (totals.get(entry.base) ?? 0) + 1);
+  const counters = new Map();
+  for (const entry of prints) {
+    const occurrence = (counters.get(entry.base) ?? 0) + 1;
+    counters.set(entry.base, occurrence);
+    entry.occurrence = occurrence;
+    entry.colliding = totals.get(entry.base) > 1;
+    entry.fingerprint = entry.colliding ? `${entry.base}#${occurrence}` : entry.base;
+  }
 
   const known = new Map();
   for (const transaction of transactions) {
@@ -95,11 +120,9 @@ export async function findDuplicates(rows, options = {}) {
   }
 
   const results = [];
-  const seen = new Map();
-
   for (let index = 0; index < list.length; index += 1) {
     const row = list[index];
-    const { fingerprint, fileFingerprint } = prints[index];
+    const { fingerprint, fileFingerprint, timeMissing, occurrence, colliding } = prints[index];
     const amount = Math.abs(Number(row?.amountCents ?? 0));
     const day = dayNumber(row?.date);
     const direction = directionOfRow(row);
@@ -109,55 +132,59 @@ export async function findDuplicates(rows, options = {}) {
     const existing = known.get(fingerprint);
     if (existing) {
       status = 'duplicate';
-      match = { source: 'ledger', transactionId: existing.id, reason: 'gleicher Fingerprint' };
-    } else {
-      const earlier = seen.get(fingerprint);
-      if (earlier) {
-        const earlierBalance = earlier.balanceCents;
-        const balance = row?.balanceCents ?? null;
-        if (earlierBalance !== null && balance !== null) {
-          if (earlierBalance === balance) {
-            status = 'duplicate';
-            match = {
-              source: 'file',
-              rowIndex: earlier.index,
-              reason: 'derselbe Vorgang zweimal in der Datei',
-            };
-          }
-        } else {
-          status = 'possible';
-          match = {
-            source: 'file',
-            rowIndex: earlier.index,
-            reason: 'gleicher Inhalt, aber der Kontostand fehlt zum Vergleich',
-          };
-        }
-      } else if (accountId !== null && day !== null) {
-        const candidate = transactions.find(transaction => (
-          transaction
-          && typeof transaction.id === 'string'
-          && Math.abs(Number(transaction.amountCents ?? 0)) === amount
-          && transaction.accountId === accountId
-          && directionOfTransaction(transaction) === direction
-          && dayNumber(transaction.date) !== null
-          && Math.abs(dayNumber(transaction.date) - day) <= toleranceDays
-        ));
-        if (candidate) {
-          status = 'possible';
-          match = {
-            source: 'ledger',
-            transactionId: candidate.id,
-            reason: 'gleicher Betrag und gleiches Konto, Datum innerhalb der Toleranz',
-          };
-        }
+      match = {
+        source: 'ledger',
+        transactionId: existing.id,
+        reason: 'gleicher Fingerprint',
+      };
+    } else if (accountId !== null && day !== null) {
+      const candidate = transactions.find(transaction => (
+        transaction
+        && typeof transaction.id === 'string'
+        && Math.abs(Number(transaction.amountCents ?? 0)) === amount
+        && transaction.accountId === accountId
+        && directionOfTransaction(transaction) === direction
+        && dayNumber(transaction.date) !== null
+        && Math.abs(dayNumber(transaction.date) - day) <= toleranceDays
+      ));
+      if (candidate) {
+        status = 'possible';
+        match = {
+          source: 'ledger',
+          transactionId: candidate.id,
+          reason: 'gleicher Betrag und gleiches Konto, Datum innerhalb der Toleranz',
+        };
       }
     }
 
-    if (!seen.has(fingerprint)) {
-      seen.set(fingerprint, { index, balanceCents: row?.balanceCents ?? null });
-    }
-    results.push({ index, fingerprint, fileFingerprint, status, match, scoped: accountId !== null });
+    // Der Kontostand ist nur ein Hinweis bei unklaren Treffern.
+    const hint = match ? balanceHint(match.transactionId, transactions, row) : null;
+
+    results.push({
+      index,
+      fingerprint,
+      fileFingerprint,
+      occurrence,
+      colliding,
+      uncertain: timeMissing,
+      status,
+      match,
+      hint,
+      scoped: accountId !== null,
+    });
   }
 
   return results;
+}
+
+// Vergleicht den gespeicherten Kontostand mit dem der Datei. Ein
+// abweichender Kontostand ist kein Fehler, aber ein Hinweis, dass der
+// Treffer zusaetzlich angesehen werden sollte.
+function balanceHint(transactionId, transactions, row) {
+  const stored = transactions.find(transaction => transaction?.id === transactionId);
+  const storedBalance = stored?.import?.balanceCents;
+  const current = row?.balanceCents;
+  if (storedBalance === undefined || storedBalance === null) return null;
+  if (current === undefined || current === null) return null;
+  return storedBalance === current ? null : 'Der Kontostand weicht vom gespeicherten Vorgang ab.';
 }

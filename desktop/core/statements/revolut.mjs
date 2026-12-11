@@ -1,7 +1,7 @@
 import { defineAdapter, resolveColumns, StatementError } from './adapter.mjs';
 import { parseCsv } from './csv.mjs';
 import { parseDecimalCents } from './money.mjs';
-import { parseStatementDay } from './dates.mjs';
+import { parseStatementDay, parseStatementTimestamp } from './dates.mjs';
 import { routeOfType, stateOfState } from './normalize.mjs';
 
 const REQUIRED_COLUMNS = ['type', 'amount', 'currency', 'state'];
@@ -60,6 +60,7 @@ export const revolutAdapter = defineAdapter({
       const product = cellAt(cells, columns.product);
       const description = cellAt(cells, columns.description);
       const startedAt = parseStatementDay(cellAt(cells, columns.started));
+      const startedAtTime = parseStatementTimestamp(cellAt(cells, columns.started));
       const completedAt = parseStatementDay(cellAt(cells, columns.completed));
       const date = completedAt ?? startedAt;
 
@@ -208,6 +209,7 @@ export const revolutAdapter = defineAdapter({
         product,
         date,
         startedAt,
+        startedAtTime,
         completedAt,
         description,
         amountCents,

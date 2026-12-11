@@ -8,6 +8,25 @@ const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?/;
 const YEAR_FIRST = /^(\d{4})[./](\d{1,2})[./](\d{1,2})/;
 const DAY_FIRST = /^(\d{1,2})[./](\d{1,2})[./](\d{4})/;
 
+const TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/;
+
+// Liefert den vollen Zeitstempel in der Form "YYYY-MM-DD HH:MM:SS" oder null.
+// Der Zeitanteil wird fuer die Duplikatpruefung gebraucht, weil zwei Vorgange
+// am selben Tag zu derselben Sekunde sonst nicht unterscheidbar sind.
+export function parseStatementTimestamp(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const match = TIMESTAMP.exec(text);
+  if (!match) return null;
+  const day = `${match[1]}-${match[2]}-${match[3]}`;
+  if (!isCalendarDay(day)) return null;
+  const hour = +match[4];
+  const minute = +match[5];
+  const second = match[6] ? +match[6] : 0;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  return `${day} ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`;
+}
+
 export function parseStatementDay(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return null;
