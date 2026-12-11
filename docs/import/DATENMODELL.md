@@ -1,6 +1,6 @@
 # Datenmodell für den Revolut-CSV-Import (CashCount, Mac)
 
-**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: ENTWURF, wartet auf Freigabe**
+**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1 umgesetzt**
 **Vorgänger:** `desktop/CONTRACT.md`, `desktop/SYNC.md`, `desktop/UI-CONTRACT.md`
 **Bezug:** Auftrag „Revolut-CSV-Import mit Zuordnung zu wiederkehrenden Zahlungen" (Paket P1–P8)
 
@@ -22,6 +22,7 @@
 | E7 | Regeln top-level oder in `budget` | **top-level** neben `annotations` (Preis: 7 Stellen) | Abschnitt 5.4 |
 | E8 | Dezimalwerte aus der CSV | **eigener** Parser, nicht `parseEuroCents` | Abschnitt 5.5 |
 | E9 | Kontakte | **keine** — Empfänger bleiben normalisierter Text | Abschnitt 5.6 |
+| E10 | Mehrere Währungen in einer Datei | **je Währung ein Konto**; der Adapter meldet die Währungen, es wird nie umgerechnet | Abschnitt 7.3 |
 
 ---
 
@@ -390,6 +391,9 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 Datenordner kopiert werden. Eine neue Bridge-Operation wäre nur nötig, wenn der Import
 außerhalb der WebView bedienbar sein soll.
 
+> **Stand nach P1:** A10 ist umgesetzt — das Modul `desktop/core/statements/` liegt vor
+> (Adapter-Interface, CSV-Leser, Revolut-Adapter, 25 Tests). A11 und A12 folgen mit P2/P3.
+
 ### 6.3 Mobile Seite (`src/`) — **genau eine** Änderung
 
 | # | Datei:Zeile | Änderung | Zweck |
@@ -453,34 +457,65 @@ bei Mehrdeutigkeit wird **nicht** geraten, sondern der Nutzer gefragt.
 | Unbekannter `Type` | Zeile wird **nicht** gebucht, Warnung „unbekannter Typ" |
 | Größe | max. 10 MB / 50 000 Zeilen (B5) |
 
-### 7.3 Revolut-Typen und Zustände
+### 7.3 Revolut-Typen und Zustände — **gegen die echte Datei geprüft**
 
-**Zustand (`State`):** nur `COMPLETED` wird gebucht. Alle anderen Zustände (pending, reverted,
-failed) erscheinen **in der Vorschau**, werden aber **nicht** gebucht.
+**Kopfzeile:** Die echte Datei ist **deutsch**:
+`Art, Produkt, Datum des Beginns, Datum des Abschlusses, Beschreibung, Betrag, Gebühr, Währung, Status, Kontostand`.
+Der Adapter erkennt die Spalten über **Aliaslisten je Spalte** (deutsch **und** englisch) statt
+über eine feste Kopfzeile — die englische Fassung `Type, Product, Started Date, Completed Date,
+Description, Amount, Fee, Currency, State, Balance` wird genauso erkannt.
+
+**Datum:** Die echten Spalten enthalten **Zeitstempel** (`2026-04-29 09:46:36`), nicht nur einen
+Tag. Der Adapter reduziert auf den lokalen Kalendertag; der Zeitanteil wird nicht ausgewertet.
+Das **Abschlussdatum** ist das Buchungsdatum, mit **Rückfall auf das Begleitdatum** — bei
+Kartenbezahlungen liegt der Abschluss oft einen Tag später (Beleg: 721 von 951 Zeilen).
+
+**Zustand (`Status`):** Die deutsche Fassung schreibt `ABGESCHLOSSEN` (fertig) und
+`STORNIERT` (storniert). Nur `ABGESCHLOSSEN` wird gebucht; die englische Entsprechung ist
+`COMPLETED`. Alle übrigen Zustände erscheinen **in der Vorschau**, werden aber **nicht** gebucht.
 
 **Typen** — der Vergleich ist **case-insensitiv und normalisiert** (Kleinschreibung, ohne
-Sonderzeichen, Leerzeichen zusammengezogen), weil Revolut die Schreibweise zwischen
-Export-Versionen und Sprachen wechselt (englisch `EXCHANGE`, `Exchange`; deutsch `Art`).
+Umlaute, nur Buchstaben und Ziffern). Die echte Datei liefert neun deutsche Typen; die
+englischen Entsprechungen kommen im selben Adapter dazu.
 
-| Typ (normalisiert) | Behandlung | Ziel |
-|---|---|---|
-| `cardpayment`, `card payment` | Ausgabe | `transactions[]` (Typ `expense`) |
-| `cashwithdrawal`, `atm` | Ausgabe | `transactions[]` |
-| `fee`, `charge` | Gebührenbuchung | `transactions[]`, Kategorie „Bankgebühren" |
-| `topup` | **keine Ausgabe** | ignorieren (Geld kommt von außen) |
-| `exchange` | **keine Ausgabe** | `transfers[]` **oder** ignorieren — nach Regel |
-| `transfer` (SEPA) | Umbuchung | `transfers[]` |
-| `cardrefund`, `refund`, `chargerefund` | Einnahme | `transactions[]` (Typ `income`) |
-| `interest` | Einnahme | `transactions[]` |
-| `reward` | Einnahme | `transactions[]` |
-| unbekannt | **nicht** buchen | Warnung in der Vorschau |
+| Typ (deutsch) | Typ (englisch) | Behandlung | Ziel |
+|---|---|---|---|
+| `Kartenbezahlung` | `Card Payment` | Ausgabe | `transactions[]` (Typ `expense`) |
+| `Geldautomat:` | `ATM`, `Cash Withdrawal` | Ausgabe | `transactions[]` |
+| `Belastung` | `Direct Debit` | Ausgabe | `transactions[]` |
+| `Rev Zahlung` | `Revolut Payment` | Ausgabe | `transactions[]` |
+| `Gebühr` | `Fee` | Gebührenbuchung | `transactions[]`, Kategorie „Bankgebühren" |
+| `Rückerstattung` | `Refund`, `Card Refund` | Einnahme | `transactions[]` (Typ `income`) |
+| `Einzahlung` | `Topup` | **keine Ausgabe** | ignorieren (Geld kommt von außen) |
+| `Umtausch` | `Exchange` | **keine Ausgabe** | `transfers[]` **oder** ignorieren — nach Regel |
+| `Transfer` | `Transfer` | Umbuchung | `transfers[]` |
+| unbekannt | — | **nicht** buchen | Warnung in der Vorschau |
 
-**Gebühr (`Fee ≠ 0`):** eigene Buchung mit Kategorie „Bankgebühren" (Auftrag). Das Vorzeichen
-der `Fee`-Spalte ist in den verfügbaren Quellen **nicht eindeutig** belegt → siehe Frage F1.
+> Der Typ `Geldautomat:` **mit Doppelpunkt** ist der Name der echten Datei. Die Normalisierung
+> entfernt ihn, der Schlüssel lautet `geldautomat`.
 
-**Mehrwährung:** Revolut exportiert **eine Datei je Konto** (und je Währung). Enthält eine Datei
-mehr als eine Währung, ist das ein **Fehler mit Erklärung** — keine stille Umrechnung
-(Auftrag). Die Zuordnung `Product` → CashCount-Konto erfolgt einmalig im Import-Dialog.
+**Gebühr (`Gebühr ≠ 0`):** eigene Buchung mit Kategorie „Bankgebühren" (Auftrag). Vorzeichen
+und Semantik sind **an der echten Datei belegt**: die Gebühr ist **positiv** und belastet den
+Kontostand **zusaetzlich** zum Betrag. Die Wirkung auf den Kontostand ist damit
+**`Betrag − Gebühr`**. Der Adapter **prueft** das an jeder Zeile gegen den Kontostand der
+Vorzeile **derselben Währung** und meldet `FEE_TREATMENT_UNCERTAIN`, wenn nichts passt.
+Ergebnis an der echten Datei: **alle sieben Gebührzeilen bestätigt** (`separate`), null offen.
+
+**Sonderfall `Belastung`:** Revolut bucht manche Abbuchungen mit `Betrag = 0,00` und dem
+Betrag in der Gebührenspalte (in der echten Datei zwei Zeilen: „Metal-Abo Gebühr"). Solche
+Zeilen ergeben **genau eine** Buchung über die Gebühr. Der Adapter liefert dafür die
+abgeleiteten Felder `bookingAmountCents` (Betrag der Hauptbuchung) und `separateFeeCents`
+(Betrag der getrennten Gebührenbuchung, 0 wenn die Gebühr selbst die Buchung ist).
+
+**Mehrwährung — Korrektur der Annahme:** Die echte Datei enthält **zwei Währungen in einer
+Datei** (946 Zeilen EUR, 5 Zeilen USD). Ein Revolut-Girokonto kann mehrere Währungen halten;
+der Export ist **eine Datei je Konto**, nicht je Währung. Der **Kontostand läuft je Währung**
+und springt beim Währungswechsel (in der echten Datei von 637,29 EUR auf 9.986,00 USD).
+
+Konsequenz: Der Import braucht **je Währung ein Konto** (EUR → Konto A, USD → Konto B). Der
+Adapter meldet alle vorgefundenen Währungen und warnt (`MULTIPLE_CURRENCIES`); eine stille
+Umrechnung findet nicht statt (Auftrag). Die Zuordnung `Produkt` → CashCount-Konto erfolgt
+einmalig je Datei im Import-Dialog, ergänzt um die Zuordnung Währung → Konto.
 
 ### 7.4 Fingerprint, Duplikate, Undo
 
@@ -513,6 +548,29 @@ Vorschlag für `kind`/`provider` aus Schlüsselwörtern
 `NETFLIX`, `SPOTIFY`, `APPLE.COM/BILL` → subscription; `MARINA` → mooring).
 **Niemals automatisch anlegen** — der Nutzer bestätigt.
 
+
+### 7.5 Prüfung gegen die echte Revolut-Datei
+
+Der Adapter wurde gegen die bereitgestellte Datei (Giro-Konto, 951 Zeilen, Zeitraum 2025-04
+bis 2026-10) geprüft. Ausgewertet wurden nur **Kennzahlen**; keine Zeile, kein Name und kein
+Betrag aus der echten Datei ist ins Repository übernommen worden — die Fixtures sind
+**synthetisch**.
+
+| Kennzahl | Ergebnis |
+|---|---|
+| Gelesene Zeilen | **951 / 951** |
+| Formatfehler (Betrag, Datum, Währung) | **0** |
+| Unbekannte Typen | **0** — alle neun deutschen Typen erkannt |
+| Unbekannte Status | **0** |
+| Gebührzeilen | 7 — **alle 7** als „zusätzliche Gebühr" bestätigt, 0 offen |
+| Zeilen mit Status ≠ ABGESCHLOSSEN | 8 (STORNIERT) → Vorschau, nicht gebucht |
+| Währungen | EUR, USD → Hinweis „je Währung ein Konto" |
+| Buchbar / übersprungen | 747 / 204 (71 Einzahlungen, 121 Transfers, 4 Umtausche, 8 storniert) |
+
+**Was die Prüfung am Entwurf geändert hat:** drei Punkte — die Kopfzeile ist **deutsch**, das
+Datum ist ein **Zeitstempel**, und eine Datei kann **mehrere Währungen** enthalten. Alle drei
+wären mit den zunächst angenommenen Werten stillschweigend falsch gelaufen.
+
 ---
 
 ## 8. Risiken und Fallstricke
@@ -539,14 +597,15 @@ Vorschlag für `kind`/`provider` aus Schlüsselwörtern
 
 | # | Frage | Warum sie wichtig | Vorschlag |
 |---|---|---|---|
-| **F1** | **Vorzeichen und Semantik der `Fee`-Spalte.** Ist `Fee` positiv oder negativ? Ist der Gesamtbetrag `Amount` oder `Amount + Fee`? | entscheidet, ob die Gebührenbuchung den Kontostand verdoppelt | **Ich brauche eine echte (anonymisierte) Revolut-CSV** oder 5–10 Zeilen daraus. Ohne das bleibt die Fee-Regel eine Vermutung. Zusätzliche Absicherung: Der Adapter kann den `Balance`-Sprung gegen `Amount + Fee` prüfen und bei Abweichung warnen |
-| **F2** | **Deutsche Spaltenköpfe** (`Art`, `Produkt`, `Datum des Beginns`, …) unterstützen? | deutsche Revolut-Konten schreiben diese | **Ja**, `detect()` erkennt beide Varianten |
+| **F1** | ~~Vorzeichen und Semantik der `Fee`-Spalte~~ | **beantwortet** an der echten Datei: Gebühr ist positiv und **zusätzlich**; Wirkung auf den Kontostand = `Betrag − Gebühr`. Alle 7 Gebührzeilen bestätigt. | umgesetzt in P1 (Abschnitt 7.3) |
+| **F2** | ~~Deutsche Spaltenköpfe unterstützen?~~ | **beantwortet:** die echte Datei ist deutsch (`Art, Produkt, Datum des Beginns, Datum des Abschlusses, Beschreibung, Betrag, Gebühr, Währung, Status, Kontostand`). Der Adapter erkennt beide Sprachfassungen. | umgesetzt in P1 |
 | **F3** | **Produkt → Konto.** `Product` (`Current`, `Deposit`) auf welches CashCount-Konto? | `accountId` ist Pflicht (`model.mjs:159-170`) | im Import-Dialog **einmalig** je Datei wählen, Vorschlag = Standardkonto |
 | **F4** | **Kategorie „Bankgebühren"**: anlegen oder muss sie existieren? | Kategorie muss ein Blatt mit Typ `expense` sein | Import-Dialog bietet sie an; Anlegen **nur** nach ausdrücklicher Bestätigung (gleiche Regel wie bei Verträgen) |
 | **F5** | **Position von `importRules`: top-level oder `budget.importRules`?** | 2 Eingriffe mehr vs. sauberere Semantik | **top-level** (5.4) |
 | **F6** | **Erstintervall der Regel**: `startDate` = Datum der ersten importierten Buchung, `lastRun` = dieselbe? | verhindert, dass die iPhone-Regel den importierten Monat noch einmal materialisiert | **ja**, beide auf das Datum der importierten Buchung |
-| **F7** | **Was passiert mit `transfer`-Zeilen?** | Revolut `Transfer` = SEPA-Umbuchung | in `transfers[]` buchen (Vorschlag) oder nach Regel ignorieren — Entscheidung bei der ersten echten Datei |
-| **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | aktueller Stand ist **510** Node-Tests; die Swift-Zahl ist zu neu messen | im Bericht ausweisen, nicht als Zielvorgabe behandeln |
+| **F7** | **Was passiert mit `Transfer`- und `Umtausch`-Zeilen?** | in der echten Datei 121 Transfers und 4 Umtausche | **offen** — Entscheidung mit P2/P3. Vorschlag: `Transfer` → `transfers[]`, `Umtausch` → `transfers[]` oder je Regel ignorieren |
+| **F8** | **Testzahlen im Auftrag** („Node 302, Swift 272") | veraltet | **geklärt:** aktuell **535** Node-Tests (510 bestehende + 25 neue aus P1), alle grün. Die Swift-Zahl ist neu zu messen (P3/P8) |
+| **F9** | **Konto je Währung:** Wie wird der USD-Teil der Datei einem CashCount-Konto zugeordnet? | die echte Datei enthält EUR **und** USD | **offen** — Vorschlag: der Import-Dialog fragt je Währung ein Konto; ohne Zuordnung wird die Währung nicht gebucht, aber in der Vorschau gezeigt |
 
 ---
 
