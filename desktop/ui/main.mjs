@@ -19,6 +19,7 @@ const pages = [
   ['envelopes', 'Umschläge', './envelopes-ui.mjs'],
   ['refunds', 'Erstattungen', './refunds-ui.mjs'],
   ['settings', 'Einstellungen', './settings-ui.mjs'],
+  ['todo', 'TODO', './todo-ui.mjs'],
 ];
 
 export function localToday(now = new Date()) {
