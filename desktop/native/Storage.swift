@@ -8,6 +8,7 @@ enum NativeError: Error {
     case cancelled
     case unavailable
     case transport(String, String)
+    case receipt(String)
 
     var code: String {
         switch self {
@@ -16,6 +17,7 @@ enum NativeError: Error {
         case .cancelled: return "USER_CANCELLED"
         case .unavailable: return "GITHUB_UNAVAILABLE"
         case .transport(let code, _): return code
+        case .receipt: return "RECEIPT_ERROR"
         }
     }
     var message: String {
@@ -24,6 +26,7 @@ enum NativeError: Error {
         case .cancelled: return "Dateiauswahl abgebrochen"
         case .unavailable: return "GitHub-Synchronisierung ist noch nicht verfügbar"
         case .transport(_, let message): return message
+        case .receipt(let value): return value
         }
     }
 }
@@ -85,6 +88,9 @@ enum NativeJSON {
         if let rawRules = root["importRules"] {
             try validateImportRules(rawRules)
         }
+        if let rawReceipts = root["receipts"] {
+            try validateReceipts(rawReceipts)
+        }
         try validateMatrix(root, full: true)
     }
 
@@ -121,6 +127,118 @@ enum NativeJSON {
             try optional(row, "recurringId") { _ = try trimmed($0, max: Int.max, "recurringId") }
             try optional(row, "target") { guard let value = $0 as? String, ["transfer", "expense", "income", "ignore"].contains(value) else { throw bad("target") } }
             try optional(row, "createdFrom") { _ = try trimmed($0, max: 64, "createdFrom") }
+        }
+    }
+
+    /// Belege (`receipts[]`), gleichwertig zur JS-Regel (`core/model.mjs`,
+    /// `normalizeDesktopData`). Optionaler Bestandteil: fehlt er, bleibt der Root
+    /// gueltig. Kategorie und Buchung einer Position sind Provenienz und werden
+    /// bewusst NICHT auf Existenz geprueft - eine geloeschte Kategorie macht den
+    /// Beleg wirkungslos, aber nicht ungueltig (Muster importRules).
+    static func validateReceipts(_ rawReceipts: Any) throws {
+        func bad(_ detail: String) -> NativeError { .invalid("Ungueltiger Beleg (receipts): \(detail)") }
+        func trimmed(_ value: Any?, max: Int, _ field: String) throws -> String {
+            guard let text = value as? String, !text.isEmpty,
+                  text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.hasPrefix("\u{FEFF}"), !text.hasSuffix("\u{FEFF}"),
+                  text.utf16.count <= max else { throw bad(field) }
+            return text
+        }
+        func optional(_ row: [String: Any], _ key: String, _ check: (Any) throws -> Void) throws {
+            guard let value = row[key], !(value is NSNull) else { return }
+            try check(value)
+        }
+        func centsValue(_ value: Any?, positive: Bool, _ field: String) throws {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite,
+                  floor(n.doubleValue) == n.doubleValue, n.doubleValue >= (positive ? 1 : 0),
+                  n.doubleValue <= 9_007_199_254_740_991 else { throw bad(field) }
+        }
+        func dayValue(_ value: Any?, _ field: String) throws {
+            guard let text = value as? String,
+                  text.range(of: "^[0-9]{4}-(0[1-9]|1[0-2])-([0-2][0-9]|3[01])$", options: .regularExpression) != nil else {
+                throw bad(field)
+            }
+            let parts = text.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3 else { throw bad(field) }
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(secondsFromGMT: 0)!
+            guard let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+                  cal.component(.year, from: date) == parts[0],
+                  cal.component(.month, from: date) == parts[1],
+                  cal.component(.day, from: date) == parts[2] else { throw bad(field) }
+        }
+        guard let rows = rawReceipts as? [Any] else { throw bad("kein Array") }
+        let allowed: Set<String> = ["id", "date", "store", "currency", "totalCents", "source",
+                                    "photoFileName", "fingerprint", "bookedAt", "accountId", "positions"]
+        let positionAllowed: Set<String> = ["id", "product", "originalName", "language", "qty",
+                                            "unitPriceCents", "amountCents", "categoryId", "categoryIds",
+                                            "confidence", "transactionId"]
+        var seenIds = Set<String>()
+        for raw in rows {
+            guard let receipt = raw as? [String: Any] else { throw bad("Eintrag ist kein Objekt") }
+            guard Set(receipt.keys).isSubset(of: allowed) else { throw bad("unbekanntes Feld") }
+            let receiptId = try trimmed(receipt["id"], max: Int.max, "id")
+            guard seenIds.insert(receiptId).inserted else { throw bad("doppelte id") }
+            try dayValue(receipt["date"], "date")
+            _ = try trimmed(receipt["store"], max: 120, "store")
+            try optional(receipt, "currency") { value in
+                guard let text = value as? String,
+                      text.range(of: "^[A-Z]{3,5}$", options: .regularExpression) != nil else { throw bad("currency") }
+            }
+            try centsValue(receipt["totalCents"], positive: false, "totalCents")
+            guard let source = receipt["source"] as? String, ["camera", "file", "manual"].contains(source) else {
+                throw bad("source")
+            }
+            try optional(receipt, "photoFileName") { _ = try trimmed($0, max: 200, "photoFileName") }
+            try optional(receipt, "fingerprint") { _ = try trimmed($0, max: 64, "fingerprint") }
+            try optional(receipt, "bookedAt") { value in
+                guard let text = value as? String, !text.isEmpty else { throw bad("bookedAt") }
+            }
+            try optional(receipt, "accountId") { _ = try trimmed($0, max: Int.max, "accountId") }
+            guard let positions = receipt["positions"] as? [Any] else { throw bad("positions") }
+            guard !positions.isEmpty, positions.count <= 200 else { throw bad("positions") }
+            var seenPositionIds = Set<String>()
+            for rawPosition in positions {
+                guard let position = rawPosition as? [String: Any] else { throw bad("Position ist kein Objekt") }
+                guard Set(position.keys).isSubset(of: positionAllowed) else { throw bad("Position: unbekanntes Feld") }
+                let positionId = try trimmed(position["id"], max: Int.max, "Position: id")
+                guard seenPositionIds.insert(positionId).inserted else { throw bad("Position: doppelte id") }
+                _ = try trimmed(position["product"], max: 120, "Position: product")
+                try centsValue(position["amountCents"], positive: true, "Position: amountCents")
+                try optional(position, "originalName") { _ = try trimmed($0, max: 200, "Position: originalName") }
+                try optional(position, "language") { value in
+                    guard let text = value as? String,
+                          text.range(of: "^[a-z]{2,5}$", options: .regularExpression) != nil else { throw bad("Position: language") }
+                }
+                try optional(position, "qty") { value in
+                    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+                        throw bad("Position: qty")
+                    }
+                    let d = number.doubleValue
+                    guard d.isFinite, d > 0, d <= 10000, abs(d * 1000 - (d * 1000).rounded()) < 0.000001 else {
+                        throw bad("Position: qty")
+                    }
+                }
+                try optional(position, "unitPriceCents") { try centsValue($0, positive: false, "Position: unitPriceCents") }
+                try optional(position, "categoryId") { _ = try trimmed($0, max: Int.max, "Position: categoryId") }
+                try optional(position, "categoryIds") { value in
+                    guard let flags = value as? [Any] else { throw bad("Position: categoryIds") }
+                    guard flags.count <= 12 else { throw bad("Position: categoryIds") }
+                    var seen = Set<String>()
+                    for rawFlag in flags {
+                        let flag = try trimmed(rawFlag, max: Int.max, "Position: categoryIds")
+                        guard seen.insert(flag).inserted else { throw bad("Position: categoryIds doppelt") }
+                    }
+                }
+                try optional(position, "confidence") { value in
+                    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+                        throw bad("Position: confidence")
+                    }
+                    let d = number.doubleValue
+                    guard d.isFinite, d >= 0, d <= 1 else { throw bad("Position: confidence") }
+                }
+                try optional(position, "transactionId") { _ = try trimmed($0, max: Int.max, "Position: transactionId") }
+            }
         }
     }
 
@@ -676,7 +794,7 @@ final class NativeStore {
               let budgetHash = journal["budgetHash"] as? String, validHash(budgetHash),
               let writesLedger = journal["writesLedger"] as? NSNumber, CFGetTypeID(writesLedger) == CFBooleanGetTypeID(),
               candidateRequired.isSubset(of: Set(candidate.keys)),
-              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations", "importRules"]),
+              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations", "importRules", "receipts"]),
               candidate["budget"] is [String: Any], candidate["plans"] is [String: Any],
               candidate["goals"] is [Any], candidate["envelopes"] is [String: Any], candidate["refunds"] is [Any],
               (candidate["annotations"] == nil || candidate["annotations"] is [Any]) else {
@@ -845,6 +963,10 @@ final class NativeStore {
         }
         if let rawRules = root["importRules"] {
             try NativeJSON.validateImportRules(rawRules)
+        }
+        if let rawReceipts = root["receipts"] {
+            // Das Journal enthält kein Ledger: nur die Feldregeln, keine Buchungsreferenz.
+            try NativeJSON.validateReceipts(rawReceipts)
         }
         // Verteilungsmatrix: Ziele/Umschläge aus dem Kandidaten, Kategorie-/Wiederkehrend-Verweise nur im vollen Root.
         try NativeJSON.validateMatrix(root, full: false)

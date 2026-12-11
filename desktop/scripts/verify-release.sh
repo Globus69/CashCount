@@ -233,9 +233,29 @@ print(f'NATIVE_PASS_ASSERTIONS={count} HOST_COMPLETE={host} GITHUB_COMPLETE={git
 raise SystemExit(0 if valid else 1)
 PY
   record NATIVE_TESTS host-github-journal "$?"
+
+  (cd "$root/desktop/native/CashCountKit" && swift test --scratch-path "$run_dir/kit-build") \
+    > "$run_dir/kit-tests.log" 2>&1
+  kit_exit=$?
+  python3 - "$run_dir/kit-tests.log" "$run_dir/kit-tests.json" "$kit_exit" <<'PY'
+import json, re, sys
+from pathlib import Path
+log, output, code = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
+text = log.read_text(errors='replace')
+executed = [(int(a), int(b)) for a, b in re.findall(r'Executed (\d+) tests?, with (\d+) failures?', text)]
+tests = sum(item[0] for item in executed)
+failures = sum(item[1] for item in executed)
+valid = code == 0 and tests > 0 and failures == 0
+output.write_text(json.dumps({'processExit': code, 'tests': tests, 'failures': failures, 'validPass': valid}, indent=2) + '\n')
+print(f'KIT_TESTS={tests} KIT_FAILURES={failures} PROCESS_EXIT={code}')
+raise SystemExit(0 if valid else 1)
+PY
+  record CASHCOUNT_KIT_TESTS swiftpm "$?"
+
 else
   record NODE_TESTS deferred 77
   record NATIVE_TESTS deferred 77
+  record CASHCOUNT_KIT_TESTS deferred 77
 fi
 
 snapshot "$run_dir/sources-after.json" > "$run_dir/snapshot-after.log" 2>&1
