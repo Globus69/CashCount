@@ -8,7 +8,9 @@ project="$(cd "$(dirname "$0")/.." && pwd -P)"
 catalog_id="cashcount-budget"
 app_name="CashCount Budget"
 exe_name="CashCountBudget"
-bundle_id="de.sws.cashcount.budget"
+# Die Bundle-Kennung kommt aus der Konfiguration (eine Quelle je Identifier).
+bundle_id=$(python3 "$project/desktop/scripts/account/xcconfig_value.py" \
+  "$project/desktop/config/Signing.xcconfig" PRODUCT_BUNDLE_IDENTIFIER)
 
 # Alles, was in die App eingeht (siehe desktop/scripts/build-mac.sh).
 rel_paths=(
@@ -57,22 +59,18 @@ source_fp="$(fingerprint)"
 # 2. Vorhandenes Build-Skript (desktop/scripts/build-mac.sh) verwenden. Es schreibt fest nach
 #    <Wurzel>/desktop/build und löscht dort die alte App; deshalb läuft es in einer Arbeitskopie
 #    der App-Quellen in einem Zwischenordner, das bestehende desktop/build bleibt unberührt.
+# Das Build laeuft im echten Projekt, damit die Konfiguration an ihrem Platz
+# bleibt: build-mac.sh liest daraus die Bundle-Kennung und die Entitlements.
+# Geschrieben wird in einen Zwischenordner, desktop/build bleibt unberuehrt.
 work="$(mktemp -d "${TMPDIR:-/tmp}/cashcount-update.XXXXXX")"
-mkdir -p "$work/desktop/scripts" "$work/desktop/assets" "$work/desktop/native"
-cp "$project/desktop/scripts/build-mac.sh" "$work/desktop/scripts/build-mac.sh"
-cp "$project/desktop/index.html" "$work/desktop/index.html"
-[[ ! -f "$project/desktop/config.mjs" ]] || cp "$project/desktop/config.mjs" "$work/desktop/config.mjs"
-cp "$project/desktop/assets/CashCountBudget.icns" "$work/desktop/assets/"
-ditto "$project/desktop/ui" "$work/desktop/ui"
-ditto "$project/desktop/core" "$work/desktop/core"
-for f in "$project"/desktop/native/*.swift; do cp "$f" "$work/desktop/native/"; done
+mkdir -p "$work/build"
 
-print "Baue $app_name (Zwischenordner: $work) ..."
-if ! zsh "$work/desktop/scripts/build-mac.sh" > "$work/build.log" 2>&1; then
+print "Baue $app_name (Ausgabe: $work/build) ..."
+if ! zsh "$project/desktop/scripts/build-mac.sh" --build-root "$work/build" > "$work/build.log" 2>&1; then
   tail -n 15 "$work/build.log" >&2 || true
   fail "Build fehlgeschlagen (Protokoll: $work/build.log)."
 fi
-built="$work/desktop/build/$app_name.app"
+built="$work/build/$app_name.app"
 [[ -d "$built" ]] || fail "Build lieferte keine App (Protokoll: $work/build.log)."
 
 # 3. Signatur prüfen (ad hoc signiert).

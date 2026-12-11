@@ -3,16 +3,25 @@ set -euo pipefail
 
 project_root="${0:A:h:h:h}"
 desktop_root="$project_root/desktop"
-build_root="$desktop_root/build"
+# Das Ausgabeverzeichnis ist ueberschreibbar: der DevDashboard-Build schreibt
+# in einen Zwischenordner und laesst desktop/build unberuehrt.
+build_root="${CASHCOUNT_BUILD_ROOT:-$desktop_root/build}"
 app="$build_root/CashCount Budget.app"
-resources="$app/Contents/Resources/Desktop"
 stub=0
 check_only=0
 case "${1:-}" in
   --compile-stub) stub=1 ;;
   # Nur die UI-Modul-Vorprüfung ausführen (kein Build, keine Schreibzugriffe).
   --check-ui-modules) check_only=1 ;;
+  # Abweichendes Ausgabeverzeichnis (Dashboard-Build).
+  --build-root)
+    shift
+    build_root="$1"
+    app="$build_root/CashCount Budget.app"
+    ;;
 esac
+# Erst nach der Argumentauswertung: der Ausgabeordner kann abweichen.
+resources="$app/Contents/Resources/Desktop"
 if (( ! stub )) && [[ ! -f "$desktop_root/index.html" ]]; then
   print -u2 'desktop/index.html fehlt; für eine reine Host-Prüfung --compile-stub verwenden.'
   exit 2
