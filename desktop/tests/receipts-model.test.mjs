@@ -74,3 +74,15 @@ test('Die Belege reisen in der Desktop-Budgetdatei und bleiben im leeren Bestand
   assert.equal(filled.receipts.length, 1);
   assert.equal(filled.receipts[0].store, 'Lidl');
 });
+
+test('Die Buchungsart fehlt und wird als Ausgabe ergaenzt', () => {
+  const root = withLedger();
+  root.receipts = [receipt()];
+  assert.equal(normalizeDesktopData(root).receipts[0].direction, 'expense');
+});
+
+test('Eine ungueltige Buchungsart wird abgewiesen', () => {
+  const root = withLedger();
+  root.receipts = [receipt({ direction: 'beides' })];
+  assert.throws(() => normalizeDesktopData(root), /ENUM/);
+});

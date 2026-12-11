@@ -13,6 +13,7 @@ function fixture() {
   root.ledger.categories = [
     { id: 'food', name: 'Lebensmittel', type: 'expense' },
     { id: 'milk', name: 'Milchprodukte', type: 'expense', parentId: 'food' },
+    { id: 'consulting', name: 'Beratung', type: 'income' },
   ];
   return normalizeDesktopData(root);
 }
@@ -171,4 +172,63 @@ test('Die Auswertung zaehlt die Kosten je Beleg, Produkt und Kategorie', async (
   assert.equal(summary.categories[0].name, 'Milchprodukte');
   assert.equal(summary.totals.amountCents, 158);
   assert.equal(summarizeReceipts(booked.data, { month: '2026-04' }).receipts.length, 0);
+});
+
+test('Eine Ausgangsrechnung wird als Einnahme gebucht', async () => {
+  const data = createReceipt(fixture(), {
+    id: 'receipt-1', date: '2026-03-10', store: 'Kunden GmbH', totalCents: 5000,
+    direction: 'income', positions: [position('Beratung', 5000, 'consulting')],
+  });
+  const booked = await bookReceipt(data, 'receipt-1', { accountId: 'bank' });
+  assert.equal(booked.data.receipts[0].direction, 'income');
+  assert.equal(booked.data.ledger.transactions[0].type, 'income');
+  assert.equal(booked.data.ledger.transactions[0].categoryId, 'consulting');
+});
+
+test('Die Kategorie muss zur Buchungsart des Belegs passen', async () => {
+  const data = createReceipt(fixture(), {
+    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 129,
+    direction: 'income', positions: [position('Milch', 129)],
+  });
+  await assert.rejects(() => bookReceipt(data, 'receipt-1', { accountId: 'bank' }), /passt nicht zu einer Einnahme/);
+});
+
+test('Das Lernen schlaegt nur die Kategorie der passenden Art vor', async () => {
+  const first = createReceipt(fixture(), {
+    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 129,
+    positions: [position('Milch', 129)],
+  });
+  const booked = await bookReceipt(first, 'receipt-1', { accountId: 'bank' });
+  assert.equal(suggestReceiptCategory(booked.data, 'Milch').categoryId, 'milk');
+  assert.equal(suggestReceiptCategory(booked.data, 'Milch', 'income'), null,
+    'eine Ausgabe lernt keine Einnahme-Kategorie');
+});
+
+test('Das Lernen schlaegt die Einnahme-Kategorie vor', async () => {
+  const data = createReceipt(fixture(), {
+    id: 'receipt-1', date: '2026-03-10', store: 'Kunden GmbH', totalCents: 5000,
+    direction: 'income', positions: [position('Beratung', 5000, 'consulting')],
+  });
+  const booked = await bookReceipt(data, 'receipt-1', { accountId: 'bank' });
+  const suggestion = suggestReceiptCategory(booked.data, 'Beratung', 'income');
+  assert.equal(suggestion.categoryId, 'consulting');
+  assert.equal(suggestReceiptCategory(booked.data, 'Beratung'), null);
+});
+
+test('Die Auswertung trennt Ausgaben und Einnahmen', async () => {
+  const first = createReceipt(fixture(), {
+    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 158,
+    positions: [position('Milch', 129), position('Brot', 29)],
+  });
+  const withExpense = await bookReceipt(first, 'receipt-1', { accountId: 'bank' });
+  const second = createReceipt(withExpense.data, {
+    id: 'receipt-2', date: '2026-03-10', store: 'Kunden GmbH', totalCents: 5000,
+    direction: 'income', positions: [position('Beratung', 5000, 'consulting')],
+  });
+  const booked = await bookReceipt(second, 'receipt-2', { accountId: 'bank' });
+  const summary = summarizeReceipts(booked.data, {});
+  assert.equal(summary.totals.expenseCents, 158);
+  assert.equal(summary.totals.incomeCents, 5000);
+  assert.equal(summary.totals.amountCents, 5158);
+  assert.equal(summary.receipts.find(row => row.id === 'receipt-2').direction, 'income');
 });
