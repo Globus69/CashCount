@@ -11,6 +11,7 @@ function fixture() {
   root.ledger.categories = [
     { id: 'food', name: 'Lebensmittel', type: 'expense' },
     { id: 'milk', name: 'Milchprodukte', type: 'expense', parentId: 'food' },
+    { id: 'service', name: 'Dienstleistung', type: 'income' },
   ];
   let state = normalizeDesktopData(root);
   let writes = 0;
@@ -138,6 +139,47 @@ test('Die Buchung laesst sich zuruecknehmen', async () => {
     await settle();
     assert.equal(f.state.ledger.transactions.length, 0);
     assert.equal(f.state.receipts.length, 1, 'der Beleg bleibt bestehen');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Eine Ausgangsrechnung wird als Einnahme gebucht', async () => {
+  const f = fixture();
+  try {
+    const cleanup = mount(f.container, f.ctx);
+    await set(f.container, 'Buchungsart', 'income', 'change');
+    await set(f.container, 'Laden', 'Kunden GmbH');
+    await set(f.container, 'Belegsumme in Euro', '50,00');
+    await button(f.container, '+ Position hinzufuegen').fire('click');
+    await set(f.container, 'Produkt', 'Beratung');
+    await set(f.container, 'Betrag in Euro', '50,00');
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await settle();
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.equal(f.state.receipts[0].direction, 'income');
+    const transaction = f.state.ledger.transactions[0];
+    assert.equal(transaction.type, 'income');
+    assert.equal(transaction.categoryId, 'service');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Die Kategorien passen sich der Buchungsart an', async () => {
+  const f = fixture();
+  try {
+    const cleanup = mount(f.container, f.ctx);
+    await button(f.container, '+ Position hinzufuegen').fire('click');
+    await set(f.container, 'Buchungsart', 'income', 'change');
+    await set(f.container, 'Laden', 'Kunden GmbH');
+    await set(f.container, 'Belegsumme in Euro', '50,00');
+    await set(f.container, 'Produkt', 'Beratung');
+    await set(f.container, 'Betrag in Euro', '50,00');
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await settle();
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.equal(f.state.ledger.transactions[0].categoryId, 'service');
     cleanup();
   } finally { f.close(); }
 });

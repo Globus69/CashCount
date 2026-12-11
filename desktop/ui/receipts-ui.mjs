@@ -18,15 +18,19 @@ const field = (parent, text, control) => { const label = el('label'); label.appe
 const uuid = () => globalThis.crypto?.randomUUID?.() ?? 'receipt-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 
 const SOURCE_LABELS = { manual: 'Manuell erfasst', file: 'Foto-Datei', camera: 'Kameraaufnahme' };
+// Die Buchungsart: eine Eingangsrechnung ist eine Ausgabe, eine Ausgangsrechnung eine Einnahme.
+const DIRECTION_LABELS = { expense: 'Eingangsrechnung (Ausgabe)', income: 'Ausgangsrechnung (Einnahme)' };
 
-const leafCategories = data => {
+const leafCategories = (data, type = 'expense') => {
   const parents = new Set(data.ledger.categories.map(row => row.parentId).filter(Boolean));
-  return data.ledger.categories.filter(row => !row.archived && !parents.has(row.id) && (row.type === 'expense' || row.type === 'both'));
+  const wanted = type === 'income' ? 'income' : 'expense';
+  return data.ledger.categories.filter(row => !row.archived && !parents.has(row.id)
+    && (row.type === wanted || row.type === 'both'));
 };
 
-const newPosition = (data, product = '') => {
-  const suggestion = suggestReceiptCategory(data, product);
-  const categories = leafCategories(data);
+const newPosition = (data, product = '', direction = 'expense') => {
+  const suggestion = suggestReceiptCategory(data, product, direction);
+  const categories = leafCategories(data, direction);
   return {
     id: uuid(),
     product,
@@ -44,7 +48,7 @@ export function mount(container, ctx) {
   let busy = false;
   let error = '';
   let mode = 'form';
-  let draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
+  let draft = { date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', positions: [] };
   let review = null;
   let undoArmed = '';
   let keyState = null;
@@ -59,6 +63,23 @@ export function mount(container, ctx) {
   const setDraft = next => { draft = { ...draft, ...next }; };
   const setPosition = (id, patch) => {
     draft = { ...draft, positions: draft.positions.map(row => row.id === id ? { ...row, ...patch } : row) };
+  };
+
+  /// Passt die Kategorien der Positionen an die Buchungsart an: eine Kategorie
+  /// der falschen Art wird ersetzt, zuerst der Vorschlag aus frueheren Buchungen.
+  const refitCategories = (data, direction, positions) => {
+    const allowed = leafCategories(data, direction);
+    const allowedIds = new Set(allowed.map(row => row.id));
+    return positions.map(position => {
+      const keep = position.categoryIds.filter(id => allowedIds.has(id));
+      if (keep.length) return { ...position, categoryIds: keep };
+      const learned = suggestReceiptCategory(data, position.product, direction);
+      const categoryId = learned?.categoryId && allowedIds.has(learned.categoryId)
+        ? learned.categoryId
+        : (allowed[0]?.id ?? '');
+      const flags = (learned?.categoryIds ?? []).filter(flag => flag !== categoryId && allowedIds.has(flag));
+      return { ...position, categoryIds: categoryId ? [categoryId, ...flags] : [] };
+    });
   };
 
   function activeAccountId(data) {
@@ -80,6 +101,7 @@ export function mount(container, ctx) {
           store: receipt.store,
           total: (receipt.totalCents / 100).toFixed(2).replace('.', ','),
           source: receipt.source,
+          direction: receipt.direction === 'income' ? 'income' : 'expense',
           accountId: receipt.accountId ?? activeAccountId(data),
           positions: receipt.positions.map(position => ({
             id: position.id,
@@ -121,7 +143,7 @@ export function mount(container, ctx) {
       }));
       const accountId = activeAccountId(data);
       if (!accountId) throw new Error('Bitte ein aktives Konto waehlen.');
-      const payload = { date: draft.date, store: draft.store.trim(), totalCents, source: draft.source, positions };
+      const payload = { date: draft.date, store: draft.store.trim(), totalCents, source: draft.source, direction: draft.direction, positions };
       let withReceipt;
       if (review?.receiptId) withReceipt = updateReceipt(data, review.receiptId, payload);
       else withReceipt = createReceipt(data, payload);
@@ -189,7 +211,7 @@ export function mount(container, ctx) {
     product.disabled = busy;
     product.addEventListener('input', () => setPosition(position.id, { product: product.value }));
     product.addEventListener('change', () => {
-      const suggestion = suggestReceiptCategory(ctx.getData(), product.value);
+      const suggestion = suggestReceiptCategory(ctx.getData(), product.value, draft.direction);
       if (suggestion?.categoryId && !position.categoryIds.length) {
         setPosition(position.id, { categoryIds: [suggestion.categoryId, ...(suggestion.categoryIds ?? [])] });
         render();
@@ -227,9 +249,9 @@ export function mount(container, ctx) {
     categoryFlags({
       parent: flags,
       ctx,
-      categories: leafCategories(data),
+      categories: leafCategories(data, draft.direction),
       selected: position.categoryIds,
-      type: 'expense',
+      type: draft.direction,
       busy,
       onChange: ids => { setPosition(position.id, { categoryIds: ids }); render(); },
     });
@@ -249,6 +271,8 @@ export function mount(container, ctx) {
   function renderReview(root, data) {
     const panel = el('section', undefined, 'panel stack');
     panel.append(el('h3', 'Beleg pruefen'));
+    panel.append(el('p', 'Buchungsart: ' + DIRECTION_LABELS[draft.direction] + ' — jede Position wird eine '
+      + (draft.direction === 'income' ? 'Einnahme' : 'Ausgabe') + '.', 'muted'));
     const positions = draft.positions;
     const table = el('table');
     const head = el('tr');
@@ -288,6 +312,21 @@ export function mount(container, ctx) {
     account.value = activeAccountId(data);
     account.addEventListener('change', () => setDraft({ accountId: account.value }));
     field(grid, 'Konto', account);
+
+    const direction = el('select');
+    direction.disabled = busy;
+    for (const value of ['expense', 'income']) {
+      const option = el('option', DIRECTION_LABELS[value]);
+      option.value = value;
+      direction.append(option);
+    }
+    direction.value = draft.direction;
+    direction.addEventListener('change', () => {
+      const next = direction.value === 'income' ? 'income' : 'expense';
+      setDraft({ direction: next, positions: refitCategories(data, next, draft.positions) });
+      render();
+    });
+    field(grid, 'Buchungsart', direction);
     panel.append(grid);
 
     const actions = el('div', undefined, 'row');
@@ -308,13 +347,14 @@ export function mount(container, ctx) {
     if (receipts.length) {
       const table = el('table');
       const head = el('tr');
-      for (const label of ['Datum', 'Laden', 'Summe', 'Positionen', 'Status', 'Aktionen']) head.append(el('th', label));
+      for (const label of ['Datum', 'Laden', 'Art', 'Summe', 'Positionen', 'Status', 'Aktionen']) head.append(el('th', label));
       table.append(head);
       for (const receipt of receipts) {
         const booked = isReceiptBooked(data, receipt);
         const line = el('tr');
         line.append(el('td', receipt.date));
         line.append(el('td', receipt.store));
+        line.append(el('td', receipt.direction === 'income' ? 'Einnahme' : 'Ausgabe'));
         line.append(el('td', euroText(receipt.totalCents)));
         line.append(el('td', String(receipt.positions.length)));
         line.append(el('td', booked ? 'gebucht' : 'offen'));
@@ -378,8 +418,23 @@ export function mount(container, ctx) {
     source.value = draft.source;
     source.addEventListener('change', () => setDraft({ source: source.value }));
     field(grid, 'Herkunft', source);
+
+    const direction = el('select');
+    direction.disabled = busy;
+    for (const value of ['expense', 'income']) {
+      const option = el('option', DIRECTION_LABELS[value]);
+      option.value = value;
+      direction.append(option);
+    }
+    direction.value = draft.direction;
+    direction.addEventListener('change', () => {
+      const next = direction.value === 'income' ? 'income' : 'expense';
+      setDraft({ direction: next, positions: refitCategories(data, next, draft.positions) });
+      render();
+    });
+    field(grid, 'Buchungsart', direction);
     create.append(grid);
-    create.append(el('p', 'Kameraaufnahme und Bilddatei folgen mit der Kamera-Erfassung. Bis dahin wird der Beleg von Hand erfasst.', 'muted'));
+    create.append(el('p', 'Die Buchungsart erkennt die App beim Scannen von Belegen. Sie laesst sich hier wechseln.', 'muted'));
 
     const positions = el('div', undefined, 'stack');
     for (const [index, position] of draft.positions.entries()) positions.append(renderPositionRow(data, position, index));
@@ -397,7 +452,7 @@ export function mount(container, ctx) {
       'muted'));
     const actions = el('div', undefined, 'row');
     const add = button('+ Position hinzufuegen', () => {
-      draft = { ...draft, positions: [...draft.positions, newPosition(data)] };
+      draft = { ...draft, positions: [...draft.positions, newPosition(data, '', draft.direction)] };
       render();
     });
     add.disabled = busy;
@@ -413,11 +468,13 @@ export function mount(container, ctx) {
   /// aus frueheren Buchungen).
   function applyExtraction(payload, source) {
     const data = ctx.getData();
-    const categories = leafCategories(data);
+    // Die erkannte Buchungsart: eine Ausgangsrechnung ist eine Einnahme.
+    const direction = payload?.direction === 'income' ? 'income' : 'expense';
+    const categories = leafCategories(data, direction);
     const byName = new Map(categories.map(row => [row.name.trim().toLowerCase(), row.id]));
     const positions = (payload?.positions ?? []).map(row => {
       const hint = typeof row.categoryHint === 'string' ? row.categoryHint.trim().toLowerCase() : '';
-      const learned = suggestReceiptCategory(data, row.product);
+      const learned = suggestReceiptCategory(data, row.product, direction);
       const categoryId = byName.get(hint) ?? learned?.categoryId ?? categories[0]?.id ?? '';
       const flags = (learned?.categoryIds ?? []).filter(flag => flag !== categoryId);
       return {
@@ -439,9 +496,11 @@ export function mount(container, ctx) {
       store: String(payload.store ?? '').trim(),
       total: payload.totalCents === undefined ? '' : (Number(payload.totalCents) / 100).toFixed(2).replace('.', ','),
       source: source === 'file' ? 'file' : 'camera',
+      direction,
       positions,
     });
-    ctx.notify('Beleg gelesen: ' + positions.length + ' Positionen. Bitte pruefen und buchen.', 'success');
+    ctx.notify('Beleg gelesen: ' + positions.length + ' Positionen · ' + DIRECTION_LABELS[direction]
+      + '. Bitte pruefen und buchen.', 'success');
     render();
   }
 
@@ -497,7 +556,9 @@ export function mount(container, ctx) {
     const summary = summarizeReceipts(data, {});
     const evaluation = el('section', undefined, 'panel stack');
     evaluation.append(el('h3', 'Auswertung der Belege'));
-    evaluation.append(el('p', 'Buchungen aus Belegen: ' + summary.totals.bookings + ' · Summe: ' + euroText(summary.totals.amountCents), 'muted'));
+    evaluation.append(el('p', 'Buchungen aus Belegen: ' + summary.totals.bookings
+      + ' · Ausgaben: ' + euroText(summary.totals.expenseCents)
+      + ' · Einnahmen: ' + euroText(summary.totals.incomeCents), 'muted'));
     if (summary.products.length) {
       const table = el('table');
       const head = el('tr');
