@@ -53,9 +53,13 @@ der Extractor, die Keychain und die Warteschlange bleiben dieselben.
 
 ## E6 — Strukturierte Ausgabe mit Rückfall
 
-**Entschieden:** Die Claude-API wird mit strukturierter Ausgabe (`format: json_schema`) angefragt.
-Kennt das Modell sie nicht, fragt der Extractor ohne `format` erneut und verlangt reines JSON.
-Ein Beleg ohne lesbare Position ist ein Fehler, keine leere Buchung.
+**Entschieden:** Die Claude-API wird mit strukturierter Ausgabe (`output_config.format` mit
+`type: json_schema`) angefragt. Der frühere Parameter `format` wird von der API abgewiesen
+(`Extra inputs are not permitted`); `output_format` ist die veraltete Beta-Form. Das Schema muss
+für jedes Objekt `additionalProperties: false` setzen, sonst lehnt die API es ab. Kennt das Modell
+die strukturierte Ausgabe nicht, fragt der Extractor ohne sie erneut und verlangt reines JSON -
+der Parser schneidet dabei Markdown-Fences und Vorspann ab. Ein Beleg ohne lesbare Position ist
+ein Fehler, keine leere Buchung.
 
 ## E7 — Der Modellname ist einstellbar, nicht fest verdrahtet
 
@@ -67,7 +71,9 @@ gültigen Namen ein.
 
 **Hinweis (11.12.2026):** Der zuvor verwendete Name `claude-sonnet-4-5` ist von Anthropic
 abgeschaltet worden; ein abgeschaltetes Modell liefert einen API-Fehler. Für die Auswertung
-günstiger ist `claude-haiku-5-5` — beide Namen lassen sich eintragen.
+günstiger ist `claude-haiku-5-5` — beide Namen lassen sich eintragen. Die API verlangt außerdem
+ein Guthaben: ein Claude-Abo (Max/Pro) gilt dafür nicht, die API rechnet nach Guthaben in der
+Console ab.
 
 ## E8 — Die Buchungsart wird beim Scannen erkannt
 
