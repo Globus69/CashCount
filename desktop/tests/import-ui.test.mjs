@@ -173,3 +173,19 @@ test('Ohne Bestaetigung wird nichts gebucht', async () => {
   assert.equal(app.saves(), 0);
   app.cleanup();
 });
+
+test('Die Vorschau nennt den Waehrungstausch und den Fortschritt der Musterliste', async () => {
+  const app = setup();
+  const exchangeCsv = readFileSync(new URL('./fixtures/revolut-umtausch.csv', import.meta.url), 'utf8');
+  const file = all(app.root, 'input').find(node => node.type === 'file');
+  file.files = [{ name: 'umtausch.csv', size: exchangeCsv.length, text: async () => exchangeCsv }];
+  file.fire('change');
+  await tick();
+  const screen = text(app.root);
+  assert.match(screen, /Währungstausche/);
+  assert.match(screen, /2\.445,00 USD/);
+  assert.match(screen, /2\.087,06 EUR/);
+  assert.match(screen, /nicht gebucht/);
+  assert.match(screen, /von \d+ Mustern zugeordnet/);
+  app.cleanup();
+});

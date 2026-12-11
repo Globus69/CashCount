@@ -212,13 +212,50 @@ export function mount(container, ctx) {
     summary.append(table);
     root.append(summary);
 
-    const worklist = patternWorklist(parsed.rows, marks);
+    const exchanges = [];
+    const seenExchange = new Set();
+    for (const row of parsed.rows) {
+      const exchange = row.exchange;
+      if (!exchange) continue;
+      const key = [row.completedAtTime, exchange.fromAmountCents, exchange.fromCurrency,
+        exchange.toAmountCents, exchange.toCurrency].join('|');
+      if (seenExchange.has(key)) continue;
+      seenExchange.add(key);
+      exchanges.push({ row, exchange });
+    }
+    if (exchanges.length) {
+      const section = el('section', undefined, 'panel stack');
+      section.append(el('h3', 'Währungstausche'));
+      section.append(el('p', 'Ein Tausch steht in der Datei als zwei Zeilen mit demselben Zeitstempel: die abgegebene und die erhaltene Währung. Gebucht wird nichts - der Betrag lässt sich sonst keinem Konto zuordnen.', 'muted'));
+      const table = el('table');
+      const head = el('tr');
+      for (const label of ['Zeitpunkt', 'Abgegeben', 'Erhalten', 'Status']) head.append(el('th', label));
+      table.append(head);
+      for (const entry of exchanges) {
+        const line = el('tr');
+        line.append(
+          el('td', entry.row.completedAtTime ?? entry.row.date ?? '-'),
+          el('td', moneyText(entry.exchange.fromAmountCents, entry.exchange.fromCurrency)),
+          el('td', moneyText(entry.exchange.toAmountCents, entry.exchange.toCurrency)),
+          el('td', 'nicht gebucht'),
+        );
+        table.append(line);
+      }
+      section.append(table);
+      root.append(section);
+    }
+
+    // Die Musterliste nach Gewicht: die groesssten Muster zuerst, damit die
+    // Zuordnung den groessten Teil der Zeilen abdeckt.
+    const worklist = patternWorklist(parsed.rows, marks)
+      .sort((a, b) => b.count - a.count || a.pattern.localeCompare(b.pattern));
+
     const assigned = worklist.filter(group => ruleOf(group.pattern));
     const open = worklist.filter(group => !ruleOf(group.pattern));
     const shown = [...assigned, ...open.slice(0, MAX_PATTERNS)];
     const list = el('section', undefined, 'panel stack');
     list.append(el('h3', 'Muster zuordnen'));
-    list.append(el('p', 'Jedes Muster wird einer Buchungsart zugeordnet. Die Zuordnung wird eine Regel und gilt für die nächsten Importe.', 'muted'));
+    list.append(el('p', assigned.length + ' von ' + worklist.length + ' Mustern zugeordnet. Jedes Muster wird einer Buchungsart zugeordnet. Die Zuordnung wird eine Regel und gilt für die nächsten Importe.', 'muted'));
     if (!open.length) list.append(el('p', 'Alle Muster sind zugeordnet.', 'muted'));
     if (open.length > MAX_PATTERNS) {
       list.append(el('p', `${open.length - MAX_PATTERNS} weitere Muster sind noch nicht zugeordnet. Sie stehen in der Musterliste der Datei.`, 'muted'));
