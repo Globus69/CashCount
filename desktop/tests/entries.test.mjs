@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyDesktopData } from '../core/model.mjs';
 import { accountBalanceAt, previewAccountCalibration } from '../core/accounts.mjs';
-import { addEntryCategory, entryCategories, parseEuroCents, recordEntry } from '../core/entries.mjs';
+import { addEntryCategory, entryCategories, parseEuroCents, recordEntry, renameEntryCategory } from '../core/entries.mjs';
 
 function fixture() {
   const data = createEmptyDesktopData();
@@ -54,4 +54,16 @@ test('new entries respect the recording start and category creation makes a new 
   assert.ok(entryCategories(next,'expense').some(r=>r.id==='new-cat'));
   assert.throws(()=>addEntryCategory(next,{id:'duplicate',name:'einkauf',type:'expense'}));
   assert.throws(()=>addEntryCategory(root,{id:'expense',name:'Other',type:'expense'}));
+});
+
+test('eine Kategorie laesst sich umbenennen, ohne ihre Kennung zu verlieren',()=>{
+  const root=fixture();
+  const next=renameEntryCategory(root,{id:'expense',name:'  Test Ausgabe neu  '});
+  const renamed=next.ledger.categories.find(r=>r.id==='expense');
+  assert.equal(renamed.name,'Test Ausgabe neu');
+  assert.equal(renamed.type,'expense');
+  assert.throws(()=>renameEntryCategory(next,{id:'expense',name:'test einnahme'}),/bereits vorhanden/);
+  assert.throws(()=>renameEntryCategory(next,{id:'expense',name:''}),/1 bis 120/);
+  assert.throws(()=>renameEntryCategory(next,{id:'gibt-es-nicht',name:'Sonstiges'}),/existiert nicht/);
+  assert.equal(root.ledger.categories.find(r=>r.id==='expense').name,'Test Ausgabe');
 });

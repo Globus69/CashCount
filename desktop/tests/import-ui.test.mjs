@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { mount } from '../ui/import-ui.mjs';
+import { NEW_CATEGORY } from '../ui/category-picker.mjs';
 import { parseCsv } from '../core/statements/csv.mjs';
 import { revolutAdapter } from '../core/statements/revolut.mjs';
 import { desktopSnapshot, IDS } from './integration/fixtures.mjs';
@@ -187,5 +188,46 @@ test('Die Vorschau nennt den Waehrungstausch und den Fortschritt der Musterliste
   assert.match(screen, /2\.087,06 EUR/);
   assert.match(screen, /nicht gebucht/);
   assert.match(screen, /von \d+ Mustern zugeordnet/);
+  app.cleanup();
+});
+
+test('In der Musterliste laesst sich eine Kategorie on the fly anlegen', async () => {
+  const app = setup();
+  const file = all(app.root, 'input').find(node => node.type === 'file');
+  file.files = [{ name: 'kontoauszug.csv', size: csv.length, text: async () => csv }];
+  file.fire('change');
+  await tick();
+  const accountSelect = all(app.root, 'select')[0];
+  accountSelect.value = IDS.bank;
+  accountSelect.fire('change');
+  await tick();
+  const targetSelect = all(all(app.root, 'table')[1], 'tr')[1];
+  const target = all(targetSelect, 'select')[0];
+  target.value = 'expense';
+  target.fire('change');
+  await tick();
+  const rowOf = () => all(app.root, 'tr').find(node => all(node, 'select')
+    .some(control => all(control, 'option').some(option => option.textContent.includes('Neue Kategorie anlegen'))));
+  const row = rowOf();
+  assert.ok(row, 'die Musterliste bietet das Anlegen einer Kategorie an');
+  const categorySelect = all(row, 'select').find(control => all(control, 'option')
+    .some(option => option.textContent.includes('Neue Kategorie anlegen')));
+  categorySelect.value = NEW_CATEGORY;
+  categorySelect.fire('change');
+  await tick();
+  const nameInput = all(app.root, 'input').find(node => node.type === 'text');
+  assert.ok(nameInput, 'das Anlegen fragt den Namen ab');
+  nameInput.value = 'Test Neu';
+  nameInput.fire('input');
+  const create = all(app.root, 'button').find(node => node.textContent.includes('Kategorie anlegen'));
+  assert.ok(create, 'das Anlegen wird ausgefuehrt');
+  create.fire('click');
+  await waitFor(() => app.saves() > 0);
+  const created = app.data().ledger.categories.find(entry => entry.name === 'Test Neu');
+  assert.ok(created, 'die Kategorie wurde angelegt');
+  const after = rowOf();
+  const selected = all(after, 'select').find(control => all(control, 'option')
+    .some(option => option.textContent.includes('Neue Kategorie anlegen')));
+  assert.equal(selected.value, created.id, 'die neue Kategorie ist ausgewaehlt');
   app.cleanup();
 });

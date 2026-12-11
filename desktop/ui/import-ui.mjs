@@ -3,6 +3,7 @@ import { applyImportPlan, buildImportPlan } from '../core/import-plan.mjs';
 import { importBatches, undoImport } from '../core/import-batch.mjs';
 import { classifyRows, createRule, patternWorklist, summarizeClasses } from '../core/import-rules.mjs';
 import { entryCategories } from '../core/entries.mjs';
+import { categoryPicker } from './category-picker.mjs';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_PATTERNS = 120;
@@ -53,6 +54,19 @@ export function mount(container, ctx) {
       return;
     }
     rules = [...rules, createRule({ id: uuid(), pattern, ...patch })];
+  }
+
+  // Ohne Kategorie fehlt das Feld ganz: eine leere Angabe waere keine gueltige Referenz.
+  function setCategory(pattern, categoryId) {
+    const rule = ruleOf(pattern);
+    if (!rule) return;
+    if (categoryId) { setRule(pattern, { categoryId }); return; }
+    rules = rules.map(entry => {
+      if (entry.pattern !== pattern) return entry;
+      const copy = { ...entry };
+      delete copy.categoryId;
+      return copy;
+    });
   }
 
   function ruleOf(pattern) {
@@ -284,10 +298,8 @@ export function mount(container, ctx) {
       const detail = el('td');
       if (rule?.target === 'expense' || rule?.target === 'income') {
         const categories = entryCategories(data, rule.target);
-        const categorySelect = select([['', 'Bitte Kategorie wählen'], ...categories.map(row => [row.id, row.name])], rule.categoryId ?? '');
-        categorySelect.disabled = busy;
-        categorySelect.addEventListener('change', () => { setRule(group.pattern, { categoryId: categorySelect.value }); });
-        detail.append(categorySelect);
+        categoryPicker({ parent: detail, ctx, categories, value: rule.categoryId ?? '', type: rule.target, busy,
+          onChange: id => { setCategory(group.pattern, id); render(); } });
       } else if (rule?.target === 'transfer') {
         const counterSelect = select([['', 'Bitte Gegenkonto wählen'], ...accounts.filter(row => row.id !== accountId).map(row => [row.id, row.name])], rule.counterAccountId ?? '');
         counterSelect.disabled = busy;

@@ -69,3 +69,19 @@ export function addEntryCategory(data, { id, name, type }) {
   next.ledger.categories.push({ id, name: clean, type });
   return normalizeDesktopData(next);
 }
+
+/**
+ * Eine Kategorie wird nur umbenannt: ihre ID bleibt erhalten, damit Buchungen,
+ * Importregeln und Kategorielimits ihre Verweise behalten.
+ */
+export function renameEntryCategory(data, { id, name }) {
+  const next = normalizeDesktopData(data);
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean || clean.length > 120) throw new Error('Bitte einen Kategorienamen mit 1 bis 120 Zeichen eingeben.');
+  const category = next.ledger.categories.find(row => row.id === id);
+  if (!category) throw new Error('Diese Kategorie existiert nicht.');
+  if (next.ledger.categories.some(row => row.id !== id && row.name.trim().toLocaleLowerCase('de') === clean.toLocaleLowerCase('de')))
+    throw new Error('Eine Kategorie mit diesem Namen ist bereits vorhanden.');
+  category.name = clean;
+  return normalizeDesktopData(next);
+}
