@@ -10,6 +10,10 @@
 
 export const TODO_UPDATED = '2026-12-11';
 
+// Fragen sind offene Entscheidungen, keine Arbeitspakete: sie brauchen eine
+// Antwort des Nutzers, bevor daraus eine Iteration wird.
+export const TODO_KIND = Object.freeze({ punkt: 'Punkt', frage: 'Frage' });
+
 export const TODO_STATUS = Object.freeze({
   offen: 'offen',
   laeuft: 'in Arbeit',
@@ -119,6 +123,31 @@ export const TODO_ITEMS = Object.freeze([
     strand: 'revolut', id: 'R3', status: TODO_STATUS.offen,
     title: 'Zuordnung der Importzeilen',
     detail: 'In der echten Datei brauchen 925 Zeilen eine Kategorie und 12 Zeilen ein Gegenkonto; die Zuordnung erfolgt im Screen Muster zuordnen.',
+  },
+  {
+    strand: 'revolut', id: 'F13', kind: TODO_KIND.frage, status: TODO_STATUS.offen,
+    title: 'Waehrungstausch buchen?',
+    detail: 'Das Ledger kann eine Mehrwaehrungs-Umbuchung abbilden (toAmountCents). Gebucht wird der Tausch weiterhin nicht (F7). Zum Buchen braeuchte es ein Konto je Waehrung (im Widerspruch zu F9) oder eine eigene Kontenwahl fuer die Tauschzeilen.',
+  },
+  {
+    strand: 'revolut', id: 'F14', kind: TODO_KIND.frage, status: TODO_STATUS.offen,
+    title: 'yearly auch auf dem iPhone materialisieren?',
+    detail: 'isDue kennt jetzt quarterly und halfyearly. yearly bleibt laut Vertrag ein Desktop-Zusatz - der iPhone bucht jaehrliche Regeln nicht.',
+  },
+  {
+    strand: 'account', id: 'Q2', kind: TODO_KIND.frage, status: TODO_STATUS.offen,
+    title: 'Bundle-ID-Korrektur jetzt oder im Umzugspaket?',
+    detail: 'Entschieden ist die Korrektur de.sws.habitshealh.ios zu de.sws.habitshealth.ios. Ausgefuehrt ist sie noch nicht: Container und Keychain werden beim Teamwechsel ohnehin neu vergeben (Teil D).',
+  },
+  {
+    strand: 'account', id: 'F15', kind: TODO_KIND.frage, status: TODO_STATUS.offen,
+    title: 'Apple-Frist: Portal-Schritte vor Teil D?',
+    detail: 'Das kostenlose Profil laeuft am 18.12.2026 ab. Team-ID und App-IDs sind Portal-Schritte und liegen ausserhalb des Repositories.',
+  },
+  {
+    strand: 'account', id: 'F16', kind: TODO_KIND.frage, status: TODO_STATUS.offen,
+    title: 'Bundle-ID im DevDashboard-Skript auf die Konfiguration umstellen?',
+    detail: 'Die Bundle-ID wird inzwischen aus desktop/config/Signing.xcconfig gelesen. Offen ist, ob das Skript darueber hinaus Version und Anzeigename aus der Konfiguration beziehen soll.',
   },
 ]);
 
