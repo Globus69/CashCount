@@ -11,6 +11,7 @@ if (typeof globalThis.structuredClone !== 'function') {
 const pages = [
   ['entries', 'Erfassen', './entries-ui.mjs'],
   ['import', 'Import', './import-ui.mjs'],
+  ['contracts', 'Verträge', './contracts-ui.mjs'],
   ['budget', 'Budget', './budgets-ui.mjs'],
   ['distribution', 'Verteilung', './distribution-ui.mjs'],
   ['expenses', 'Ausgaben', './expenses-ui.mjs'],
