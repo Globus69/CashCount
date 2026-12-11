@@ -530,6 +530,29 @@ test('inline single-item annotation: save with suggestion chips, cancel, clear, 
   }
 });
 
+test('inline single-item assignment changes the category of the booking', async () => {
+  const f = createFixture();
+  try {
+    const cleanup = mount(f.container, f.ctx);
+    const mobCard = cards(f.container).find((c) => c.dataset.transactionId === 'tx-mobility');
+    assert.ok(mobCard);
+    await button(mobCard, 'Zuordnen').fire('click');
+    const editor = find(f.container, 'form', (n) => n.className === 'inline-editor');
+    assert.ok(editor);
+    const categorySelect = field(editor, 'Kategorie');
+    assert.ok(categorySelect, 'die Zuordnung fragt die Kategorie ab');
+    categorySelect.value = 'cat-rent';
+    await categorySelect.fire('change');
+    await button(editor, 'Zuordnung speichern').fire('click');
+    await settle();
+    assert.equal(f.state.ledger.transactions.find((t) => t.id === 'tx-mobility').categoryId, 'cat-rent');
+    assert.equal(descendants(f.container).filter((n) => n.className === 'inline-editor').length, 0);
+    cleanup();
+  } finally {
+    f.teardown();
+  }
+});
+
 test('save failure and validation error show alert and preserve editable draft', async () => {
   const f = createFixture({ failUpdate: true });
   try {

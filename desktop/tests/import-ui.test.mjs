@@ -191,6 +191,54 @@ test('Die Vorschau nennt den Waehrungstausch und den Fortschritt der Musterliste
   app.cleanup();
 });
 
+test('Nach dem Buchen bleibt die Datei geladen und ein zweiter Durchlauf bucht nur die neue Zeile', async () => {
+  const app = setup();
+  const file = all(app.root, 'input').find(node => node.type === 'file');
+  file.files = [{ name: 'kontoauszug.csv', size: csv.length, text: async () => csv }];
+  file.fire('change');
+  await tick();
+  const accountSelect = all(app.root, 'select')[0];
+  accountSelect.value = IDS.bank;
+  accountSelect.fire('change');
+  await tick();
+  const rowOf = description => all(app.root, 'tr').find(row => text(row).includes(description));
+  const assign = async (description, categoryId) => {
+    const target = all(rowOf(description), 'select')[0];
+    target.value = 'expense';
+    target.fire('change');
+    await tick();
+    const categorySelect = all(rowOf(description), 'select').find(control => all(control, 'option')
+      .some(option => option.textContent.includes('Bitte Kategorie wählen')));
+    assert.ok(categorySelect, `${description}: die Kategorie wird abgefragt`);
+    categorySelect.value = categoryId;
+    categorySelect.fire('change');
+    await tick();
+  };
+  const book = async target => {
+    // Die Bestaetigung des Imports - nicht die Rueckgangs-Checkbox der Vorliste.
+    const label = all(app.root, 'label').find(node => text(node).includes('Import bestätigen'));
+    const checkbox = all(label, 'input').find(node => node.type === 'checkbox');
+    assert.ok(checkbox, 'die Importbestaetigung wird abgefragt');
+    checkbox.checked = true;
+    checkbox.fire('change');
+    const submit = all(app.root, 'button').find(node => node.textContent.includes('Import buchen'));
+    submit.fire('click');
+    await waitFor(() => app.saves() >= target);
+  };
+  await assign('Beispielkaffee', IDS.food);
+  await book(1);
+  const afterFirst = app.data().ledger.transactions.length;
+  assert.ok(afterFirst >= 1, 'die zugeordnete Zeile wurde gebucht');
+  assert.match(text(app.root), /Import gebucht: \d+ Buchungen/);
+  assert.match(text(app.root), /Muster zuordnen/);
+  assert.match(text(app.root), /Datei: kontoauszug\.csv/);
+  await assign('To Musterfirma GmbH', IDS.food);
+  await book(2);
+  assert.equal(app.saves(), 2, `zweiter Durchlauf: ${text(app.root)}`);
+  assert.equal(app.data().ledger.transactions.length, afterFirst + 1, 'nur die neue Zeile kam dazu');
+  app.cleanup();
+});
+
 test('In der Musterliste laesst sich eine Kategorie on the fly anlegen', async () => {
   const app = setup();
   const file = all(app.root, 'input').find(node => node.type === 'file');

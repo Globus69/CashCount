@@ -45,6 +45,7 @@ export function mount(container, ctx) {
   let rules = [];
   let accountId = '';
   let confirm = false;
+  let bookedCount = 0;
   let undoChecks = {};
 
   function setRule(pattern, patch) {
@@ -84,6 +85,7 @@ export function mount(container, ctx) {
       const detected = detectStatement(text);
       parsed = detected.adapter.parse(text, { rows: detected.rows });
       rules = (ctx.getData().importRules ?? []).map(rule => ({ ...rule }));
+      bookedCount = 0;
     } catch (cause) {
       parsed = null;
       error = cause.message || String(cause);
@@ -109,11 +111,18 @@ export function mount(container, ctx) {
         importedAt: new Date().toISOString(),
         feeCategoryId: uuid(),
       });
+      if (!(plan.bookings ?? []).length) {
+        confirm = false;
+        ctx.notify('Keine neuen Zeilen: diese Datei ist bereits vollstaendig gebucht.', 'info');
+        return;
+      }
       const next = applyImportPlan(current, plan);
       await ctx.updateData(next, { reason: 'import', createBackup: true, allowReplace: true });
       ctx.notify(`Import gebucht: ${plan.stats.bookings} Buchungen.`, 'success');
-      parsed = null;
-      fileName = '';
+      // Datei und Zuordnung bleiben stehen: Muster ohne Kategorie lassen sich
+      // danach zuweisen und in einem zweiten Schritt buchen. Bereits gebuchte
+      // Zeilen ueberspringt die Duplikaterkennung.
+      bookedCount += plan.stats.bookings;
       confirm = false;
       rules = (ctx.getData().importRules ?? []).map(rule => ({ ...rule }));
     } catch (cause) {
@@ -196,6 +205,9 @@ export function mount(container, ctx) {
     }
 
     root.append(el('p', `Datei: ${fileName} · ${parsed.stats.total} Zeilen gelesen · ${parsed.currencies.join(', ')}`, 'muted'));
+    if (bookedCount) {
+      root.append(el('p', `Import gebucht: ${bookedCount} Buchungen. Die Datei bleibt geladen: Muster ohne Kategorie lassen sich weiter zuweisen und danach erneut buchen. Bereits gebuchte Zeilen werden übersprungen.`, 'muted'));
+    }
     if (parsed.warnings.length) {
       root.append(el('p', `${parsed.warnings.length} Hinweise zur Datei. Die betroffenen Zeilen bleiben in der Vorschau.`, 'muted'));
     }

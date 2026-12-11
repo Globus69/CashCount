@@ -13,6 +13,8 @@ import {
   upsertTransactionAnnotation,
 } from '../core/expenses.mjs';
 import { isCalendarMonth } from '../core/model.mjs';
+import { assignTransactionCategory, entryCategories } from '../core/entries.mjs';
+import { categoryPicker } from './category-picker.mjs';
 
 const FLOW_OPTIONS = Object.freeze([
   ['expense', 'Ausgaben'],
@@ -297,7 +299,7 @@ export function mount(container, ctx) {
       return;
     }
     editingId = item.id;
-    draft = draftFromAnnotation(item.annotation);
+    draft = { ...draftFromAnnotation(item.annotation), categoryId: item.categoryId };
     editorError = '';
     editorErrorField = '';
     render();
@@ -336,7 +338,10 @@ export function mount(container, ctx) {
         tags: parseTagList(draft.tagsText),
         note: draft.note.trim() || null,
       };
-      const next = upsertTransactionAnnotation(ctx.getData(), editingId, patch);
+      const data = ctx.getData();
+      const before = data.ledger.transactions.find(row => row.id === editingId)?.categoryId ?? '';
+      let next = upsertTransactionAnnotation(data, editingId, patch);
+      if (draft.categoryId !== before) next = assignTransactionCategory(next, { transactionId: editingId, categoryId: draft.categoryId });
       await ctx.updateData(next);
       editingId = null;
       draft = null;
@@ -426,6 +431,22 @@ export function mount(container, ctx) {
     scopeSelect.addEventListener('change', () => { draft.scope = scopeSelect.value; });
     controlsByField.scope = scopeSelect;
     fieldsGrid.append(makeField('exp-edit-scope', 'Bereich', scopeSelect));
+
+    // Die Kategorie der Buchung laesst sich on the fly zuweisen: Auswahl,
+    // Anlegen und Umbenennen liegen in einem Bedienelement.
+    const ledger = ctx.getData().ledger;
+    const current = ledger.categories.find(row => row.id === draft.categoryId);
+    const categories = entryCategories(ctx.getData(), item.type);
+    const categoryList = current && !categories.some(row => row.id === current.id) ? [...categories, current] : categories;
+    categoryPicker({
+      parent: fieldsGrid,
+      ctx,
+      categories: categoryList,
+      value: draft.categoryId,
+      type: item.type,
+      busy,
+      onChange: id => { draft.categoryId = id; },
+    });
 
     const merchantBlock = el('div', undefined, 'stack');
     const merchantInput = el('input');

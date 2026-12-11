@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyDesktopData } from '../core/model.mjs';
 import { accountBalanceAt, previewAccountCalibration } from '../core/accounts.mjs';
-import { addEntryCategory, entryCategories, parseEuroCents, recordEntry, renameEntryCategory } from '../core/entries.mjs';
+import { addEntryCategory, assignTransactionCategory, entryCategories, parseEuroCents, recordEntry, renameEntryCategory } from '../core/entries.mjs';
 
 function fixture() {
   const data = createEmptyDesktopData();
@@ -54,6 +54,17 @@ test('new entries respect the recording start and category creation makes a new 
   assert.ok(entryCategories(next,'expense').some(r=>r.id==='new-cat'));
   assert.throws(()=>addEntryCategory(next,{id:'duplicate',name:'einkauf',type:'expense'}));
   assert.throws(()=>addEntryCategory(root,{id:'expense',name:'Other',type:'expense'}));
+});
+
+test('einer Buchung laesst sich eine andere Kategorie zuweisen',()=>{
+  const root=fixture();
+  const booked=recordEntry(root,expense);
+  const next=assignTransactionCategory(booked,{transactionId:'entry',categoryId:'both'});
+  assert.equal(next.ledger.transactions[0].categoryId,'both');
+  assert.throws(()=>assignTransactionCategory(next,{transactionId:'entry',categoryId:'income'}),/Buchungsart/);
+  assert.throws(()=>assignTransactionCategory(next,{transactionId:'gibt-es-nicht',categoryId:'both'}),/existiert nicht/);
+  assert.throws(()=>assignTransactionCategory(next,{transactionId:'entry',categoryId:'gibt-es-nicht'}),/vorhandene Kategorie/);
+  assert.equal(booked.ledger.transactions[0].categoryId,'expense');
 });
 
 test('eine Kategorie laesst sich umbenennen, ohne ihre Kennung zu verlieren',()=>{
