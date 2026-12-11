@@ -101,3 +101,7 @@
 .budgets-screen dd{margin:0}
 .budgets-hint{color:#46616a;font-size:14px;margin:.75rem 0 0}
 @media(max-width:42rem){.budgets-screen dl{grid-template-columns:1fr}.budgets-screen dd{margin-bottom:.65rem}}
+.nav-group{margin:16px 0 2px;padding:0 15px;font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#8fb6b2}
+.nav-group:first-child{margin-top:0}
+.nav-separator{border:0;border-top:1px solid #2a5b64;margin:18px 12px}
+@media(max-width:760px){.nav-group,.nav-separator{display:none}}

@@ -9,23 +9,48 @@ if (typeof globalThis.structuredClone !== 'function') {
   globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));
 }
 
-const pages = [
-  ['entries', 'Erfassen', './entries-ui.mjs'],
-  ['categories', 'Kategorien', './categories-ui.mjs'],
-  ['import', 'Import', './import-ui.mjs'],
-  ['receipts', 'Belege', './receipts-ui.mjs'],
-  ['contracts', 'Verträge', './contracts-ui.mjs'],
-  ['budget', 'Budget', './budgets-ui.mjs'],
-  ['distribution', 'Verteilung', './distribution-ui.mjs'],
-  ['expenses', 'Ausgaben', './expenses-ui.mjs'],
-  ['analytics', 'Auswertungen', './analytics-ui.mjs'],
-  ['goals', 'Ziele', './goals-ui.mjs'],
-  ['planning', 'Planung', './planning-ui.mjs'],
-  ['envelopes', 'Umschläge', './envelopes-ui.mjs'],
-  ['refunds', 'Erstattungen', './refunds-ui.mjs'],
-  ['settings', 'Einstellungen', './settings-ui.mjs'],
-  ['todo', 'TODO', './todo-ui.mjs'],
+// Die Navigation ist nach Aufgaben gegliedert: erst die Eingaben, dann das
+// Prüfen, dann das Planen, dann das Verwalten. Die Gruppenüberschriften
+// orientieren nur - angeklickt wird der Eintrag darunter. Das TODO steht
+// getrennt am Ende: es ist kein Arbeitsbereich, sondern der Ausblick.
+const NAV_GROUPS = [
+  {
+    id: 'eingaben', label: 'Eingaben',
+    items: [
+      ['entries', 'Erfassen', './entries-ui.mjs'],
+      ['receipts', 'Belege', './receipts-ui.mjs'],
+      ['import', 'Import', './import-ui.mjs'],
+    ],
+  },
+  {
+    id: 'pruefen', label: 'Prüfen',
+    items: [
+      ['expenses', 'Ausgaben', './expenses-ui.mjs'],
+      ['analytics', 'Auswertungen', './analytics-ui.mjs'],
+      ['refunds', 'Erstattungen', './refunds-ui.mjs'],
+      ['contracts', 'Verträge', './contracts-ui.mjs'],
+    ],
+  },
+  {
+    id: 'planen', label: 'Planen',
+    items: [
+      ['budget', 'Budget', './budgets-ui.mjs'],
+      ['distribution', 'Verteilung', './distribution-ui.mjs'],
+      ['envelopes', 'Umschläge', './envelopes-ui.mjs'],
+      ['goals', 'Ziele', './goals-ui.mjs'],
+      ['planning', 'Planung', './planning-ui.mjs'],
+    ],
+  },
+  {
+    id: 'verwalten', label: 'Verwalten',
+    items: [
+      ['categories', 'Kategorien', './categories-ui.mjs'],
+      ['settings', 'Einstellungen', './settings-ui.mjs'],
+    ],
+  },
 ];
+const NAV_LAST = [['todo', 'TODO', './todo-ui.mjs']];
+const pages = [...NAV_GROUPS.flatMap(group => group.items), ...NAV_LAST];
 
 export function localToday(now = new Date()) {
   const y = String(now.getFullYear()).padStart(4, '0');
@@ -633,12 +658,20 @@ export function mountApp(root = document) {
     // Ansicht wartet nicht auf Datei und Hash.
     if (!loadError) await refreshPublishedState();
   }
-  for (const [key, label] of pages) {
+  const navButton = (key, label) => {
     const item = button(label, () => select(key));
     item.className = 'nav-button';
     item.dataset.page = key;
-    navigation.append(item);
+    return item;
+  };
+  for (const group of NAV_GROUPS) {
+    const heading = node('h2', group.label, 'nav-group');
+    heading.id = 'nav-group-' + group.id;
+    navigation.append(heading);
+    for (const [key, label] of group.items) navigation.append(navButton(key, label));
   }
+  navigation.append(node('hr', undefined, 'nav-separator'));
+  for (const [key, label] of NAV_LAST) navigation.append(navButton(key, label));
   load();
   return { store, select, reload: load, getSyncStatus, syncNow, updateData: save, refreshSyncState };
 }
