@@ -581,3 +581,29 @@ test('invalid import rules in the remote budget are rejected as SYNC_FORMAT with
   }
   assert.equal(t.calls.filter(x => x[0] === 'write').length, 2);
 });
+
+test('contract fields on recurring rules survive push, inspect and pull byte for byte', async () => {
+  const t = fake(), c = createSyncClient(t), local = withBudget();
+  local.ledger.recurring = [{
+    id: 'synthetic-contract', type: 'expense', amountCents: 1299, accountId: IDS.bank, categoryId: IDS.food,
+    interval: 'quarterly', startDate: '2026-01-12', anchorDay: 12, active: true,
+    kind: 'subscription', provider: 'Netflix', subtype: 'Standard',
+    expectedAmountCents: 1299, amountToleranceCents: 100, toleranceDays: 3,
+    match: { patterns: ['netflix'] }, attributes: { noticePeriod: 30 }, status: 'active',
+    amountHistory: [{ date: '2026-01-12', fromCents: 1200, toCents: 1299 }], autoBook: false,
+  }];
+  const before = JSON.stringify(normalizeDesktopData(local));
+  const point = (await c.inspect(local)).checkpoint;
+  const pushed = await c.push(local, point, { confirmed: true });
+  assert.equal(pushed.status, 'synced');
+  const stored = JSON.parse(t.files.get(LEDGER_FILE).content);
+  assert.equal(stored.recurring[0].provider, 'Netflix');
+  assert.equal(stored.recurring[0].kind, 'subscription');
+  assert.equal(stored.recurring[0].interval, 'quarterly');
+  assert.equal(stored.recurring[0].autoBook, false);
+  assert.deepEqual(stored.recurring[0].amountHistory, [{ date: '2026-01-12', fromCents: 1200, toCents: 1299 }]);
+  const fresh = createSyncClient(t);
+  const pulled = await fresh.pull(local, pushed.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.equal(JSON.stringify(pulled.data), before);
+});

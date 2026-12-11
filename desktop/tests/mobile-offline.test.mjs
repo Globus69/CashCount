@@ -22,3 +22,12 @@ test('the iOS offline shell contains every local HTML asset, including place lea
   }
   assert.ok(cached.has('js/places.js'));
 });
+
+test('the mobile backup keeps unknown contract fields and honours autoBook',()=>{
+  const root=resolve(dirname(fileURLToPath(import.meta.url)),'../../src');
+  const db=readFileSync(resolve(root,'js/db.js'),'utf8');
+  assert.match(db,/const value = \{ \.\.\.row \}/,'the backup import copies every field of a record');
+  assert.match(db,/recurring: await listRecurring\(\)/,'the backup export writes the recurring rules as they are');
+  const app=readFileSync(resolve(root,'js/app.js'),'utf8');
+  assert.match(app,/if \(r\.autoBook === false\) continue;/,'the iPhone does not materialize contracts from the import');
+});
