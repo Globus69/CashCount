@@ -743,6 +743,45 @@ ist belegt: `tests/sync.test.mjs` zeigt, dass die Vertragsfelder Push und Pull b
 `tests/mobile-offline.test.mjs` zeigt, dass der mobile Backup-Import jeden Record-Feld mitnimmt
 und der iPhone `autoBook: false` nicht materialisiert.
 
+### 7.8 Revolut-Restarbeit (11.12.2026)
+
+Nach der Entscheidung vom 11.12.2026 wird zuerst die Revolut-Restarbeit abgeschlossen, bevor die
+Belegerfassung beginnt. Drei Punkte:
+
+**(a) Mehrwährungs-Umbuchung.** Revolut schreibt **je Waehrungstausch zwei Zeilen** mit
+**denselben Abschlusszeitstempel**: eine in der abgegebenen, eine in der erhaltenen Waehrung.
+Der Adapter paart sie (`core/statements/revolut.mjs`): genau zwei Zeilen mit demselben
+Zeitstempel, gegenlaeufiges Vorzeichen und verschiedene Waehrungen ergeben ein Paar. Beide Zeilen
+tragen danach `exchange = {fromAmountCents, fromCurrency, toAmountCents, toCurrency}`.
+
+* Mehr als zwei Zeilen mit demselben Zeitstempel: Warnung `EXCHANGE_AMBIGUOUS`, **kein** Raten.
+* Gegenprobe an der echten Datei: 2 Paare — 2.445,00 USD → 2.087,06 EUR (29.04.2026 09:46:36)
+  und 0,04 USD → 0,03 EUR (12.10.2026 05:56:46).
+
+Das Ledger kann eine solche Umbuchung nun abbilden: `transfers[]` erlaubt zusaetzlich
+`fromCurrency?`, `toCurrency?` und `toAmountCents?` (positiver Cent-Integer). Der Saldo rechnet
+beim Zielkonto den umgerechneten Betrag (`toAmountCents ?? amountCents`) — im Mac-Kern und
+auf dem iPhone gleich. `toAmountCents` ohne `toCurrency` ist ungueltig; eine Waehrungskennung
+muss aus drei bis fuenf Grossbuchstaben bestehen.
+
+**Gebucht wird der Tausch weiterhin nicht** (F7): die Vorschau nennt beide Seiten
+(„Währungstausch: 2.445,00 USD → 2.087,06 EUR — nicht gebucht“), die Zeilen bleiben in der
+Vorschau. Siehe die offene Frage F13.
+
+**(b) Materialisierung auf dem iPhone (F12 geschlossen).** `isDue` in `src/js/app.js` kennt jetzt
+`quarterly` und `halfyearly`: der Anker faellt in jedem 3. bzw. 6. Monat ab dem Startmonat.
+`yearly` bleibt ein Desktop-Zusatz (Vertrag: der Termin folgt Monat und Tag von `startDate`).
+
+**(c) Vorschau.** Der Screen „Import“ zeigt die Waehrungstausche als eigene Liste und die
+Musterliste **nach Gewicht** (die groesssten Muster zuerst) mit dem Fortschritt
+(„X von Y Mustern zugeordnet“). Das ist die Unterstuetzung fuer die Zuordnung der 925 Zeilen ohne
+Kategorie und der 12 Zeilen ohne Gegenkonto: die Zuordnung selbst erfolgt durch den Nutzer im
+Screen, jede Bestaetigung wird eine Regel.
+
+Zusaetzlich ist der Warntext der Datei an F9 angepasst: bei mehreren Waehrungen wird nicht mehr
+auf ein Konto je Waehrung verwiesen, sondern darauf, dass nicht umgerechnet wird und die
+Zuordnung einmal fuer die ganze Datei erfolgt.
+
 ## 8. Risiken und Fallstricke
 
 | # | Risiko | Wirkung | Gegenmassnahme |
@@ -779,17 +818,18 @@ und der iPhone `autoBook: false` nicht materialisiert.
 | **F10** | **Fingerprint-Definition** (Abweichung vom Auftrag) | Der Kontostand läuft über den Exportzeitraum; mit ihm im Fingerprint wäre derselbe Vorgang in einem späteren Export **nicht** mehr erkennbar | **beantwortet und umgesetzt:** Fingerprint über Begleitzeitstempel (Sekunden), Typ, Produkt, Währung, Betrag in Cent, normalisierte Beschreibung. Kontostand als `import.balanceCents`, nur Zusatzhinweis. Laufende Nummer bei Kollision innerhalb einer Datei, Rückfall auf Datum + laufende Nummer bei fehlender Uhrzeit |
 
 | **F11** | **Vertragszuordnung ueber Textmuster:** ein Vertrag findet seine Buchungen ueber `match.patterns` (normalisierter Text). | ein Muster trifft nur den exakt normalisierten Text; eine geaenderte Beschreibung loest den Vertrag | **als Entwurfsentscheid umgesetzt:** Der Verweis `recurringId` wird bewusst **nicht** gesetzt — sonst aenderte sich der Fingerabdruck der Buchung und der Import-Rueckgang wuerde mit `IMPORT_EDITED` verweigern. Eine geaenderte Beschreibung loest den Vertrag; der Nutzer legt ihn dann neu an. Alternative fuer spaeter: Zuordnung ueber Kategorie und Konto statt ueber Text. |
-| **F12** | **Materialisierung auf dem iPhone:** `isDue` in `src/js/app.js` kennt nur `daily`, `weekly` und `monthly`. | ein Vertrag mit `quarterly` oder `halfyearly` wuerde vom iPhone nie gebucht | **als Luecke markiert:** Die aus dem Import stammenden Vertraege tragen `autoBook: false` und werden ohnehin nicht materialisiert. Handvertraege plant der Mac ueber `forecast.mjs`; der iPhone bucht sie nicht. Eine Erweiterung von `isDue` ist ein eigenes Paket. |
+| **F12** | **Materialisierung auf dem iPhone:** `isDue` in `src/js/app.js` kennt nur `daily`, `weekly` und `monthly`. | ein Vertrag mit `quarterly` oder `halfyearly` wuerde vom iPhone nie gebucht | **geschlossen (Abschnitt 7.8):** `isDue` kennt jetzt `quarterly` und `halfyearly`; der Anker faellt in jedem 3. bzw. 6. Monat ab dem Startmonat. `yearly` bleibt ein Desktop-Zusatz. |
+| **F13** | **Waehrungstausch buchen:** Die Umtauschpaare sind belegt (2.445,00 USD → 2.087,06 EUR). Sollen sie als Umbuchung zwischen zwei Konten gebucht werden? | das Ledger kann es abbilden (`toAmountCents`), aber F9 fuehrt **ein** Konto fuer die ganze Datei — ein Tausch zwischen zwei Kontoen setzt zwei Konten voraus | **offen, bewusst nicht gebucht (F7):** Die Zeilen bleiben in der Vorschau und werden mit beiden Seiten benannt. Zum Buchen braeuchte es entweder ein Konto je Waehrung (im Widerspruch zu F9) oder eine eigene Kontenwahl fuer die Tauschzeilen. Die Entscheidung faellt mit der Frage, ob das Konto-Modell eine Waehrungsdimension bekommt. |
 ---
 
 ## 10. Abnahme-Kriterien für dieses Paket
 
 1. Dieses Dokument ist freigegeben.
 2. `docs/import/DATENMODELL.md` ist die verbindliche Grundlage für P1–P8.
-3. Alle offenen Fragen F1–F12 sind beantwortet oder als bewusst offen markiert.
+3. Alle offenen Fragen F1–F13 sind beantwortet oder als bewusst offen markiert.
 4. Der Änderungskatalog (Abschnitt 6) wird bei jeder Umsetzung abgearbeitet und im Code
    nachvollziehbar gehalten.
-5. **Stand der Umsetzung:** 654 Node-Tests grün, 487 native Assertions, `desktop/scripts/verify-release.sh`
+5. **Stand der Umsetzung:** 664 Node-Tests grün, 487 native Assertions, `desktop/scripts/verify-release.sh`
    meldet `STATUS=PASS` (Ressourcenabschluss, Quellsyntax, Node- und Native-Tests, Snapshot stabil,
    mobile Baseline). Die Vertragsfelder überstehen den Sync byteweise (`tests/sync.test.mjs`), der
    mobile Backup-Import nimmt jeden Record-Feld mit (`tests/mobile-offline.test.mjs`).
