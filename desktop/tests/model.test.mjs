@@ -406,3 +406,59 @@ test('import rules keep references to deleted categories, accounts and contracts
   assert.equal(result.importRules[0].accountId, 'geloeschtes-konto');
   assert.equal(result.importRules[0].recurringId, 'geloeschter-vertrag');
 });
+
+// --- Mehrwaehrungs-Umbuchung (Revolut-Restarbeit) --------------------------
+
+test('Eine Umbuchung darf zwei Betraege und zwei Waehrungen tragen', () => {
+  const d = fixture();
+  d.ledger.transfers.push({
+    id: 'fx', date: '2024-03-02', amountCents: 244500,
+    fromAccountId: 'bank', toAccountId: 'cash',
+    fromCurrency: 'USD', toCurrency: 'EUR', toAmountCents: 208706,
+  });
+  const normalized = normalizeDesktopData(d);
+  const transfer = normalized.ledger.transfers.find(row => row.id === 'fx');
+  assert.equal(transfer.fromCurrency, 'USD');
+  assert.equal(transfer.toCurrency, 'EUR');
+  assert.equal(transfer.toAmountCents, 208706);
+  assert.equal(transfer.amountCents, 244500);
+});
+
+test('Der Saldo rechnet beim Zielkonto den umgerechneten Betrag', () => {
+  const d = fixture();
+  d.ledger.transfers.push({
+    id: 'fx', date: '2024-03-02', amountCents: 244500,
+    fromAccountId: 'bank', toAccountId: 'cash',
+    fromCurrency: 'USD', toCurrency: 'EUR', toAmountCents: 208706,
+  });
+  const ledger = validateLedger(d.ledger);
+  const balances = new Map(ledger.accounts.map(a => [a.id, a.startBalanceCents]));
+  for (const t of ledger.transactions) {
+    balances.set(t.accountId, balances.get(t.accountId) + (t.type === 'income' ? t.amountCents : -t.amountCents));
+  }
+  for (const t of ledger.transfers) {
+    balances.set(t.fromAccountId, balances.get(t.fromAccountId) - t.amountCents);
+    balances.set(t.toAccountId, balances.get(t.toAccountId) + (t.toAmountCents ?? t.amountCents));
+  }
+  // Startsaldo plus die Fixture-Buchungen: 400 Einnahme auf bank, 1000 Ausgabe auf cash.
+  assert.equal(balances.get('bank'), 5000 + 400 + 50 - 244500);
+  assert.equal(balances.get('cash'), -100 - 1000 - 50 + 208706);
+});
+
+test('Eine Umbuchung ohne Waehrung zum Zielbetrag wird abgewiesen', () => {
+  const d = fixture();
+  d.ledger.transfers.push({
+    id: 'fx', date: '2024-03-02', amountCents: 244500,
+    fromAccountId: 'bank', toAccountId: 'cash', toAmountCents: 208706,
+  });
+  assert.throws(() => normalizeDesktopData(d), /toCurrency/);
+});
+
+test('Eine Waehrungskennung muss aus Grossbuchstaben bestehen', () => {
+  const d = fixture();
+  d.ledger.transfers.push({
+    id: 'fx', date: '2024-03-02', amountCents: 244500,
+    fromAccountId: 'bank', toAccountId: 'cash', fromCurrency: 'usd', toCurrency: 'EUR', toAmountCents: 208706,
+  });
+  assert.throws(() => normalizeDesktopData(d), /fromCurrency/);
+});

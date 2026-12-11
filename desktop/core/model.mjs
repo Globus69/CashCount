@@ -92,6 +92,8 @@ export function monthOfDay(value) {
   return value.slice(0, 7);
 }
 const day = (v, p) => isCalendarDay(v) ? v : fail('DATE', p);
+// Eine Waehrungskennung: drei bis fuenf Grossbuchstaben (EUR, USD, ...).
+const currency = (v, p) => typeof v === 'string' && /^[A-Z]{3,5}$/.test(v) ? v : fail('CURRENCY', p);
 const month = (v, p) => isCalendarMonth(v) ? v : fail('MONTH', p);
 const cents = (v, p) => assertSafeCents(v, p);
 const positive = (v, p) => assertSafeCents(v, p, { positive: true });
@@ -255,6 +257,13 @@ export function validateLedger(input) {
     ref(id(t.fromAccountId, `${p}.fromAccountId`), accounts, `${p}.fromAccountId`);
     ref(id(t.toAccountId, `${p}.toAccountId`), accounts, `${p}.toAccountId`);
     if (t.fromAccountId === t.toAccountId) fail('REFERENCE', `${p}.toAccountId`);
+    // Mehrwaehrungs-Umbuchung: der Betrag im Zielkonto kann sich vom Betrag im
+    // Quellkonto unterscheiden (Waehrungstausch). Beide Betraege bleiben
+    // Cent-Integer; die Waehrungen stehen als Kennung an der Umbuchung.
+    optional(t, 'fromCurrency', currency, p);
+    optional(t, 'toCurrency', currency, p);
+    optional(t, 'toAmountCents', positive, p);
+    if (t.toAmountCents != null && t.toCurrency == null) fail('REFERENCE', `${p}.toCurrency`);
   });
   // Sum exactly and check the final balance independent of array order.
   const balances = new Map(l.accounts.map(a => [a.id, BigInt(a.startBalanceCents)]));
@@ -262,7 +271,9 @@ export function validateLedger(input) {
     balances.get(t.accountId) + BigInt(t.type === 'income' ? t.amountCents : -t.amountCents));
   for (const t of l.transfers) {
     balances.set(t.fromAccountId, balances.get(t.fromAccountId) - BigInt(t.amountCents));
-    balances.set(t.toAccountId, balances.get(t.toAccountId) + BigInt(t.amountCents));
+    // Bei einer Mehrwaehrungs-Umbuchung traegt das Zielkonto den umgerechneten
+    // Betrag; sonst ist es derselbe Betrag.
+    balances.set(t.toAccountId, balances.get(t.toAccountId) + BigInt(t.toAmountCents ?? t.amountCents));
   }
   for (const [accountId, balance] of balances)
     if (balance > BigInt(Number.MAX_SAFE_INTEGER) || balance < BigInt(Number.MIN_SAFE_INTEGER))

@@ -297,3 +297,53 @@ test('Die Gebuehrbehandlung bleibt offen, wenn der Kontostand nicht passt', () =
   assert.equal(result.rows[0].feeTreatment, 'unknown');
   assert.ok(result.warnings.some(w => w.code === 'FEE_TREATMENT_UNCERTAIN'));
 });
+
+// --- Waehrungstausch: die Paarbildung (F7/R1) -----------------------------
+
+test('Ein Waehrungstausch wird aus zwei Zeilen mit demselben Zeitstempel gebildet', () => {
+  const text = fixture('revolut-umtausch.csv');
+  const detected = detectStatement(text);
+  const parsed = revolutAdapter.parse(text, { rows: detected.rows });
+  assert.equal(parsed.exchangePairs.length, 2, 'zwei eindeutige Paare, eines mehrdeutig');
+  const pair = parsed.exchangePairs[0];
+  assert.equal(pair.timestamp, '2026-04-29 09:46:36');
+  assert.deepEqual(pair.exchange, {
+    fromAmountCents: 244500, fromCurrency: 'USD',
+    toAmountCents: 208706, toCurrency: 'EUR',
+  });
+  const withExchange = parsed.rows.filter(row => row.exchange);
+  assert.equal(withExchange.length, 4, 'die Zeilen beider Paare tragen die Angabe');
+  assert.deepEqual(withExchange[0].exchange, pair.exchange);
+  assert.deepEqual(withExchange[1].exchange, pair.exchange);
+});
+
+test('Ein mehrdeutiger Waehrungstausch wird gemeldet und nicht geraten', () => {
+  const text = fixture('revolut-umtausch.csv');
+  const detected = detectStatement(text);
+  const parsed = revolutAdapter.parse(text, { rows: detected.rows });
+  const ambiguous = parsed.warnings.filter(warning => warning.code === 'EXCHANGE_AMBIGUOUS');
+  assert.equal(ambiguous.length, 1);
+  assert.match(ambiguous[0].message, /3 Umtauschzeilen/);
+  const atTime = parsed.rows.filter(row => row.completedAtTime === '2026-11-01 10:00:00');
+  assert.equal(atTime.length, 3);
+  assert.ok(atTime.every(row => row.exchange === undefined), 'ohne eindeutiges Paar keine Angabe');
+});
+
+test('Die Waehrungen einer Datei werden nicht umgerechnet (F9)', () => {
+  const text = fixture('revolut-umtausch.csv');
+  const detected = detectStatement(text);
+  const parsed = revolutAdapter.parse(text, { rows: detected.rows });
+  assert.deepEqual(parsed.currencies.sort(), ['EUR', 'GBP', 'USD']);
+  const warning = parsed.warnings.find(entry => entry.code === 'MULTIPLE_CURRENCIES');
+  assert.ok(warning, 'die Datei meldet ihre Waehrungen');
+  assert.match(warning.message, /nicht umgerechnet/);
+  assert.doesNotMatch(warning.message, /eigenes Konto/);
+});
+
+test('Der Adapter liefert den Zeitstempel des Abschlusses fuer die Paarbildung', () => {
+  const text = fixture('revolut-umtausch.csv');
+  const detected = detectStatement(text);
+  const parsed = revolutAdapter.parse(text, { rows: detected.rows });
+  assert.equal(parsed.rows[0].completedAtTime, '2026-04-29 09:46:36');
+  assert.equal(parsed.rows[0].date, '2026-04-29');
+});

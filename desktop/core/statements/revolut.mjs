@@ -25,6 +25,49 @@ function cellAt(cells, index) {
 //   den Kontostand ist "Betrag minus Gebuehr". Die Datei belegt das an sieben
 //   Zeilen; der Adapter prueft es am Kontostand der Vorzeile derselben Waehrung,
 //   statt es anzunehmen.
+// Waehrungstausche: Revolut schreibt je Tausch **zwei** Zeilen mit demselben
+// Abschlusszeitstempel - eine in der abgegebenen, eine in der erhaltenen
+// Waehrung. Nur so laesst sich der Umrechnungsbetrag belegen; eine einzelne
+// Zeile nennt immer nur eine Waehrung.
+function pairExchanges(rows, warnings) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (row.route !== 'exchange' || !row.completedAtTime) continue;
+    if (!groups.has(row.completedAtTime)) groups.set(row.completedAtTime, []);
+    groups.get(row.completedAtTime).push(row);
+  }
+  const pairs = [];
+  for (const [timestamp, group] of groups) {
+    if (group.length !== 2) {
+      if (group.length > 1) {
+        warnings.push({
+          code: 'EXCHANGE_AMBIGUOUS',
+          rowIndex: group[0].rowIndex,
+          message: `Zum Zeitpunkt ${timestamp} liegen ${group.length} Umtauschzeilen vor - die Zuordnung ist nicht eindeutig.`,
+        });
+      }
+      continue;
+    }
+    const [first, second] = group;
+    const firstNegative = Number(first.amountCents ?? 0) < 0;
+    const secondNegative = Number(second.amountCents ?? 0) < 0;
+    if (firstNegative === secondNegative) continue;
+    if (!first.currency || !second.currency || first.currency === second.currency) continue;
+    const from = firstNegative ? first : second;
+    const to = firstNegative ? second : first;
+    const exchange = {
+      fromAmountCents: Math.abs(Number(from.amountCents)),
+      fromCurrency: from.currency,
+      toAmountCents: Math.abs(Number(to.amountCents)),
+      toCurrency: to.currency,
+    };
+    from.exchange = exchange;
+    to.exchange = exchange;
+    pairs.push({ timestamp, exchange, rowIndexes: [from.rowIndex, to.rowIndex] });
+  }
+  return pairs;
+}
+
 export const revolutAdapter = defineAdapter({
   id: 'revolut',
   label: 'Revolut (Privatkonto, CSV)',
@@ -62,6 +105,7 @@ export const revolutAdapter = defineAdapter({
       const startedAt = parseStatementDay(cellAt(cells, columns.started));
       const startedAtTime = parseStatementTimestamp(cellAt(cells, columns.started));
       const completedAt = parseStatementDay(cellAt(cells, columns.completed));
+      const completedAtTime = parseStatementTimestamp(cellAt(cells, columns.completed));
       const date = completedAt ?? startedAt;
 
       const { token: typeToken, route } = routeOfType(typeRaw);
@@ -211,6 +255,7 @@ export const revolutAdapter = defineAdapter({
         startedAt,
         startedAtTime,
         completedAt,
+        completedAtTime,
         description,
         amountCents,
         feeCents,
@@ -224,12 +269,14 @@ export const revolutAdapter = defineAdapter({
       });
     }
 
+    const exchangePairs = pairExchanges(parsed, warnings);
+
     if (currencies.size > 1) {
       warnings.push({
         code: 'MULTIPLE_CURRENCIES',
         rowIndex: null,
         message: `Die Datei enthaelt ${currencies.size} Waehrungen (${[...currencies].join(', ')}). `
-          + 'Fuer jede Waehrung muss ein eigenes Konto gewaehlt werden.',
+          + 'Es wird nicht umgerechnet; die Zuordnung erfolgt einmal fuer die ganze Datei.',
       });
     }
 
@@ -239,6 +286,7 @@ export const revolutAdapter = defineAdapter({
       skipped: parsed.filter(row => !row.bookable).length,
       feeRows: parsed.filter(row => row.feeCents > 0).length,
       currencies: currencies.size,
+      exchangePairs: exchangePairs.length,
     };
 
     return {
@@ -246,6 +294,7 @@ export const revolutAdapter = defineAdapter({
       columns,
       currencies: [...currencies],
       rows: parsed,
+      exchangePairs,
       warnings,
       stats,
     };

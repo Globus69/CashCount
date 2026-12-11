@@ -15,6 +15,15 @@ const defaultIdFactory = () => {
 
 const noteOf = row => String(row?.description ?? '').trim().slice(0, MAX_NOTE);
 
+// Der Text eines Waehrungstauschs in der Vorschau: "2.445,00 USD -> 2.087,06 EUR".
+const amountText = cents => `${(Number(cents ?? 0) / 100).toFixed(2)}`;
+const exchangeReason = row => {
+  const exchange = row?.exchange;
+  if (!exchange) return 'Waehrungstausch - nicht gebucht';
+  return `Waehrungstausch: ${amountText(exchange.fromAmountCents)} ${exchange.fromCurrency} -> `
+    + `${amountText(exchange.toAmountCents)} ${exchange.toCurrency} - nicht gebucht`;
+};
+
 const hasFeeCategory = categories => categories.some(category => (
   category && typeof category.name === 'string'
   && category.name.trim().toLowerCase() === FEE_CATEGORY_NAME.toLowerCase()
@@ -138,7 +147,9 @@ export async function buildImportPlan(options = {}) {
       });
       booked = true;
     } else if (mark.class === 'exchange') {
-      skippedRows.push({ index, reason: 'Waehrungstausch - nicht gebucht' });
+      // Der Waehrungstausch wird nicht gebucht (F7). Die Vorschau nennt aber
+      // beide Seiten, wenn die Datei sie als Paar ausweist.
+      skippedRows.push({ index, reason: exchangeReason(row) });
     } else if (mark.class === 'ignore') {
       skippedRows.push({ index, reason: 'Regel ignoriert die Zeile' });
     } else {

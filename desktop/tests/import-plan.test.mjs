@@ -137,3 +137,29 @@ test('Der Plan laesst sich in den Bestand schreiben', async () => {
   assert.equal(transfer.toAccountId, 'konto-spar');
   assert.equal(transfer.amountCents, 10000);
 });
+
+// --- Waehrungstausch in der Vorschau (Revolut-Restarbeit) ------------------
+
+test('Der Waehrungstausch wird nicht gebucht, aber in der Vorschau benannt', async () => {
+  const text = readFileSync(new URL('./fixtures/revolut-umtausch.csv', import.meta.url), 'utf8');
+  const exchangeRows = revolutAdapter.parse(text, { rows: parseCsv(text, {}) }).rows;
+  const result = await buildImportPlan({
+    rows: exchangeRows,
+    rules: [],
+    transactions: [],
+    annotations: [],
+    accounts: ACCOUNTS,
+    categories: CATEGORIES,
+    accountId: 'konto-revolut',
+    batchId: 'batch-fx',
+    importedAt: '2026-04-29T10:00:00Z',
+    feeCategoryId: 'cat-bankgebuehren',
+    idFactory: (() => { let counter = 0; return () => `id-${++counter}`; })(),
+  });
+  assert.equal(result.bookings.length, 0, 'ein Waehrungstausch wird nicht gebucht');
+  const reasons = result.skippedRows.map(entry => entry.reason);
+  const named = reasons.filter(reason => reason.includes('2445.00 USD -> 2087.06 EUR'));
+  assert.equal(named.length, 2, 'beide Zeilen des Paares nennen den Umrechnungsbetrag');
+  const ambiguous = reasons.filter(reason => reason === 'Waehrungstausch - nicht gebucht');
+  assert.equal(ambiguous.length, 3, 'die mehrdeutigen Zeilen bleiben ohne Umrechnungsangabe');
+});
