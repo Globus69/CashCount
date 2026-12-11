@@ -442,12 +442,13 @@ export function mount(container, ctx) {
     const imageActions = el('div', undefined, 'row');
     const pick = button('Belegbild wählen …', () => pickImage(), 'primary');
     pick.disabled = busy;
-    const keyButton = button('Claude API-Key', () => setKey());
+    const keyButton = button('Claude API-Key und Modell', () => setKey());
     keyButton.disabled = busy;
     imageActions.append(pick, keyButton);
     create.append(imageActions);
     create.append(el('p', keyState?.hasKey
-      ? 'API-Key hinterlegt. Belege werden beim Klicken auf „Belegbild wählen" ausgewertet.'
+      ? 'API-Key hinterlegt. Modell: ' + (keyState.model || 'unbekannt')
+        + '. Belege werden beim Klicken auf „Belegbild wählen" ausgewertet.'
       : 'Für die Auswertung der Belege wird ein Claude API-Key benötigt (Keychain, nur auf diesem Gerät).',
       'muted'));
     const actions = el('div', undefined, 'row');
@@ -524,7 +525,8 @@ export function mount(container, ctx) {
     if (busy) return;
     try {
       await ctx.nativeRequest('receipt.setKey', null);
-      keyState = { hasKey: true };
+      try { keyState = await ctx.nativeRequest('receipt.keyStatus', null); }
+      catch { keyState = { hasKey: true }; }
       ctx.notify('API-Key in der Keychain gespeichert.', 'success');
     } catch (cause) {
       if (cause?.code === 'USER_CANCELLED') return;

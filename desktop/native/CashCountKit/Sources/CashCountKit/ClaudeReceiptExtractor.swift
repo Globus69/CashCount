@@ -21,6 +21,12 @@ extension URLSession: ReceiptTransport {
 /// Das Ergebnis ist eine reine Datentruktur: der Host schickt sie an den
 /// Pruefbildschirm, der JavaScript-Kern bucht daraus die Buchungen.
 public struct ClaudeReceiptExtractor: ReceiptExtractor {
+    /// Das Standardmodell der Auswertung. Anthropic hat `claude-sonnet-4-5`
+    /// abgeschaltet; ein abgeschaltetes Modell liefert einen API-Fehler.
+    /// Der Name steht in der Konfiguration und laesst sich in der Mac-Huelle
+    /// umstellen (Einstellungen des Systems, kein Geheimnis).
+    public static let defaultModel = "claude-sonnet-5-5"
+
     public struct Configuration {
         public var endpoint: URL
         public var model: String
@@ -28,7 +34,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         public var maxTokens: Int
 
         public init(endpoint: URL = URL(string: "https://api.anthropic.com/v1/messages")!,
-                    model: String = "claude-sonnet-4-5",
+                    model: String = ClaudeReceiptExtractor.defaultModel,
                     apiVersion: String = "2026-10-21",
                     maxTokens: Int = 4096) {
             self.endpoint = endpoint

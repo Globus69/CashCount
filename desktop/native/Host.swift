@@ -262,7 +262,8 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard let configuredRepo else { throw NativeError.transport("GITHUB_CONFIG", "Repository zuerst konfigurieren") }
             try store.discardSyncJournal(repo: configuredRepo)
             return ["saved": true]
-        case "receipt.keyStatus": return ["hasKey": ReceiptService.shared.hasAPIKey()]
+        case "receipt.keyStatus": return ["hasKey": ReceiptService.shared.hasAPIKey(),
+                                           "model": ReceiptService.shared.modelName]
         case "receipt.queue": return ReceiptService.shared.queueState()
         case "exportBackup": throw NativeError.unavailable
         case "github": throw NativeError.unavailable
@@ -364,7 +365,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let pick = NSMenuItem(title: "Belegbild wählen …", action: #selector(pickReceiptImage), keyEquivalent: "")
         pick.target = self
         belegMenu.addItem(pick)
-        let key = NSMenuItem(title: "Claude API-Key …", action: #selector(editReceiptAPIKey), keyEquivalent: "")
+        let key = NSMenuItem(title: "Claude API-Key und Modell …", action: #selector(editReceiptAPIKey), keyEquivalent: "")
         key.target = self
         belegMenu.addItem(key)
         belegItem.submenu = belegMenu
@@ -408,26 +409,51 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     @objc private func editReceiptAPIKey() {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
-        guard let key = askForAPIKey() else { return }
+        guard let answer = askForAPIKeyAndModel() else { return }
         do {
-            try ReceiptService.shared.setAPIKey(key)
-            presentMessage(title: "Key gespeichert", text: "Der Key liegt in der Keychain dieses Geräts.")
+            if let key = answer.key { try ReceiptService.shared.setAPIKey(key) }
+            ReceiptService.shared.setModelName(answer.model)
+            presentMessage(title: "Key gespeichert",
+                           text: "Der Key liegt in der Keychain dieses Geräts. Ausgewertet wird mit dem Modell "
+                               + ReceiptService.shared.modelName + ".")
         } catch {
             presentMessage(title: "Key nicht gespeichert", text: error.localizedDescription)
         }
     }
 
-    /// Die native Abfrage des Keys: der Key beruehrt das WebView nie.
-    private func askForAPIKey() -> String? {
+    /// Die native Abfrage von Key und Modell: der Key beruehrt das WebView nie.
+    /// Das Modell legt fest, welches Claude-Modell die Belege auswertet. Bleibt das
+    /// Key-Feld leer, wird der gespeicherte Key behalten — so laesst sich nur das
+    /// Modell wechseln.
+    private func askForAPIKeyAndModel() -> (key: String?, model: String)? {
         let alert = NSAlert()
         alert.messageText = "Claude API-Key"
-        alert.informativeText = "Der Key wird in der Keychain gespeichert (nur auf diesem Gerät) und nie in die Daten geschrieben."
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        alert.accessoryView = field
+        alert.informativeText = "Der Key wird in der Keychain gespeichert (nur auf diesem Gerät) und nie in die Daten geschrieben. Das Modell wertet die Belege aus."
+        let keyField = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        keyField.placeholderString = "sk-ant-…"
+        let modelField = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        modelField.stringValue = ReceiptService.shared.modelName
+        func caption(_ text: String) -> NSTextField {
+            let label = NSTextField(labelWithString: text)
+            label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            return label
+        }
+        let stack = NSStackView(views: [caption("API-Key"), keyField, caption("Modell"), modelField])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        alert.accessoryView = stack
         alert.addButton(withTitle: "Speichern")
         alert.addButton(withTitle: "Abbrechen")
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return field.stringValue
+        let key = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty && !ReceiptService.shared.hasAPIKey() {
+            presentMessage(title: "Kein Key eingegeben", text: "Ohne API-Key können keine Belege ausgewertet werden.")
+            return nil
+        }
+        return (key.isEmpty ? nil : key, model.isEmpty ? ReceiptService.defaultModel : model)
     }
 
     private func handleDroppedImage(_ url: URL) {
@@ -481,13 +507,14 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard let self else { return }
             NSApp.activate(ignoringOtherApps: true)
             self.window?.makeKeyAndOrderFront(nil)
-            guard let key = self.askForAPIKey() else {
+            guard let answer = self.askForAPIKeyAndModel() else {
                 self.settle(callId, result: nil, error: .cancelled)
                 return
             }
             do {
-                try ReceiptService.shared.setAPIKey(key)
-                self.settle(callId, result: ["saved": true], error: nil)
+                if let key = answer.key { try ReceiptService.shared.setAPIKey(key) }
+                ReceiptService.shared.setModelName(answer.model)
+                self.settle(callId, result: ["saved": true, "model": ReceiptService.shared.modelName], error: nil)
             } catch {
                 self.settle(callId, result: nil, error: .invalid("Der Key konnte nicht gespeichert werden."))
             }
