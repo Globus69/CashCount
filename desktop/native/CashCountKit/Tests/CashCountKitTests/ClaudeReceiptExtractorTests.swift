@@ -156,6 +156,54 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         }
     }
 
+    func testFehlendesGuthabenBleibtInDerWarteschlange() async {
+        let transport = MockTransport()
+        let body = #"{"error":{"message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}"#
+        transport.responses = [response(body, status: 400)]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("400 muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "kein Guthaben")
+            XCTAssertTrue(error.staysQueued)
+            XCTAssertFalse(error.isRetryable, "fehlendes Guthaben bleibt liegen, bis der Nutzer auflaedt")
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
+    func testUnbekanntesModellBleibtInDerWarteschlange() async {
+        let transport = MockTransport()
+        let body = #"{"error":{"message":"model: claude-sonnet-4-5 not found"}}"#
+        transport.responses = [response(body, status: 404)]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("404 muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "Modell unbekannt")
+            XCTAssertTrue(error.staysQueued)
+            XCTAssertFalse(error.isRetryable)
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
+    func testServerfehlerIstErneutVersuchbar() async {
+        let transport = MockTransport()
+        let body = #"{"error":{"message":"overloaded"}}"#
+        transport.responses = [response(body, status: 529)]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("529 muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "Fehler")
+            XCTAssertTrue(error.isRetryable)
+            XCTAssertTrue(error.staysQueued)
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
     func testOhnePositionenWirdGemeldet() async {
         let transport = MockTransport()
         transport.responses = [response("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"store\\\":\\\"Lidl\\\",\\\"positions\\\":[]}\"}]}")]

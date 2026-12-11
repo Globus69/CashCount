@@ -30,6 +30,9 @@ public enum ReceiptExtractionError: Error, LocalizedError {
             }
             return "Zu viele Anfragen. Der Beleg wird spaeter erneut versucht."
         case .apiError(let status, let message):
+            if ReceiptExtractionError.isCreditMessage(message) {
+                return "Die Belegauswertung ist fehlgeschlagen (\(status)): Es fehlt Guthaben bei Anthropic. Bitte in „Plans & Billing“ aufladen. \(message)"
+            }
             return "Die Belegauswertung ist fehlgeschlagen (\(status)): \(message)"
         case .invalidResponse(let detail):
             return "Die Antwort der Auswertung war unbrauchbar: \(detail)"
@@ -43,19 +46,40 @@ public enum ReceiptExtractionError: Error, LocalizedError {
         case .invalidAPIKey: return "Key abgelehnt"
         case .offline: return "offline"
         case .rateLimited: return "Limit"
-        case .apiError: return "Fehler"
+        case .apiError(let status, let message):
+            if ReceiptExtractionError.isCreditMessage(message) { return "kein Guthaben" }
+            if status == 404 { return "Modell unbekannt" }
+            return "Fehler"
         case .imageUnreadable: return "Bild unlesbar"
         case .unsupportedFormat: return "Format"
         case .invalidResponse: return "Antwort unbrauchbar"
         }
     }
 
-    /// Ob ein spaeterer Versuch sinnvoll ist.
+    /// Ob ein spaeterer Versuch sinnvoll ist: nur Netzfehler, Limits und
+    /// Serverfehler. Ein 400er (fehlendes Guthaben, unbekanntes Modell) bleibt
+    /// liegen, bis der Nutzer etwas geaendert hat.
     public var isRetryable: Bool {
         switch self {
-        case .offline, .rateLimited, .apiError: return true
+        case .offline, .rateLimited: return true
+        case .apiError(let status, _): return status >= 500
         case .missingAPIKey, .invalidAPIKey, .imageUnreadable, .unsupportedFormat, .invalidResponse: return false
         }
+    }
+
+    /// Ob der Beleg in der Warteschlange bleiben soll (Entscheidung E4): ein
+    /// fehlender oder abgelehnter Key, ein Limit und jeder API-Fehler bleiben
+    /// sichtbar; nur ein unlesbares Bild oder eine unbrauchbare Antwort nicht.
+    public var staysQueued: Bool {
+        switch self {
+        case .missingAPIKey, .invalidAPIKey, .offline, .rateLimited, .apiError: return true
+        case .imageUnreadable, .unsupportedFormat, .invalidResponse: return false
+        }
+    }
+
+    /// Erkennt die Meldung der API ueber fehlendes Guthaben.
+    static func isCreditMessage(_ message: String) -> Bool {
+        message.lowercased().contains("credit balance")
     }
 }
 

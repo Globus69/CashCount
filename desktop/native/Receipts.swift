@@ -106,7 +106,7 @@ final class ReceiptService {
             }
             return ReceiptService.dictionary(extraction)
         } catch let error as ReceiptExtractionError {
-            if error.isRetryable {
+            if error.staysQueued {
                 updateQueue { queue in
                     if !queue.contains(imageFileName: name) { queue.enqueue(imageFileName: name) }
                     if let id = queue.entry(imageFileName: name)?.id { queue.markFailure(id: id, reason: error.queueReason) }
