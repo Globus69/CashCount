@@ -1,0 +1,234 @@
+import Foundation
+
+/// Der Transport der Auswertung. Die echte Implementierung nutzt URLSession;
+/// Tests und Probelauf koennen eine gemockte Antwort setzen.
+public protocol ReceiptTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+}
+
+extension URLSession: ReceiptTransport {
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw ReceiptExtractionError.invalidResponse("keine HTTP-Antwort")
+        }
+        return (data, http)
+    }
+}
+
+/// Die Auswertung eines Belegs mit der Claude-API.
+/// Der API-Aufruf laeuft ausschliesslich hier in Swift, nie im WebView.
+/// Das Ergebnis ist eine reine Datentruktur: der Host schickt sie an den
+/// Pruefbildschirm, der JavaScript-Kern bucht daraus die Buchungen.
+public struct ClaudeReceiptExtractor: ReceiptExtractor {
+    public struct Configuration {
+        public var endpoint: URL
+        public var model: String
+        public var apiVersion: String
+        public var maxTokens: Int
+
+        public init(endpoint: URL = URL(string: "https://api.anthropic.com/v1/messages")!,
+                    model: String = "claude-sonnet-4-5",
+                    apiVersion: String = "2026-10-21",
+                    maxTokens: Int = 4096) {
+            self.endpoint = endpoint
+            self.model = model
+            self.apiVersion = apiVersion
+            self.maxTokens = maxTokens
+        }
+    }
+
+    /// Die Anweisung an das Modell: lesen, uebersetzen, als JSON antworten.
+    public static let prompt = """
+    Du liest das Foto eines Kassenbelegs. Ermittle den Laden, das Datum, die Belegsumme und jede Position.
+
+    Regeln:
+    - Jede Position wird eine eigene Zeile: der Produktname auf Deutsch, der Betrag in Cent, die Menge, wenn sie auf dem Beleg steht.
+    - Fremdsprachige Produktnamen uebersetzt du ins Deutsche. Den Originaltext behaltst du in "originalName" und die Sprachkennung in "language" (etwa "sq" fuer Albanisch, "en" fuer Englisch).
+    - Ist ein Produktname nur schwer lesbar, nimmst du die lesbare Variante und senkst die "confidence".
+    - Nicht lesbare Angaben (Datum, Summe) lässt du weg, statt sie zu raten.
+    - Antworte ausschliesslich mit JSON in der vorgegebenen Form.
+    """
+
+    /// Das Schema der strukturierten Ausgabe.
+    public static let schema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "store": ["type": "string"],
+            "date": ["type": "string"],
+            "totalCents": ["type": "integer"],
+            "currency": ["type": "string"],
+            "positions": [
+                "type": "array",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "product": ["type": "string"],
+                        "originalName": ["type": "string"],
+                        "amountCents": ["type": "integer"],
+                        "quantity": ["type": "number"],
+                        "unitPriceCents": ["type": "integer"],
+                        "language": ["type": "string"],
+                        "confidence": ["type": "number"],
+                        "categoryHint": ["type": "string"],
+                    ],
+                    "required": ["product", "amountCents"],
+                ],
+            ],
+        ],
+        "required": ["store", "positions"],
+    ]
+
+    private struct RawPosition: Decodable {
+        var product: String
+        var originalName: String?
+        var amountCents: Int
+        var quantity: Double?
+        var unitPriceCents: Int?
+        var language: String?
+        var confidence: Double?
+        var categoryHint: String?
+    }
+
+    private struct RawExtraction: Decodable {
+        var store: String
+        var date: String?
+        var totalCents: Int?
+        var currency: String?
+        var positions: [RawPosition]
+    }
+
+    private let configuration: Configuration
+    private let transport: ReceiptTransport
+    private let keyProvider: () throws -> String
+
+    public init(keyProvider: @escaping () throws -> String,
+                transport: ReceiptTransport = URLSession.shared,
+                configuration: Configuration = Configuration()) {
+        self.keyProvider = keyProvider
+        self.transport = transport
+        self.configuration = configuration
+    }
+
+    public func extract(_ image: ReceiptImage) async throws -> ReceiptExtraction {
+        let key: String
+        do {
+            key = try keyProvider()
+        } catch {
+            throw ReceiptExtractionError.missingAPIKey
+        }
+        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw ReceiptExtractionError.missingAPIKey }
+
+        let request = try makeRequest(image: image, key: clean, structured: true)
+        let (data, response): (Data, HTTPURLResponse)
+        do {
+            (data, response) = try await transport.send(request)
+        } catch let error as URLError {
+            switch error.code {
+            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .timedOut:
+                throw ReceiptExtractionError.offline
+            default:
+                throw ReceiptExtractionError.apiError(status: 0, message: error.localizedDescription)
+            }
+        } catch let error as ReceiptExtractionError {
+            throw error
+        } catch {
+            throw ReceiptExtractionError.apiError(status: 0, message: error.localizedDescription)
+        }
+
+        // Aeltere Modelle kennen die strukturierte Ausgabe nicht: dann ohne "format" erneut.
+        if response.statusCode == 400 && mentionsFormat(data) {
+            let fallback = try makeRequest(image: image, key: clean, structured: false)
+            let (fallbackData, fallbackResponse) = try await transport.send(fallback)
+            return try parse(fallbackData, status: fallbackResponse.statusCode, response: fallbackResponse)
+        }
+        return try parse(data, status: response.statusCode, response: response)
+    }
+
+    private func makeRequest(image: ReceiptImage, key: String, structured: Bool) throws -> URLRequest {
+        var request = URLRequest(url: configuration.endpoint)
+        request.httpMethod = "POST"
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue(configuration.apiVersion, forHTTPHeaderField: "anthropic-version")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+
+        var payload: [String: Any] = [
+            "model": configuration.model,
+            "max_tokens": configuration.maxTokens,
+            "messages": [[
+                "role": "user",
+                "content": [
+                    ["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": image.data.base64EncodedString()]],
+                    ["type": "text", "text": ClaudeReceiptExtractor.prompt],
+                ],
+            ]],
+        ]
+        if structured {
+            payload["format"] = ["type": "json_schema", "schema": ClaudeReceiptExtractor.schema]
+        }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        return request
+    }
+
+    private func mentionsFormat(_ data: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let error = object["error"] as? [String: Any],
+              let message = error["message"] as? String else { return false }
+        return message.lowercased().contains("format")
+    }
+
+    private func parse(_ data: Data, status: Int, response: HTTPURLResponse) throws -> ReceiptExtraction {
+        guard (200..<300).contains(status) else {
+            let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+                .flatMap { ($0?["error"] as? [String: Any])?["message"] as? String } ?? ""
+            switch status {
+            case 401, 403:
+                throw ReceiptExtractionError.invalidAPIKey
+            case 429:
+                let retry = response.value(forHTTPHeaderField: "retry-after").flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+                throw ReceiptExtractionError.rateLimited(retryAfter: retry)
+            default:
+                throw ReceiptExtractionError.apiError(status: status, message: message)
+            }
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let content = object["content"] as? [Any] else {
+            throw ReceiptExtractionError.invalidResponse("kein Inhalt")
+        }
+        var payload: Data?
+        for block in content {
+            guard let block = block as? [String: Any] else { continue }
+            if let text = block["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                payload = Data(text.utf8)
+                break
+            }
+            if let input = block["input"], JSONSerialization.isValidJSONObject(input) {
+                payload = try? JSONSerialization.data(withJSONObject: input)
+                break
+            }
+        }
+        guard let payload else { throw ReceiptExtractionError.invalidResponse("kein Textblock mit dem Ergebnis") }
+        guard let raw = try? JSONDecoder().decode(RawExtraction.self, from: payload) else {
+            throw ReceiptExtractionError.invalidResponse("die Antwort passt nicht zum Schema")
+        }
+        let positions = raw.positions.map { position in
+            ExtractedPosition(product: position.product.trimmingCharacters(in: .whitespacesAndNewlines),
+                              originalName: position.originalName,
+                              amountCents: position.amountCents,
+                              quantity: position.quantity,
+                              unitPriceCents: position.unitPriceCents,
+                              language: position.language,
+                              confidence: position.confidence ?? 1,
+                              categoryHint: position.categoryHint)
+        }
+        guard !positions.isEmpty else {
+            throw ReceiptExtractionError.invalidResponse("auf dem Beleg wurde keine Position gelesen")
+        }
+        return ReceiptExtraction(store: raw.store.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 date: raw.date,
+                                 totalCents: raw.totalCents,
+                                 currency: raw.currency ?? "EUR",
+                                 positions: positions)
+    }
+}

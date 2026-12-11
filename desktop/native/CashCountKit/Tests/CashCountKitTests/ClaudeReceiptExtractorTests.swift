@@ -1,0 +1,156 @@
+import XCTest
+@testable import CashCountKit
+
+/// Die Auswertung mit gemockter API-Antwort: der Aufruf laeuft in Swift, die
+/// Antwort wird nicht interpretiert, sondern geprueft.
+final class ClaudeReceiptExtractorTests: XCTestCase {
+
+    final class MockTransport: ReceiptTransport {
+        var responses: [(Data, HTTPURLResponse)] = []
+        var requests: [URLRequest] = []
+        var failure: Error?
+
+        func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+            requests.append(request)
+            if let failure { throw failure }
+            guard !responses.isEmpty else {
+                throw ReceiptExtractionError.invalidResponse("keine Antwort hinterlegt")
+            }
+            return responses.removeFirst()
+        }
+    }
+
+    private func response(_ json: String, status: Int = 200, headers: [String: String] = [:]) -> (Data, HTTPURLResponse) {
+        let url = URL(string: "https://api.anthropic.com/v1/messages")!
+        let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        return (Data(json.utf8), http)
+    }
+
+    private func extractor(_ transport: MockTransport, key: String = "sk-test") -> ClaudeReceiptExtractor {
+        ClaudeReceiptExtractor(keyProvider: { key }, transport: transport)
+    }
+
+    private let image = ReceiptImage(data: Data([0xFF, 0xD8, 0xFF, 0x00]), mediaType: "image/jpeg", fileName: "beleg.jpg")
+
+    func testLiestDiePositionenEinesBelegs() async throws {
+        let inner = """
+        {"store":"Lidl","date":"2026-03-10","totalCents":158,"currency":"EUR","positions":[{"product":"Milch","originalName":"Qumesht 1L","amountCents":129,"quantity":1,"language":"sq","confidence":0.92},{"product":"Brot","amountCents":29,"confidence":0.8}]}
+        """
+        let payload = "{\"content\":[{\"type\":\"text\",\"text\":\"" + inner.replacingOccurrences(of: "\"", with: "\\\"") + "\"}]}"
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.store, "Lidl")
+        XCTAssertEqual(result.date, "2026-03-10")
+        XCTAssertEqual(result.totalCents, 158)
+        XCTAssertEqual(result.positions.count, 2)
+        XCTAssertEqual(result.positions[0].product, "Milch")
+        XCTAssertEqual(result.positions[0].originalName, "Qumesht 1L")
+        XCTAssertEqual(result.positions[0].amountCents, 129)
+        XCTAssertEqual(result.positions[0].language, "sq")
+        XCTAssertEqual(result.positions[0].confidence, 0.92)
+        XCTAssertEqual(result.positionsTotalCents, 158)
+    }
+
+    func testSchicktDasBildUndDieStrukturAusgabe() async throws {
+        let transport = MockTransport()
+        transport.responses = [response("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"store\\\":\\\"Lidl\\\",\\\"positions\\\":[{\\\"product\\\":\\\"Milch\\\",\\\"amountCents\\\":129}]}\"}]}")]
+        _ = try await extractor(transport).extract(image)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "sk-test")
+        XCTAssertNotNil(request.value(forHTTPHeaderField: "anthropic-version"))
+        let body = try XCTUnwrap(request.httpBody)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertNotNil(json["format"])
+        XCTAssertEqual(json["model"] as? String, "claude-sonnet-4-5")
+    }
+
+    func testOhneKeyWirdNichtGefragt() async {
+        let transport = MockTransport()
+        let extractor = ClaudeReceiptExtractor(keyProvider: { throw ReceiptKeychainError.empty }, transport: transport)
+        do {
+            _ = try await extractor.extract(image)
+            XCTFail("ohne Key darf keine Anfrage laufen")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "kein Key")
+            XCTAssertFalse(error.isRetryable)
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testAbgelehnterKeyWirdGemeldet() async {
+        let transport = MockTransport()
+        transport.responses = [response("{\"error\":{\"message\":\"invalid x-api-key\"}}", status: 401)]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("401 muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "Key abgelehnt")
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
+    func testLimitWirdGemeldet() async {
+        let transport = MockTransport()
+        transport.responses = [response("{\"error\":{\"message\":\"rate limit\"}}", status: 429, headers: ["retry-after": "30"])]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("429 muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "Limit")
+            XCTAssertTrue(error.isRetryable)
+            if case .rateLimited(let retryAfter) = error {
+                XCTAssertEqual(retryAfter, 30)
+            } else {
+                XCTFail("falscher Fehler: \(error)")
+            }
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
+    func testOfflineBleibtInDerWarteschlange() async {
+        let transport = MockTransport()
+        transport.failure = URLError(.notConnectedToInternet)
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("offline muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "offline")
+            XCTAssertTrue(error.isRetryable)
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
+    func testUnbrauchbareAntwortWirdGemeldet() async {
+        let transport = MockTransport()
+        transport.responses = [response("{\"content\":[{\"type\":\"text\",\"text\":\"kein json\"}]}")]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("eine unbrauchbare Antwort muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "Antwort unbrauchbar")
+            XCTAssertFalse(error.isRetryable)
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+
+    func testOhnePositionenWirdGemeldet() async {
+        let transport = MockTransport()
+        transport.responses = [response("{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"store\\\":\\\"Lidl\\\",\\\"positions\\\":[]}\"}]}")]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("ohne Positionen muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            XCTAssertEqual(error.queueReason, "Antwort unbrauchbar")
+        } catch {
+            XCTFail("unerwarteter Fehler: \(error)")
+        }
+    }
+}
