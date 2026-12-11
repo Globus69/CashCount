@@ -60,6 +60,24 @@ Ein Beleg ohne lesbare Position ist ein Fehler, keine leere Buchung.
 Extractors und ist dort änderbar. Lehnt die API den Namen ab, nennt die Fehlermeldung den
 Grund — der Nutzer trägt einen gültigen Namen ein.
 
+## E8 — Die Buchungsart wird beim Scannen erkannt
+
+**Entschieden:** Der Beleg-Scan erkennt, ob eine Eingangs- oder eine Ausgangsrechnung vorliegt. Eine
+Eingangsrechnung (der Kunde schuldet dem Laden) ist eine **Ausgabe**, eine Ausgangsrechnung (das
+Geschaeft stellt dem Kunden eine Rechnung) eine **Einnahme**. Das Ergebnis steht als
+`receipts[].direction` im Beleg (`expense` oder `income`) und bestimmt die Flussart jeder Buchung.
+Der Extractor fragt das Modell ausdruecklich danach; die Oberflaeche zeigt die Art im
+Pruefbildschirm und laesst sie wechseln — die erkannte Art ist ein Vorschlag, kein Zwang.
+
+**Begruendung:** Die Umbuchungs-Varianten (Import oder Umbuchung als Ausgabe *und* Einnahme)
+wurden bewusst nicht gewaehlt: sie verdoppeln den Bestand und brauchen eine eigene
+Gegenbuchung. Eine Ausgangsrechnung ist eine Einnahme und eine Eingangsrechnung eine Ausgabe —
+das ist dieselbe Flussart wie im Ledger und braucht keine Sonderregel.
+
+**Folge:** Das Lernen der Zuordnungen trennt die Arten (eine Ausgabe lernt keine
+Einnahme-Kategorie), die Kategorien der Positionen passen sich der Art an, und die Auswertung
+weist Ausgaben und Einnahmen getrennt aus.
+
 ## Offen
 
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den

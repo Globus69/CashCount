@@ -47,6 +47,7 @@ und `receiptId` reisen als harmlose Zusatzfelder auf den Buchungen mit (Präzede
   currency: 'EUR',          // fehlt sie, ist sie kanonisch EUR
   totalCents: 1580,         // Belegsumme, nichtnegativer Cent-Integer
   source: 'camera',         // camera | file | manual
+  direction: 'expense',      // expense (Eingangsrechnung = Ausgabe) | income (Ausgangsrechnung = Einnahme)
   photoFileName: '…',       // optional: nur der Name, nie der Bildinhalt
   fingerprint: '9f…',       // optional: SHA-256 über Tag, Laden, Summe, Positionsbeträge
   bookedAt: '2026-03-10T…', // optional: Zeitpunkt der Buchung
@@ -73,6 +74,9 @@ Existenz geprüft. Wird die Kategorie später gelöscht, bleibt der Beleg gülti
 
 ## Regeln
 
+- **Buchungsart.** Der Beleg erkennt seine Art: eine Eingangsrechnung ist eine Ausgabe, eine
+  Ausgangsrechnung eine Einnahme (`direction`). Die Art bestimmt die Flussart jeder Buchung und
+  die Auswahl der Kategorien; sie ist im Prüfbildschirm sichtbar und kann dort gewechselt werden.
 - **Nichts ohne Prüfbildschirm.** Ein Beleg entsteht erst aus der Prüfung heraus; erst dann wird
   gebucht. Ohne Konto, ohne Blatt-Kategorie oder bei einem Duplikat entsteht keine Buchung.
 - **Je Position eine Buchung.** Die Buchung trägt `product`, `store`, `receiptId`,
@@ -101,7 +105,7 @@ CashCountKit: ReceiptImageProcessor → ClaudeReceiptExtractor (Swift, API-Key a
         ↓  (Ergebnis als strukturierte Daten)
 Bridge: receipt.extract / receipt.pickImage / receipt.setKey / receipt.keyStatus / receipt.queue
         ↓
-WebView: Bereich „Belege“ → Entwurf wird gefüllt → Prüfbildschirm → Buchen
+WebView: Bereich „Belege“ → Entwurf wird gefüllt (mit erkannter Buchungsart) → Prüfbildschirm → Buchen
 ```
 
 Das Bild bleibt auf dem Gerät. Die Auswertung läuft ausschließlich in Swift; das WebView erhält
