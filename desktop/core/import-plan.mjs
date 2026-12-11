@@ -143,6 +143,10 @@ export async function buildImportPlan(options = {}) {
         type: mark.class === 'incoming' ? 'income' : 'expense',
         amountCents: amount, accountId, categoryId, recurringId: null, note,
       };
+      // Flags: weitere Kategorien derselben Buchung (z. B. Lebensmittel und
+      // Urlaub in einem Einkauf). Die Hauptkategorie bleibt categoryId.
+      const flags = (assignment.categoryIds ?? []).filter(flag => flag && flag !== categoryId);
+      if (flags.length) record.categoryIds = [...new Set(flags)];
       record.import = { ...provenance, recordHash: await importRecordHash(record) };
       bookings.push({
         kind: 'transaction', rowIndex: index, class: mark.class,

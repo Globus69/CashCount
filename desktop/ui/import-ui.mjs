@@ -3,7 +3,7 @@ import { applyImportPlan, buildImportPlan } from '../core/import-plan.mjs';
 import { importBatches, undoImport } from '../core/import-batch.mjs';
 import { classifyRows, createRule, patternWorklist, summarizeClasses } from '../core/import-rules.mjs';
 import { entryCategories } from '../core/entries.mjs';
-import { categoryPicker } from './category-picker.mjs';
+import { categoryFlags } from './category-flags.mjs';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_PATTERNS = 120;
@@ -57,15 +57,19 @@ export function mount(container, ctx) {
     rules = [...rules, createRule({ id: uuid(), pattern, ...patch })];
   }
 
-  // Ohne Kategorie fehlt das Feld ganz: eine leere Angabe waere keine gueltige Referenz.
-  function setCategory(pattern, categoryId) {
+  // Die erste Auswahl ist die Hauptkategorie, die weiteren sind Flags. Ohne
+  // Auswahl fehlen beide Felder ganz: eine leere Angabe waere keine gueltige
+  // Referenz.
+  function setCategories(pattern, categoryIds) {
     const rule = ruleOf(pattern);
     if (!rule) return;
-    if (categoryId) { setRule(pattern, { categoryId }); return; }
+    const list = [...new Set((categoryIds ?? []).filter(Boolean))];
+    const [primary, ...flags] = list;
     rules = rules.map(entry => {
       if (entry.pattern !== pattern) return entry;
       const copy = { ...entry };
-      delete copy.categoryId;
+      if (primary) copy.categoryId = primary; else delete copy.categoryId;
+      if (flags.length) copy.categoryIds = flags; else delete copy.categoryIds;
       return copy;
     });
   }
@@ -310,8 +314,10 @@ export function mount(container, ctx) {
       const detail = el('td');
       if (rule?.target === 'expense' || rule?.target === 'income') {
         const categories = entryCategories(data, rule.target);
-        categoryPicker({ parent: detail, ctx, categories, value: rule.categoryId ?? '', type: rule.target, busy,
-          onChange: id => { setCategory(group.pattern, id); render(); } });
+        categoryFlags({ parent: detail, ctx, categories,
+          selected: [rule?.categoryId, ...(rule?.categoryIds ?? [])].filter(Boolean),
+          type: rule.target, busy,
+          onChange: ids => { setCategories(group.pattern, ids); render(); } });
       } else if (rule?.target === 'transfer') {
         const counterSelect = select([['', 'Bitte Gegenkonto wählen'], ...accounts.filter(row => row.id !== accountId).map(row => [row.id, row.name])], rule.counterAccountId ?? '');
         counterSelect.disabled = busy;

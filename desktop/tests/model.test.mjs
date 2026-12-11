@@ -462,3 +462,18 @@ test('Eine Waehrungskennung muss aus Grossbuchstaben bestehen', () => {
   });
   assert.throws(() => normalizeDesktopData(d), /fromCurrency/);
 });
+
+test('Eine Buchung darf mehrere Flag-Kategorien tragen', () => {
+  const d = fixture();
+  d.ledger.transactions[0].categoryIds = ['parent'];
+  const next = normalizeDesktopData(d);
+  assert.deepEqual(next.ledger.transactions[0].categoryIds, ['parent']);
+  // eine Flag-Kategorie muss zur Buchungsart passen
+  const wrong = fixture();
+  wrong.ledger.transactions[0].categoryIds = ['pay'];
+  assert.throws(() => normalizeDesktopData(wrong), e => e.code === 'REFERENCE' && e.path === 'ledger.transactions[0].categoryIds[0]');
+  // doppelte Flags sind unzulaessig
+  const twice = fixture();
+  twice.ledger.transactions[0].categoryIds = ['parent', 'parent'];
+  assert.throws(() => normalizeDesktopData(twice), e => e.code === 'DUPLICATE');
+});
