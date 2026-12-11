@@ -195,6 +195,9 @@
     let created = 0;
     for (const r of rules) {
       if (!r.active) continue;
+      // Vertraege aus dem Import: der Mac hat die Buchungen schon. Ohne diese
+      // Zeile wuerde der iPhone sie beim Materialisieren ein zweites Mal buchen.
+      if (r.autoBook === false) continue;
       let from = r.startDate;
       if (r.lastRun && r.lastRun >= from) from = nextDay(r.lastRun);
       const end = (r.endDate && r.endDate < today) ? r.endDate : today;

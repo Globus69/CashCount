@@ -5,6 +5,16 @@ export const ALLOCATION_PRIORITIES = Object.freeze(['must', 'should', 'could']);
 export const ALLOCATION_COST_TYPES = Object.freeze(['fixed', 'variable', 'one_off']);
 // Das Ziel einer Import-Zuordnungsregel: was mit der Zeile gebucht wird.
 export const RULE_TARGETS = Object.freeze(['transfer', 'expense', 'income', 'ignore']);
+// Die Intervalle einer wiederkehrenden Buchung. `quarterly` und `halfyearly`
+// kamen mit der Vertragserkennung dazu (Auftrag P4/P7).
+export const RECURRING_INTERVALS = Object.freeze(['daily', 'weekly', 'monthly', 'quarterly', 'halfyearly', 'yearly']);
+// Die Arten eines Vertrags (`recurring[].kind`).
+export const CONTRACT_KINDS = Object.freeze([
+  'insurance', 'subscription', 'rent', 'mooring', 'utilities',
+  'telecom', 'loan', 'membership', 'tax', 'other',
+]);
+// Die Zustaende eines Vertrags (`recurring[].status`).
+export const CONTRACT_STATUSES = Object.freeze(['active', 'paused', 'ended']);
 
 export class ModelValidationError extends Error {
   constructor(code, path, message = code) {
@@ -122,6 +132,48 @@ const validateCategoryLimits = (limits, categories, p) => {
   return total;
 };
 
+// Die optionalen Vertragsfelder einer wiederkehrenden Buchung. Sie sind
+// additiv: fehlen sie, bleibt die Regel gueltig und lesbar (Auftrag P4/P7).
+const validateContractFields = (r, p) => {
+  optional(r, 'kind', (v, q) => enumValue(v, CONTRACT_KINDS, q), p);
+  optional(r, 'status', (v, q) => enumValue(v, CONTRACT_STATUSES, q), p);
+  optional(r, 'provider', trimmedText(120), p);
+  optional(r, 'subtype', trimmedText(120), p);
+  optional(r, 'expectedAmountCents', nonnegative, p);
+  optional(r, 'amountToleranceCents', nonnegative, p);
+  optional(r, 'toleranceDays', (v, q) => {
+    if (!Number.isSafeInteger(v) || v < 0 || v > 366) fail('INTEGER', q);
+  }, p);
+  optional(r, 'autoBook', bool, p);
+  optional(r, 'createdFrom', trimmedText(64), p);
+  optional(r, 'match', (v, q) => {
+    object(v, q);
+    array(v.patterns, `${q}.patterns`);
+    if (v.patterns.length === 0) fail('ARRAY', `${q}.patterns`);
+    v.patterns.forEach((pattern, index) => trimmedText(200)(pattern, `${q}.patterns[${index}]`));
+    optional(v, 'accountId', id, q);
+  }, p);
+  optional(r, 'attributes', (v, q) => {
+    object(v, q);
+    for (const [key, value] of Object.entries(v)) {
+      if (!key.trim() || key.length > 40) fail('STRING', `${q}.${key}`);
+      const type = typeof value;
+      if (type !== 'string' && type !== 'number' && type !== 'boolean') fail('JSON', `${q}.${key}`);
+      if (type === 'string' && value.length > 200) fail('STRING', `${q}.${key}`);
+    }
+  }, p);
+  optional(r, 'amountHistory', (v, q) => {
+    array(v, q);
+    v.forEach((entry, index) => {
+      const e = `${q}[${index}]`;
+      object(entry, e);
+      day(entry.date, `${e}.date`);
+      nonnegative(entry.fromCents, `${e}.fromCents`);
+      nonnegative(entry.toCents, `${e}.toCents`);
+    });
+  }, p);
+};
+
 export function validateLedger(input) {
   const raw = object(input, 'ledger'); fields(raw, ledgerKeys, 'ledger');
   const l = clone(raw, 'ledger');
@@ -172,7 +224,7 @@ export function validateLedger(input) {
   };
   l.recurring.forEach((r,i) => {
     const p = `ledger.recurring[${i}]`; checkFlow(r,p,true);
-    enumValue(r.interval, ['daily','weekly','monthly','yearly'], `${p}.interval`);
+    enumValue(r.interval, RECURRING_INTERVALS, `${p}.interval`);
     day(r.startDate, `${p}.startDate`);
     optional(r, 'endDate', day, p, true); optional(r, 'lastRun', day, p, true); optional(r, 'active', bool, p);
     if (r.endDate && r.endDate < r.startDate) fail('DATE_RANGE', `${p}.endDate`);
@@ -182,10 +234,13 @@ export function validateLedger(input) {
         (r.interval === 'daily' && anchor === 1) ||
         (r.interval === 'weekly' && anchor >= 0 && anchor <= 6) ||
         (r.interval === 'monthly' && anchor >= 1 && anchor <= 31) ||
+        (r.interval === 'quarterly' && anchor >= 1 && anchor <= 31) ||
+        (r.interval === 'halfyearly' && anchor >= 1 && anchor <= 31) ||
         (r.interval === 'yearly' && anchor === Number(r.startDate.slice(8, 10)))
       );
       if (!valid) fail('INTEGER', `${p}.anchorDay`);
     }
+    validateContractFields(r, p);
   });
   l.transactions.forEach((t,i) => {
     const p = `ledger.transactions[${i}]`; checkFlow(t,p,false); day(t.date, `${p}.date`);
