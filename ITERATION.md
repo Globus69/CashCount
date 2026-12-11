@@ -22,14 +22,22 @@ Zuordnungen · **R5** Verknüpfung mit Buchungen (inkl. Revolut-Import), Dublett
 Auswertung als reine Funktionen in `desktop/core` mit Tests · **R7** Abnahme (Kosten pro Beleg,
 Kurzbericht, offene Fragen).
 
+Stand 11.12.2026 (Branch `receipt-scan`): **R1, R4, R5 und R6 sind auf dem Mac umgesetzt** —
+Datenmodell `receipts[]`, Bereich „Belege“ mit Prüfbildschirm und Summenprüfung, Buchen je
+Position, Rückgang, Dublettenschutz, Lernen der Zuordnungen und Auswertung. Details:
+`docs/receipts/DATENMODELL.md`. **Offen: R2 und R3** (Kameraaufnahme und Claude-Client), die
+native iOS-Hülle (Phase 1) und die Anbindung des Belegs an den CSV-Import.
+
 Leitplanken: Branch `receipt-scan`, kleine Commits, bestehende Tests grün · nichts wird ohne
 Prüfbildschirm und Bestätigung gespeichert · Fotos bleiben ausschließlich lokal (App-Group-
 Container `receipts/`), synchronisiert werden nur strukturierte Daten · API-Key nur in der
 Keychain, API-Aufrufe ausschließlich in Swift · ins Ledger schreibt nur der JS-Kern über die
 Bridge · Fragen sammeln und am Paketende stellen.
 
-Voraussetzung: Die native iOS-Hülle (WKWebView + CashCountKit) steht im Repository noch aus
-(Phase 1) — R2 und R3 setzen sie voraus. Details: `docs/receipts/` (noch anzulegen).
+Voraussetzung für R2 und R3: Die native iOS-Hülle (WKWebView + CashCountKit) steht im Repository
+noch aus (Phase 1). Die Mac-Seite ist bewusst ohne diese Hülle gebaut: Datenmodell,
+Prüfbildschirm, Buchen, Rückgang und Auswertung liegen im Desktop-Kern und lassen sich später über
+die Bridge unverändert verwenden. Details: `docs/receipts/DATENMODELL.md`.
 
 Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
 
