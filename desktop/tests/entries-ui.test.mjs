@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mount } from '../ui/entries-ui.mjs';
+import { NEW_CATEGORY } from '../ui/category-picker.mjs';
 import { mount as mountSettings } from '../ui/settings-ui.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { accountBalanceAt } from '../core/accounts.mjs';
@@ -55,6 +56,8 @@ test('capture supports income, transfers and explicit category creation',async()
   const f=fixture();try{
     const cleanup=mount(f.container,f.ctx);
     await set(f.container,'Buchungsart','income','change');
+    const categorySelect=field(f.container,'Kategorie');
+    categorySelect.value=NEW_CATEGORY;await categorySelect.fire('change');
     await set(f.container,'Name der neuen Kategorie','Test Bonus');await button(f.container,'Kategorie anlegen').fire('click');
     assert.equal(field(f.container,'Kategorie').value,f.state.ledger.categories.at(-1).id);
     await set(f.container,'Betrag in Euro','50');await find(f.container,'form',()=>true).fire('submit');

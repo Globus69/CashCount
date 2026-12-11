@@ -1,4 +1,5 @@
-import { addEntryCategory, entryCategories, euroText, parseEuroCents, recordEntry } from '../core/entries.mjs';
+import { entryCategories, euroText, parseEuroCents, recordEntry } from '../core/entries.mjs';
+import { categoryPicker } from './category-picker.mjs';
 import { accountBalanceAt } from '../core/accounts.mjs';
 import { COST_TYPE_LABELS, SCOPE_LABELS, parseAnnotationTags } from '../core/expenses.mjs';
 
@@ -12,7 +13,6 @@ export function mount(container, ctx) {
   let alive = true;
   let busy = false;
   let error = '';
-  let categoryName = '';
   const data = ctx.getData();
   const firstAccount = data.ledger.accounts.find(row => row.id === data.ledger.settings.defaultAccountId && !row.archived) ?? data.ledger.accounts.find(row => !row.archived);
   let draft = { id: uuid(), type: 'expense', date: ctx.today(), amount: '', accountId: firstAccount?.id ?? '', toAccountId: '', categoryId: '', note: '', costType: '', scope: '', merchant: '', location: '', tags: '' };
@@ -32,18 +32,6 @@ export function mount(container, ctx) {
       await ctx.updateData(Object.assign(current, next));
       draft = { ...draft, id: uuid(), amount: '', note: '', merchant: '', location: '', tags: '', costType: '', scope: '' };
       ctx.notify('Buchung gespeichert.', 'success');
-    } catch (cause) { error = cause.message || String(cause); ctx.notify(error, 'error'); }
-    finally { busy = false; if (alive) render(); }
-  }
-  async function createCategory() {
-    if (busy) return;
-    try {
-      const id = uuid(); const current = ctx.getData();
-      const next = addEntryCategory(current, { id, name: categoryName, type: draft.type });
-      busy = true; render();
-      await ctx.updateData(Object.assign(current, next));
-      draft.categoryId = id; categoryName = ''; error = '';
-      ctx.notify('Kategorie angelegt.', 'success');
     } catch (cause) { error = cause.message || String(cause); ctx.notify(error, 'error'); }
     finally { busy = false; if (alive) render(); }
   }
@@ -85,8 +73,8 @@ export function mount(container, ctx) {
       target.disabled = busy; target.addEventListener('change', () => { draft.toAccountId = target.value; });
     } else {
       const categories = entryCategories(data, draft.type);
-      const category = field(grid, 'Kategorie', select([['','Bitte Kategorie wählen'], ...categories.map(row => [row.id, row.name])], draft.categoryId));
-      category.disabled = busy; category.addEventListener('change', () => { draft.categoryId = category.value; });
+      categoryPicker({ parent: grid, ctx, categories, value: draft.categoryId, type: draft.type, busy,
+        onChange: id => { draft.categoryId = id; render(); } });
     }
     form.append(grid);
     const note = input(form, 'Notiz (optional)', 'note'); note.maxLength = 500;
@@ -108,14 +96,6 @@ export function mount(container, ctx) {
     const actions = el('div', undefined, 'row');
     const submit = el('button', busy ? 'Speichert …' : 'Buchung speichern', 'primary'); submit.type = 'submit'; submit.disabled = busy;
     actions.append(submit); form.append(actions); root.append(form);
-    if (draft.type !== 'transfer') {
-      const extra = el('details', undefined, 'panel');
-      extra.append(el('summary', 'Neue Kategorie anlegen'));
-      const control = el('input'); control.value = categoryName; control.maxLength = 120; control.disabled = busy;
-      control.addEventListener('input', () => { categoryName = control.value; });
-      field(extra, 'Name der neuen Kategorie', control);
-      const add = button('Kategorie anlegen', () => createCategory()); add.disabled = busy; extra.append(add); root.append(extra);
-    }
     const balances = el('section', undefined, 'panel stack');
     balances.append(el('h2', `Kontostände zum ${ctx.today()}`));
     for (const account of accounts) balances.append(el('p', `${account.name}: ${euroText(accountBalanceAt(data, account.id, ctx.today()))}`));
