@@ -71,6 +71,10 @@ export async function buildImportPlan(options = {}) {
   const marks = classifyRows(list, { rules, counterAccounts });
   const assignments = applyRules(list, { rules, transactions, annotations, accountId, counterAccounts });
   const duplicates = await findDuplicates(list, { transactions, accountId });
+  // Bereits gebuchte Gebueren duerfen im zweiten Durchlauf nicht erneut entstehen.
+  const knownFingerprints = new Set(transactions
+    .map(transaction => transaction?.import?.fingerprint)
+    .filter(value => typeof value === 'string' && value));
   const skipped = new Set(Array.isArray(skipRows) ? skipRows : []);
 
   // Die Gebuehrenkategorie wird nur gebraucht, wenn eine Gebuehr gebucht wird.
@@ -161,6 +165,12 @@ export async function buildImportPlan(options = {}) {
     const fee = separateFeeBooking(row, { categoryId: feeCategory?.id ?? null });
     if (fee && (booked || mark.class === 'exchange')) {
       const feeFingerprint = await importFingerprint({ ...row, amountCents: fee.amountCents });
+      // Die Zeile selbst wird nicht gebucht (Umtausch), ihre Gebuehr schon:
+      // im zweiten Durchlauf darf sie nicht erneut gebucht werden.
+      if (knownFingerprints.has(feeFingerprint)) {
+        skippedRows.push({ index, reason: 'Gebuehr bereits gebucht' });
+        continue;
+      }
       const record = {
         id: idFactory(), date: row.date, type: 'expense', amountCents: fee.amountCents,
         accountId, categoryId: fee.categoryId, recurringId: null, note: fee.note,

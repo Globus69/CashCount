@@ -71,6 +71,23 @@ export function addEntryCategory(data, { id, name, type }) {
 }
 
 /**
+ * Einer gebuchten Buchung wird eine andere Kategorie zugewiesen. Die Kategorie
+ * muss vorhanden, aktiv und passend zur Buchungsart sein; die Buchung bleibt
+ * sonst unveraendert.
+ */
+export function assignTransactionCategory(data, { transactionId, categoryId }) {
+  const next = normalizeDesktopData(data);
+  const transaction = next.ledger.transactions.find(row => row.id === transactionId);
+  if (!transaction) throw new Error('Diese Buchung existiert nicht.');
+  const category = next.ledger.categories.find(row => row.id === categoryId);
+  if (!category) throw new Error('Bitte eine vorhandene Kategorie wählen.');
+  if (category.archived) throw new Error('Diese Kategorie ist archiviert.');
+  if (category.type !== transaction.type && category.type !== 'both') throw new Error('Diese Kategorie passt nicht zur Buchungsart.');
+  transaction.categoryId = categoryId;
+  return normalizeDesktopData(next);
+}
+
+/**
  * Eine Kategorie wird nur umbenannt: ihre ID bleibt erhalten, damit Buchungen,
  * Importregeln und Kategorielimits ihre Verweise behalten.
  */
