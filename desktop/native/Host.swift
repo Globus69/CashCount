@@ -114,7 +114,10 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 return
             }
             let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.json]
+            // Der Dateiinput der WebView bedient den Backup-Import (JSON) und den
+            // Kontoauszug-Import (CSV). Ohne den CSV-Typ waere die CSV-Datei im
+            // macOS-Panel unsichtbar und der Import unbedienbar.
+            panel.allowedContentTypes = [.json, .commaSeparatedText]
             panel.allowsMultipleSelection = parameters.allowsMultipleSelection
             panel.canChooseDirectories = parameters.allowsDirectories
             panel.canChooseFiles = true

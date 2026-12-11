@@ -1,5 +1,5 @@
 import { sha256Hex } from './hash.mjs';
-import { stripDiacritics } from './statements/normalize.mjs';
+import { germanize, stripDiacritics } from './statements/normalize.mjs';
 import { RULE_TARGETS } from './model.mjs';
 
 // Doppelte und moegliche Duplikate beim Import erkennen.
@@ -29,7 +29,7 @@ export const DUPLICATE_TOLERANCE_DAYS = 2;
 // Normalisiert eine Beschreibung auf einen Regelschluessel:
 // Kleinschreibung, ohne Umlaute, ohne Ziffern, ohne Karten- und Ortsangaben.
 export function normalizeDescription(text) {
-  let value = String(text ?? '');
+  let value = germanize(text);
   // Kartenmasken, Orts- und Referenzangaben nach einem Sternchen entfernen
   // (Beispiel: "Einzahlung von *5024", "Booking.com*AMSTERDAM").
   value = value.replace(/\*[^\s]+/g, ' ');
@@ -184,7 +184,7 @@ export async function findDuplicates(rows, options = {}) {
 // (Kleinschreibung, ohne Umlaute, ohne Ziffern), aber der Platzhalter "*"
 // bleibt erhalten: er steht fuer eine beliebige Zeichenfolge.
 export function normalizePattern(pattern) {
-  let value = String(pattern ?? '');
+  let value = germanize(pattern);
   value = stripDiacritics(value).toLowerCase();
   value = value.replace(/\d+/g, ' ');
   value = value.replace(/[^a-z0-9.*&+ ]+/g, ' ');
@@ -353,7 +353,7 @@ export const FEE_CATEGORY_NAME = 'Bankgeb\u00fchren';
 // Beschreibungen ohne Empfaenger: der Vorgang traegt keinen Namen. Solche
 // Zeilen kann die Einordnung nicht entscheiden - sie landen in der Vorschau.
 export const UNCLEAR_DESCRIPTIONS = Object.freeze([
-  'nicht verfugbar',
+  'nicht verfuegbar',
   'release',
   'released',
   'payment',
@@ -504,8 +504,11 @@ export function patternWorklist(rows, classifications) {
 // Die Gebuehrbuchung einer Zeile. Eine Gebuehr auf der Umtauschzeile wird
 // trotzdem als Ausgabe gebucht - die Zeile selbst nicht.
 export function separateFeeBooking(row, options = {}) {
-  const fee = Number(row?.feeCents ?? 0);
-  if (fee <= 0 || row?.feeTreatment !== 'separate') return null;
+  // Nur eine **zusaetzliche** Gebuehr erzeugt eine eigene Buchung. Traegt die
+  // Zeile die Gebuehr selbst (Betrag 0, Betrag steckt in der Gebuehrenspalte),
+  // ist die Gebuehr die Buchung und keine zusaetzliche.
+  const fee = Number(row?.separateFeeCents ?? 0);
+  if (!Number.isSafeInteger(fee) || fee <= 0) return null;
   return {
     type: 'expense',
     amountCents: fee,

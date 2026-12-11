@@ -1,6 +1,6 @@
 # Datenmodell für den Revolut-CSV-Import (CashCount, Mac)
 
-**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1–P4 umgesetzt**
+**Stand:** 2026-12-11 · **Zweig:** `revolut-import` · **Status: freigegeben am 2026-12-11 — P1–P5 umgesetzt**
 **Vorgänger:** `desktop/CONTRACT.md`, `desktop/SYNC.md`, `desktop/UI-CONTRACT.md`
 **Bezug:** Auftrag „Revolut-CSV-Import mit Zuordnung zu wiederkehrenden Zahlungen" (Paket P1–P8)
 
@@ -373,6 +373,8 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 | A11 | neu `desktop/core/import-rules.mjs` | `normalizeDescription`, `importFingerprint`, `importFileFingerprint`, `findDuplicates` (**P2: umgesetzt**); `normalizePattern`, `matchesPattern`, `matchRule`, `suggestCategory`, `createRule`, `applyRules`, `importProvenance` (**P3: umgesetzt**); `classifyRow`, `classifyRows`, `summarizeClasses`, `patternWorklist`, `separateFeeBooking`, `ensureFeeCategory` (**P4: umgesetzt**); `detectRecurring` (P5) | reine Funktionen, testbar |
 | A13 | neu `desktop/core/hash.mjs` | `sha256Hex` über WebCrypto; `sync.mjs` nutzt es weiter und behält seine öffentliche `fingerprint()`-Funktion (**P2: umgesetzt**) | eine Hash-Implementierung für Kern und WebView |
 | A12 | neu `desktop/core/import-batch.mjs` | `undoImport(data, batchId)` | Rückgängig |
+| A14 | neu `desktop/core/import-plan.mjs` | `buildImportPlan(...)`, `applyImportPlan(...)` (**P5: umgesetzt**) | aus Zeilen und Regeln werden die echten Buchungen |
+| A15 | neu `desktop/ui/import-ui.mjs` | Screen „Import“ mit Statistik, Musterliste, Vorschau und Bestätigung (**P5: umgesetzt**) | der Import wird geprüft und nicht geraten |
 
 ### 6.2 Native Schicht (`desktop/native`)
 
@@ -381,8 +383,8 @@ Jede Zeile ist eine echte Codestelle. Der Katalog ist die Abnahme-Checkliste fü
 | B1 | `Storage.swift:640` | erlaubte Journal-Kandidaten-Zusätze um `importRules` erweitern (**P3: umgesetzt**) | sonst bricht `beginSyncJournal` ⇒ Sync-Ausfall |
 | B2 | `Storage.swift:758` | `budget`-Whitelist — nur relevant, falls 5.4 „Alternative" gewählt wird | Struktur |
 | B3 | `Storage.swift:34` | `importRules` **nicht** in `rootArrays` aufnehmen | sonst Pflicht ⇒ Altstände brechen |
-| B4 | `Host.swift:117` | `panel.allowedContentTypes` um `.commaSeparatedText` (bzw. `.plainText`) erweitern | **sonst ist die CSV im macOS-Panel unsichtbar** |
-| B5 | `Host.swift:104-135` | Größenbegrenzung für CSV (Vorschlag 10 MB / 50 000 Zeilen) | Schutz |
+| B4 | `Host.swift:117` | `panel.allowedContentTypes` um `.commaSeparatedText` erweitert (**P5: umgesetzt**) | **sonst ist die CSV im macOS-Panel unsichtbar** |
+| B5 | `Host.swift:104-135` | Größenbegrenzung für CSV (10 MB / 50 000 Zeilen) (**P5: umgesetzt** in `CSV_LIMITS` und im Dateiinput) | Schutz |
 
 > **B4 ist der wichtigste native Eingriff.** Der WebView-Dateiinput nutzt
 > `runOpenPanel` (`Host.swift:104-135`), und dort steht `allowedContentTypes = [.json]`.
@@ -555,9 +557,17 @@ Duplikat erkannt.
 **Fehlt die Uhrzeit** (Formatabweichung): Der Fingerprint fällt auf **Datum + laufende Nummer**
 zurück, und die Zeile wird in der Vorschau als **„Duplikatprüfung unsicher"** markiert.
 
-**Normalisierung der Beschreibung** (in `desktop/core/import-rules.mjs`): Kleinbuchstaben, ohne
-Umlaute, Kartenmasken und Orts-/Referenzangaben nach einem Sternchen entfernt, Ziffern entfernt.
-Sie ist **ab P2 fix** — eine spätere Änderung würde alle gespeicherten Fingerprints entwerten.
+**Normalisierung der Beschreibung** (in `desktop/core/import-rules.mjs`): Kleinbuchstaben, Umlaute
+in der **deutschen Umschrift** (ä → ae, ö → oe, ü → ue, ß → ss), Kartenmasken und
+Orts-/Referenzangaben nach einem Sternchen entfernt, Ziffern entfernt. Die Umschrift ist wichtig:
+`Gebühr` und `Gebuehr` müssen denselben Regelschlüssel ergeben, sonst trifft ein von Hand
+geschriebenes Muster die Beschreibung nicht.
+
+**Änderung mit P5 (vor dem ersten Import):** Bis P5 wurde `ü` zu `u` umgeschrieben. Das führte
+dazu, dass ein Muster `gebuehr` nicht auf `Gebühr` traf. Mit P5 gilt die deutsche Umschrift —
+**bevor** es gespeicherte Fingerprints gab, also ohne einen einzigen ungültig zu machen. **Ab P5
+ist die Normalisierung fix**: eine spätere Änderung würde alle gespeicherten Fingerprints
+entwerten.
 
 **Doppelter Import derselben Datei:** gleicher Fingerprint ⇒ bereits vorhanden ⇒ **nicht** buchen,
 in der Vorschau als „Duplikat" markieren. Das gilt auch für einen **späteren Export** desselben
@@ -569,7 +579,8 @@ markieren, **nicht** automatisch aussortieren.
 
 **Normalisierung der Beschreibung** (P3): Groß-/Kleinschreibung, Karten-Zusätze
 (`*1234`, `XXXX`), Orte (`AMSTERDAM`), Referenznummern und Datumsfragmente entfernen;
-Ergebnis ist der **Regelschlüssel**. Die Normalisierung ist eine reine Funktion in
+Ergebnis ist der **Regelschlüssel**. Dasselbe gilt für das Regelmuster: es wird wie eine
+Beschreibung normalisiert (deutsche Umschrift, ohne Ziffern), nur der Platzhalter `*` bleibt. Die Normalisierung ist eine reine Funktion in
 `desktop/core/import-rules.mjs` und wird getestet.
 
 **Regelwerk** (P3): Ein Regelmuster wird wie eine Beschreibung normalisiert (Kleinschreibung, ohne Umlaute, ohne Ziffern); der Platzhalter `*` bleibt dabei erhalten und steht für eine beliebige Zeichenfolge. Das Muster muss den normalisierten Zeilentext **vollständig** treffen — ein Teiltreffer (`abo` in `tabort`) ist kein Treffer. Bei mehreren passenden Regeln gewinnt die **jüngste** (zuletzt angelegte). Eine Regel mit `ignore: true` bucht die Zeile nicht; eine Regel ohne Kategorie fällt auf den Vorschlag zurück. Regeln werden **nie automatisch angelegt** — eine Bestätigung im Import-Dialog kann eine Regel auslösen, die danach in `importRules[]` der Desktop-Datei steht.
@@ -618,6 +629,8 @@ Import automatisch angelegt (F4).
 **Offen (späteres Paket):** die Mehrwährungs-Umbuchung (`fromAmountCents`/`toAmountCents`). In
 der echten Datei gibt es zwei Umtauschpaare (EUR hinein, USD heraus) — ohne Währungsdimension im
 Ledger nicht darstellbar.
+
+**Oberfläche.** Der Screen „Import“ (`desktop/ui/import-ui.mjs`) liest die CSV über den Dateiinput, zeigt die Statistik je Klasse und die Musterliste und bucht erst nach ausdrücklicher Bestätigung. Jede Musterzuordnung wird eine Regel; ohne zugeordnetes Muster bleibt die Zeile in der Vorschau. Die Schreiboperation läuft als `replaceState` mit der nativen Vorher-Sicherung.
 
 **Belegte Description-Muster der echten Datei** (Auswertung, keine Rohdaten im Repository):
 43 Muster bei 121 Transfer-Zeilen, davon 87 ausgehend (negative Beträge) und 34 eingehend

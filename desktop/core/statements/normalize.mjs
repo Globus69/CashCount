@@ -11,6 +11,18 @@ export function stripDiacritics(value) {
     .replace(/\u00df/g, 'ss');
 }
 
+// Die deutsche Umschrift: a umlaut wird zu ae, o zu oe, u zu ue, scharfes s zu ss.
+// So normalisiert eine Beschreibung mit Umlaut genauso wie eine von Hand
+// getippte Form ohne Sonderzeichen - beide treffen dieselbe Regel.
+export function germanize(value) {
+  return String(value ?? '').replace(/[\u00e4\u00f6\u00fc\u00df\u00c4\u00d6\u00dc]/g, ch => {
+    const lower = ch.toLowerCase();
+    const mapped = { '\u00e4': 'ae', '\u00f6': 'oe', '\u00fc': 'ue', '\u00df': 'ss' }[lower];
+    if (!mapped) return ch;
+    return ch === ch.toUpperCase() ? mapped[0].toUpperCase() + mapped.slice(1) : mapped;
+  });
+}
+
 export function normalizeToken(value) {
   return stripDiacritics(value).toLowerCase().replace(/[^a-z0-9]+/g, '');
 }

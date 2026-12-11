@@ -15,7 +15,7 @@ const rows = parsed.rows;
 const byDescription = description => rows.find(row => row.description === description);
 
 test('Die Fixture liest sich ohne Warnung', () => {
-  assert.equal(rows.length, 9);
+  assert.equal(rows.length, 10);
   assert.deepEqual(parsed.warnings, []);
 });
 
@@ -73,7 +73,7 @@ test('Die Vorschau zeigt je Klasse Anzahl und Summe', () => {
   const exchange = summary.find(entry => entry.class === 'exchange');
   assert.equal(own.count, 2);
   assert.equal(own.amounts.EUR, -4000);
-  assert.equal(outgoing.count, 2);
+  assert.equal(outgoing.count, 3);
   assert.equal(outgoing.amounts.EUR, -25490);
   assert.equal(incoming.count, 2);
   assert.equal(incoming.amounts.EUR, 80000);
@@ -84,7 +84,7 @@ test('Die Vorschau zeigt je Klasse Anzahl und Summe', () => {
 
 test('Die Arbeitsliste gruppiert nach Muster', () => {
   const list = patternWorklist(rows, classifyRows(rows));
-  assert.equal(list.length, 9);
+  assert.equal(list.length, 10);
   assert.equal(list[0].pattern, 'auf anlagekonto');
   assert.equal(list[0].count, 1);
   assert.deepEqual(list[0].classes, ['own']);

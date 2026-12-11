@@ -35,8 +35,8 @@ test('Normalisierung entfernt Kartenmasken, Orte und Ziffern', () => {
   assert.equal(normalizeDescription('Einzahlung von *5024'), 'einzahlung von');
   assert.equal(normalizeDescription('Booking.com*AMSTERDAM'), 'booking.com');
   assert.equal(normalizeDescription('Caffè Nero'), 'caffe nero');
-  assert.equal(normalizeDescription('Überweisung von Musterperson'), 'uberweisung von musterperson');
-  assert.equal(normalizeDescription('Kartenlieferungsgebühr'), 'kartenlieferungsgebuhr');
+  assert.equal(normalizeDescription('Überweisung von Musterperson'), 'ueberweisung von musterperson');
+  assert.equal(normalizeDescription('Kartenlieferungsgebühr'), 'kartenlieferungsgebuehr');
   assert.equal(normalizeDescription('  '), '');
 });
 
@@ -45,6 +45,12 @@ test('Die normalisierte Beschreibung ist unabhaengig von der Kartennummer', () =
     normalizeDescription('Einzahlung von *5024'),
     normalizeDescription('Einzahlung von *7788'),
   );
+});
+
+test('Umlaute und Umschrift treffen dieselbe Regel', () => {
+  assert.equal(normalizeDescription('Gebühr'), normalizeDescription('Gebuehr'));
+  assert.equal(normalizeDescription('Gebühr'), 'gebuehr');
+  assert.equal(normalizeDescription('Feuer'), 'feuer');
 });
 
 test('Die Normalisierung behaelt die Richtung einer Ueberweisung auseinander', () => {
