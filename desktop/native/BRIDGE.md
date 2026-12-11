@@ -19,8 +19,8 @@ Die gebündelte Seite ruft `await window.cashCountNative.request(operation, payl
 | `clearSyncJournal` | `null` | `{saved:true}` nur nach dauerhaft gespeichertem, inhaltlich passendem Final-Checkpoint; entfernt nur den aktuellen Repository-Eintrag |
 | `discardSyncJournal` | `null` | `{saved:true}` nach atomarem Entfernen des Journals des konfigurierten Repositorys, nur wenn weder `confirmedLedgerSha` noch `confirmedBudgetSha` gesetzt ist; sonst bzw. ohne Journal Fehler `INVALID` |
 | `github` | `{action:'configure',repo,token}`, `{action:'getConfig'}`, `{action:'read',file}`, `{action:'write',file,content,expectedSha}` | Transport-Ergebnis; Token nie im Ergebnis |
-| `receipt.keyStatus` | `null` | `{hasKey:true|false}` — ob ein Claude-Key in der Keychain liegt |
-| `receipt.setKey` | `null` | `{saved:true}` nach dem Speichern in der Keychain; der Key wird in einem nativen Fenster abgefragt |
+| `receipt.keyStatus` | `null` | `{hasKey:true|false, model:'claude-sonnet-5-5'}` — ob ein Claude-Key in der Keychain liegt und welches Modell ausgewertet wird |
+| `receipt.setKey` | `null` | `{saved:true, model}` nach dem Speichern in der Keychain; Key **und** Modell werden in einem nativen Fenster abgefragt |
 | `receipt.pickImage` | `null` | Ergebnis der Auswertung `{store,date?,totalCents?,currency,direction?,positions[]}`; der Dateidialog wählt JPEG, PNG, HEIC oder PDF |
 | `receipt.extract` | `{imageRef}` | Ergebnis der Auswertung eines abgelegten Bildes (`imageRef` = Dateiname im Ordner `receipts/`), mit `direction?` (`expense` oder `income`) |
 | `receipt.queue` | `null` | `{entries:[{id,imageFileName,attempts,reason}]}` — die Warteschlange der Belege |

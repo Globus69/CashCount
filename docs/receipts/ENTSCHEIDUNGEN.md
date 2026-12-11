@@ -56,9 +56,15 @@ Ein Beleg ohne lesbare Position ist ein Fehler, keine leere Buchung.
 
 ## E7 — Der Modellname ist einstellbar, nicht fest verdrahtet
 
-**Entschieden:** Standard ist `claude-sonnet-4-5`; der Name steht in der Konfiguration des
-Extractors und ist dort änderbar. Lehnt die API den Namen ab, nennt die Fehlermeldung den
-Grund — der Nutzer trägt einen gültigen Namen ein.
+**Entschieden:** Standard ist `claude-sonnet-5-5`; der Name steht in der Konfiguration des
+Extractors und wird im nativen Dialog („Beleg“ → „Claude API-Key und Modell …“) verändert. Er steht
+in den Benutzereinstellungen des Systems (kein Geheimnis) und wird mit `receipt.keyStatus`
+gemeldet. Lehnt die API den Namen ab, nennt die Fehlermeldung den Grund — der Nutzer trägt einen
+gültigen Namen ein.
+
+**Hinweis (11.12.2026):** Der zuvor verwendete Name `claude-sonnet-4-5` ist von Anthropic
+abgeschaltet worden; ein abgeschaltetes Modell liefert einen API-Fehler. Für die Auswertung
+günstiger ist `claude-haiku-5-5` — beide Namen lassen sich eintragen.
 
 ## E8 — Die Buchungsart wird beim Scannen erkannt
 
