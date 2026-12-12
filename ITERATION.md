@@ -74,6 +74,11 @@ Der Beleg wird **auf dem iPhone** aufgenommen und **ohne Umweg über Dateien, Fo
 
 **Stand 12.12.2026:** Das bezahlte Apple-Entwicklerprogramm ist **noch nicht aktiv** (Team-ID leer). R8d liegt deshalb bis zum Abschluss von Teil E still; als Nächstes gebaut werden **R8a, R8b und R8c** — sie brauchen kein Konto und bringen das Zielbild „Beleg mit dem iPhone aufnehmen, ohne Umweg“ bereits ans Laufen.
 
+**Stand 12.12.2026:** **R8a ist umgesetzt** — das Xcode-Target `de.sws.cashcount.ios` steht
+(Ordner `ios/`, XcodeGen, WKWebView auf dem eigenen 127.0.0.1-Server, gemeinsamer Bridge-Vertrag
+mit dem Mac). Die Brücke antwortet bisher nur mit einem leeren Bestand; Kamera (R8b),
+Datenhaltung und Übertragung (R8c) folgen.
+
 **Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 
 Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
