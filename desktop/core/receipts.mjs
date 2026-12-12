@@ -1,7 +1,9 @@
 // Belege: Erfassung, Pruefung, Buchung, Rueckgang und Auswertung.
 //
 // Grundsaetze:
-// - Eine Belegposition wird eine eigene Buchung (Produkt, Kategorie, Laden).
+// - Ein Beleg wird je Kategorie (und gleicher Zusatzmerkmale) gebucht: eine Buchung
+//   pro Gruppe; die Positionen bleiben im Beleg und tragen die transactionId ihrer
+//   Gruppenbuchung. Alte Einzelbuchungen (eine je Position, mit product) bleiben gueltig.
 // - Nichts wird ohne Pruefbildschirm gebucht: der Aufrufer legt die Buchung an,
 //   der Core prueft sie (Konto, Kategorie, Kalibrierung, Duplikat).
 // - Die Kategorie einer Position und die Buchung einer Position sind Provenienz:
@@ -242,9 +244,10 @@ export async function receiptFingerprint(receipt) {
 }
 
 /**
- * Bucht einen Beleg: jede Position wird eine eigene Ausgabe mit Produkt,
- * Kategorie und Laden. Die Buchungen tragen die Belegprovenienz, damit sie
- * spaeter als Ganzes zurueckgenommen werden koennen.
+ * Bucht einen Beleg: je Kategorie (und gleicher Zusatzmerkmale) entsteht eine
+ * Buchung mit der Summe ihrer Positionen. Die Positionen bleiben im Beleg und
+ * tragen die transactionId ihrer Gruppenbuchung. Die Buchungen tragen die
+ * Belegprovenienz, damit sie spaeter als Ganzes zurueckgenommen werden koennen.
  */
 export async function bookReceipt(data, receiptId, options = {}) {
   const { accountId, idFactory = newId, bookedAt = null } = options;
@@ -280,23 +283,32 @@ export async function bookReceipt(data, receiptId, options = {}) {
       fail('Dieser Beleg ist bereits gebucht: gleicher Laden, gleicher Tag und gleiche Summe.');
   }
 
-  const bookings = receipt.positions.map(position => {
+  // Gruppen nach Kategorie und sortierten Zusatzmerkmalen, in der Reihenfolge des ersten Auftretens.
+  const flagsOf = position => [...new Set((position.categoryIds ?? []).filter(flag => flag && flag !== position.categoryId))].sort();
+  const groups = new Map();
+  for (const position of receipt.positions) {
+    const flags = flagsOf(position);
+    const key = JSON.stringify([position.categoryId, flags]);
+    if (!groups.has(key)) groups.set(key, { categoryId: position.categoryId, flags, positions: [] });
+    groups.get(key).positions.push(position);
+  }
+  const bookings = [...groups.values()].map(group => {
+    const single = group.positions.length === 1 ? group.positions[0] : null;
     const record = {
       id: idFactory(), date: receipt.date, type: direction,
-      amountCents: position.amountCents, accountId, categoryId: position.categoryId,
-      recurringId: null, note: position.product,
-      receiptId: receipt.id, product: position.product, store: receipt.store,
+      amountCents: group.positions.reduce((sum, position) => addCents(sum, position.amountCents), 0),
+      accountId, categoryId: group.categoryId, recurringId: null,
+      note: single ? single.product : receipt.store + ' \u00b7 ' + group.positions.length + ' Positionen',
+      receiptId: receipt.id, store: receipt.store,
     };
-    if (position.originalName) record.originalName = position.originalName;
-    if (position.language) record.language = position.language;
-    const flags = (position.categoryIds ?? []).filter(flag => flag && flag !== position.categoryId);
-    if (flags.length) record.categoryIds = [...new Set(flags)];
-    return { positionId: position.id, record };
+    if (single) record.product = single.product;
+    if (group.flags.length) record.categoryIds = group.flags;
+    return { positionIds: new Set(group.positions.map(position => position.id)), record };
   });
 
   root.ledger.transactions.push(...bookings.map(entry => entry.record));
   receipt.positions = receipt.positions.map(position => {
-    const entry = bookings.find(item => item.positionId === position.id);
+    const entry = bookings.find(item => item.positionIds.has(position.id));
     return entry ? { ...position, transactionId: entry.record.id } : position;
   });
   receipt.fingerprint = fingerprint;
@@ -338,11 +350,12 @@ export function undoReceiptBooking(data, receiptId) {
 }
 
 /**
- * Lernt die Zuordnung: aus frueheren Buchungen mit gleichem Produkt wird die
- * haeufigste Kategorie vorgeschlagen. Der Vorschlag wird nie gespeichert.
+ * Lernt die Zuordnung: aus frueher gebuchten Belegpositionen mit gleichem
+ * Produkt (und alten Einzelbuchungen mit product) wird die haeufigste
+ * Kategorie vorgeschlagen. Der Vorschlag wird nie gespeichert.
  *
  * `type` ist die Buchungsart des Belegs ('expense' oder 'income'). Es zaehlen
- * nur Buchungen derselben Art: eine Ausgabe lernt keine Einnahme-Kategorie.
+ * nur Belege und Buchungen derselben Art: eine Ausgabe lernt keine Einnahme-Kategorie.
  */
 export function suggestReceiptCategory(data, product, type = 'expense') {
   const key = String(product ?? '').trim().toLowerCase();
@@ -353,12 +366,27 @@ export function suggestReceiptCategory(data, product, type = 'expense') {
     const categoryType = categoryTypes.get(categoryId);
     return categoryType === wanted || categoryType === 'both';
   };
-  const matches = (data?.ledger?.transactions ?? []).filter(row => (
-    row.type === wanted
-    && typeof row.product === 'string'
-    && row.product.trim().toLowerCase() === key
-    && fits(row.categoryId)
-  ));
+  const transactions = data?.ledger?.transactions ?? [];
+  const existing = new Set(transactions.map(row => row.id));
+  const samples = [];
+  // Belegpositionen: Kategorie und Merkmale der Position, solange ihre Buchung besteht.
+  for (const receipt of data?.receipts ?? []) {
+    if ((receipt.direction === 'income' ? 'income' : 'expense') !== wanted) continue;
+    for (const position of receipt.positions ?? []) {
+      if (!position.transactionId || !existing.has(position.transactionId)) continue;
+      if (String(position.product ?? '').trim().toLowerCase() !== key) continue;
+      samples.push({ categoryId: position.categoryId, categoryIds: position.categoryIds });
+    }
+  }
+  // Alte Einzelbuchungen (eine Buchung je Position) zaehlen weiter mit, sofern keine Belegposition sie schon abdeckt.
+  const covered = new Set((data?.receipts ?? []).flatMap(receipt => (receipt.positions ?? [])
+    .filter(position => position.transactionId).map(position => position.transactionId + '|' + position.product)));
+  for (const row of transactions) {
+    if (row.type !== wanted || typeof row.product !== 'string' || row.product.trim().toLowerCase() !== key) continue;
+    if (covered.has(row.id + '|' + row.product)) continue;
+    samples.push({ categoryId: row.categoryId, categoryIds: row.categoryIds });
+  }
+  const matches = samples.filter(sample => sample.categoryId && fits(sample.categoryId));
   if (!matches.length) return null;
   const counts = new Map();
   for (const row of matches) {
@@ -405,18 +433,29 @@ export function summarizeReceipts(data, options = {}) {
   const booked = transactions.filter(row => row.receiptId && (!month || String(row.date).slice(0, 7) === month));
   const productMap = new Map();
   const categoryMap = new Map();
+  const bump = (map, key, init, cents) => {
+    const entry = map.get(key) ?? { ...init, amountCents: 0, count: 0 };
+    entry.amountCents = addCents(entry.amountCents, cents);
+    entry.count += 1;
+    map.set(key, entry);
+  };
+  // Produkte aus den Belegpositionen gebuchter Belege; alte Einzelbuchungen ohne passende Position nach row.product.
+  const bookedIds = new Set(booked.map(row => row.id));
+  const covered = new Set();
+  for (const receipt of data?.receipts ?? []) {
+    for (const position of receipt.positions ?? []) {
+      if (!position.transactionId || !bookedIds.has(position.transactionId)) continue;
+      covered.add(position.transactionId);
+      const product = String(position.product ?? '').trim() || 'Ohne Produkt';
+      bump(productMap, product, { product, type: receipt.direction === 'income' ? 'income' : 'expense' }, position.amountCents);
+    }
+  }
   for (const row of booked) {
-    const product = typeof row.product === 'string' && row.product.trim() ? row.product.trim() : 'Ohne Produkt';
-    const productEntry = productMap.get(product) ?? { product, type: row.type, amountCents: 0, count: 0 };
-    productEntry.amountCents = addCents(productEntry.amountCents, row.amountCents);
-    productEntry.count += 1;
-    productMap.set(product, productEntry);
-
-    const categoryId = row.categoryId;
-    const categoryEntry = categoryMap.get(categoryId) ?? { categoryId, name: categories.get(categoryId) ?? categoryId, type: row.type, amountCents: 0, count: 0 };
-    categoryEntry.amountCents = addCents(categoryEntry.amountCents, row.amountCents);
-    categoryEntry.count += 1;
-    categoryMap.set(categoryId, categoryEntry);
+    if (!covered.has(row.id)) {
+      const product = typeof row.product === 'string' && row.product.trim() ? row.product.trim() : 'Ohne Produkt';
+      bump(productMap, product, { product, type: row.type }, row.amountCents);
+    }
+    bump(categoryMap, row.categoryId, { categoryId: row.categoryId, name: categories.get(row.categoryId) ?? row.categoryId, type: row.type }, row.amountCents);
   }
 
   const byAmount = (a, b) => b.amountCents - a.amountCents || a.name.localeCompare(b.name, 'de');

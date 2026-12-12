@@ -55,23 +55,102 @@ test('Die Summenpruefung zeigt die Abweichung zwischen Positionen und Belegsumme
   assert.equal(receiptCheck(other.receipts[1]).balanced, false);
 });
 
-test('Jede Position wird eine eigene Buchung mit Produkt, Kategorie und Laden', async () => {
+test('Eine Einzelposition wird eine Buchung mit Produkt, Kategorie und Laden', async () => {
   const data = createReceipt(fixture(), {
-    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 158,
-    positions: [position('Milch', 129), position('Brot', 29)],
+    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 129,
+    positions: [position('Milch', 129)],
   });
   const booked = await bookReceipt(data, 'receipt-1', { accountId: 'bank' });
-  assert.equal(booked.bookings.length, 2);
-  assert.equal(booked.data.ledger.transactions.length, 2);
-  const [first, second] = booked.data.ledger.transactions;
+  assert.equal(booked.bookings.length, 1);
+  const [first] = booked.data.ledger.transactions;
   assert.equal(first.product, 'Milch');
+  assert.equal(first.note, 'Milch');
   assert.equal(first.store, 'Lidl');
   assert.equal(first.receiptId, 'receipt-1');
   assert.equal(first.categoryId, 'milk');
   assert.equal(first.amountCents, 129);
-  assert.equal(second.amountCents, 29);
-  const receipt = booked.data.receipts[0];
-  assert.ok(receipt.positions.every(row => typeof row.transactionId === 'string' && row.transactionId));
+  assert.equal(booked.data.receipts[0].positions[0].transactionId, first.id);
+});
+
+const fixture2 = () => {
+  const root = fixture();
+  root.ledger.categories.push({ id: 'food2', name: 'Backwaren', type: 'expense', parentId: 'food' });
+  return root;
+};
+
+const lidlBeleg = () => createReceipt(fixture2(), {
+  id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 1000,
+  positions: [
+    position('Milch', 129), position('Brot', 250, 'food2'), position('Joghurt', 71),
+    position('Kaese', 300), position('Mehl', 250, 'food2'),
+  ],
+});
+
+test('Ein Bon mit 5 Positionen in 2 Kategorien wird 2 Buchungen', async () => {
+  const base = createReceipt(fixture2(), {
+    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 1000,
+    positions: [
+      position('Milch', 129), position('Brot', 250, 'food2'), position('Joghurt', 71),
+      position('Kaese', 300), position('Mehl', 250, 'food2'),
+    ],
+  });
+  const booked = await bookReceipt(base, 'receipt-1', { accountId: 'bank' });
+  const rows = booked.data.ledger.transactions;
+  assert.equal(booked.bookings.length, 2);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(row => [row.categoryId, row.amountCents]), [['milk', 500], ['food2', 500]], 'Reihenfolge = erstes Auftreten');
+  assert.equal(rows.reduce((sum, row) => sum + row.amountCents, 0), 1000);
+  assert.equal(rows[0].note, 'Lidl \u00b7 3 Positionen');
+  assert.equal('product' in rows[0], false, 'product nur bei einer Position');
+  assert.equal(rows[0].receiptId, 'receipt-1');
+  const byId = new Map(booked.data.receipts[0].positions.map(row => [row.product, row.transactionId]));
+  for (const name of ['Milch', 'Joghurt', 'Kaese']) assert.equal(byId.get(name), rows[0].id, name);
+  for (const name of ['Brot', 'Mehl']) assert.equal(byId.get(name), rows[1].id, name);
+});
+
+test('Unterschiedliche Merkmale trennen die Gruppen, gleiche (in anderer Reihenfolge) nicht', async () => {
+  const root = fixture();
+  root.ledger.categories.push({ id: 'bio', name: 'Bio', type: 'expense' }, { id: 'sale', name: 'Aktion', type: 'expense' });
+  const data = createReceipt(root, {
+    id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 400,
+    positions: [
+      { ...position('Milch', 100), categoryIds: ['bio', 'sale'] },
+      { ...position('Brot', 100), categoryIds: [] },
+      { ...position('Joghurt', 100), categoryIds: ['sale', 'bio', 'milk'] },
+      { ...position('Kaese', 100), categoryIds: ['bio'] },
+    ],
+  });
+  const booked = await bookReceipt(data, 'receipt-1', { accountId: 'bank' });
+  const rows = booked.data.ledger.transactions;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(row => row.amountCents), [200, 100, 100]);
+  assert.deepEqual(rows[0].categoryIds, ['bio', 'sale']);
+  assert.equal('categoryIds' in rows[1], false);
+  assert.deepEqual(rows[2].categoryIds, ['bio']);
+});
+
+test('Lernen aus den Positionen eines gruppiert gebuchten Belegs', async () => {
+  const booked = await bookReceipt(lidlBeleg(), 'receipt-1', { accountId: 'bank' });
+  assert.equal(booked.data.ledger.transactions.some(row => row.product), false, 'keine Buchung traegt ein Produkt');
+  const joghurt = suggestReceiptCategory(booked.data, 'joghurt');
+  assert.equal(joghurt.categoryId, 'milk');
+  assert.equal(joghurt.count, 1);
+  assert.equal(suggestReceiptCategory(booked.data, 'Mehl').categoryId, 'food2');
+  assert.equal(suggestReceiptCategory(booked.data, 'Mehl', 'income'), null);
+  // Nach der Ruecknahme ist nichts mehr zu lernen.
+  const undone = undoReceiptBooking(booked.data, 'receipt-1');
+  assert.equal(suggestReceiptCategory(undone.data, 'Mehl'), null);
+});
+
+test('Alte Einzelbuchungen mit product zaehlen beim Lernen weiter', () => {
+  const root = fixture();
+  root.ledger.transactions = [
+    { id: 't1', date: '2026-01-01', type: 'expense', amountCents: 99, accountId: 'bank', categoryId: 'milk', recurringId: null, note: 'Sahne', product: 'Sahne' },
+    { id: 't2', date: '2026-01-02', type: 'expense', amountCents: 99, accountId: 'bank', categoryId: 'milk', recurringId: null, note: 'Sahne', product: 'sahne' },
+  ];
+  const suggestion = suggestReceiptCategory(normalizeDesktopData(root), 'Sahne');
+  assert.equal(suggestion.categoryId, 'milk');
+  assert.equal(suggestion.count, 2);
 });
 
 test('Flags einer Position werden als zusaetzliche Kategorien gebucht', async () => {
@@ -122,14 +201,23 @@ test('Ohne Konto wird kein Beleg gebucht', async () => {
   await assert.rejects(() => bookReceipt(data, 'receipt-1', { accountId: 'gibtsnicht' }), /Konto/);
 });
 
+test('Die Ruecknahme entfernt beide Gruppenbuchungen', async () => {
+  const booked = await bookReceipt(lidlBeleg(), 'receipt-1', { accountId: 'bank' });
+  const undone = undoReceiptBooking(booked.data, 'receipt-1');
+  assert.equal(undone.removed, 2);
+  assert.equal(undone.data.ledger.transactions.length, 0);
+  assert.ok(undone.data.receipts[0].positions.every(row => !('transactionId' in row)));
+});
+
 test('Der Rueckgang nimmt die Buchungen des Belegs als Ganzes zurueck', async () => {
   const data = createReceipt(fixture(), {
     id: 'receipt-1', date: '2026-03-10', store: 'Lidl', totalCents: 158,
     positions: [position('Milch', 129), position('Brot', 29)],
   });
   const booked = await bookReceipt(data, 'receipt-1', { accountId: 'bank' });
+  assert.equal(booked.data.ledger.transactions.length, 1, 'gleiche Kategorie: eine Buchung');
   const undone = undoReceiptBooking(booked.data, 'receipt-1');
-  assert.equal(undone.removed, 2);
+  assert.equal(undone.removed, 1);
   assert.equal(undone.data.ledger.transactions.length, 0);
   assert.equal(undone.data.receipts.length, 1, 'der Beleg selbst bleibt bestehen');
   assert.ok(undone.data.receipts[0].positions.every(row => !('transactionId' in row)));
@@ -166,7 +254,9 @@ test('Die Auswertung zaehlt die Kosten je Beleg, Produkt und Kategorie', async (
   assert.equal(summary.receipts.length, 1);
   assert.equal(summary.receipts[0].booked, true);
   assert.equal(summary.receipts[0].bookedCents, 158);
-  assert.equal(summary.products.length, 2);
+  assert.equal(summary.categories.length, 1);
+  assert.equal(summary.categories[0].amountCents, 158);
+  assert.equal(summary.products.length, 2, 'Produkte kommen aus den Belegpositionen');
   assert.equal(summary.products[0].product, 'Milch');
   assert.equal(summary.products[0].amountCents, 129);
   assert.equal(summary.categories[0].name, 'Milchprodukte');
