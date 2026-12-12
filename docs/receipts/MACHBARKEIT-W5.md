@@ -1,6 +1,10 @@
 # Machbarkeit: Beleg-Übertragung vom iPhone (W5) — lokal und in der Cloud
 
 Stand: 12.12.2026 · Branch `account-prep` · Teil der Iteration „Belegerfassung per Kamera“
+
+> **Nachtrag 12.12.2026:** Die lokale Stufe ist umgesetzt — über das **Netz-Framework**
+> (Bonjour), nicht über Multipeer Connectivity (dieses ist in macOS/iOS 27 als veraltet
+> markiert). Die Entscheidung: `docs/receipts/ENTSCHEIDUNGEN.md`, E11.
 Zugehörig: `docs/receipts/UEBERTRAGUNG.md` (Wege W1–W6), `docs/receipts/ENTSCHEIDUNGEN.md` (E9),
 `docs/account/IST-ANALYSE.md`, `docs/account/NAMESPACE.md`
 
@@ -10,13 +14,13 @@ Zugehörig: `docs/receipts/UEBERTRAGUNG.md` (Wege W1–W6), `docs/receipts/ENTSC
 
 | Stufe | Übertragung | Nötig | Reife heute |
 | --- | --- | --- | --- |
-| 1 | **lokal** über Multipeer Connectivity | die iOS-Hülle, lokale Netz-Freigabe | **baubar** — auch ohne bezahltes Konto |
+| 1 | **lokal** über das Netz-Framework (Bonjour) | die iOS-Hülle, lokale Netz-Freigabe | **baubar** — auch ohne bezahltes Konto |
 | 2 | **Cloud** über CloudKit | **bezahltes** Apple-Entwicklerkonto, Developer-ID-Signatur, CloudKit-Container | **blockiert** — das bezahlte Programm ist noch nicht aktiv |
 
 Der Unterschied ist nicht die Technik, sondern die **Kontoart**: CloudKit ist an ein bezahltes
-Apple-Entwicklerkonto geknüpft — auf **beiden** Seiten. Multipeer Connectivity braucht weder Konto
-noch Entitlements noch Cloud. Die Übertragung selbst ist also die leichteste Teilaufgabe; die
-Hülle und die Signatur sind die schweren.
+Apple-Entwicklerkonto geknüpft — auf **beiden** Seiten. Die lokale Übertragung braucht weder
+Konto noch Entitlements noch Cloud. Die Übertragung selbst ist also die leichteste Teilaufgabe;
+die Hülle und die Signatur sind die schweren.
 
 Die Zielsetzung „ohne Umweg über Dateien, Fotos oder Zwischenablage“ wird von **beiden** Stufen
 vollständig erfüllt — auch von Stufe 1.
@@ -34,7 +38,9 @@ an den Mac. Für die Aufnahme selbst ist VisionKit vorgesehen (`VNDocumentCamera
 iOS 13+): Kanten automatisch erkennen, Perspektive korrigieren, Bildqualität beurteilen. Für die
 Übertragung gibt es zwei erprobte Mechanismen:
 
-- **Multipeer Connectivity** — Punkt-zu-Punkt über WLAN/Bluetooth, ohne Server, ohne Cloud.
+- **Netz-Framework** (`NWListener`, `NWBrowser`, `NWConnection`) — Punkt-zu-Punkt über WLAN,
+  ohne Server, ohne Cloud. Als Transport gewählt, weil Multipeer Connectivity in macOS/iOS 27
+  als veraltet markiert ist (E11).
 - **CloudKit** — beide Geräte greifen auf dieselbe iCloud-Datenbank zu (private Database des
   eigenen Apple-IDs).
 
@@ -84,16 +90,20 @@ Der Build läuft heute über SwiftPM plus Shell-Skript, **ohne Xcode**. Ein eing
 Provisioning-Profil und ein zweiter, iCloud-spezifischer Entitlements-Satz sind deshalb
 **von Hand** in das Skript zu übernehmen — Xcode übernimmt das nicht für uns.
 
-## 4. Stufe 1 — Multipeer Connectivity (lokal, ohne CloudKit)
+## 4. Stufe 1 — das Netz-Framework (lokal, ohne CloudKit)
 
-Multipeer braucht **keine** iCloud-Entitlements, **keinen** Container und **kein** Konto. Der
-Preis sind zwei Info.plist-Einträge und eine Lebensregel:
+Die lokale Übertragung braucht **keine** iCloud-Entitlements, **keinen** Container und **kein**
+Konto. Der Preis sind zwei Info.plist-Einträge und eine Lebensregel:
 
-- `NSLocalNetworkUsageDescription` — Apple technote TN3179: Multipeer Connectivity nutzt intern
+- `NSLocalNetworkUsageDescription` — Apple technote TN3179: die Suche nach dem Mac läuft über
   Bonjour und fällt damit unter die lokale Netz-Zustimmung (iOS 14+, macOS 15+).
-- `NSBonjourServices` — der Service-Typ als `_<typ>._tcp` (z. B. `_cashcount-receipts._tcp`).
+- `NSBonjourServices` — der Service-Typ als `_<typ>._tcp` (hier `_cc-receipts._tcp`).
 - **Beide Apps müssen im Vordergrund laufen.** Wird eine App in den Hintergrund geschoben,
   endet die Sitzung; das ist der Hauptunterschied zur Cloud-Variante.
+
+Die Sitzung ist verschlüsselt: die beiden Seiten tauschen einen vorläufigen Schlüssel aus
+(X25519) und verschlüsseln danach jeden Rahmen mit ChaCha20-Poly1305 — im WLAN ist kein Beleg
+mitlesbar. Es gibt keinen Schlüssel im Programm.
 
 Für den Prototyp reicht die Installation der iOS-App per Xcode — auch mit kostenlosem Personal
 Team (7-Tage-Profil; alle sieben Tage neu installieren). Notarisierung, CloudKit, Container und
@@ -150,7 +160,7 @@ keine Aufweichung der GitHub-Regel.
 | --- | --- | --- | --- |
 | **R8a** | iOS-Hülle: Xcode-Target, WKWebView, App-Delegate, Bundle-ID `de.sws.cashcount.ios` | nein (Personal Team reicht für die Installation) | groß — der eigentliche Brocken |
 | **R8b** | VisionKit-Scan: `VNDocumentCameraViewController`, Qualitätsprüfung, Bestätigung, Kompression auf 1600 px | nein | mittel |
-| **R8c** | lokale Übertragung: Multipeer-Transport in `CashCountKit`, Empfänger im Mac-Host | nein | klein |
+| **R8c** | lokale Übertragung: Transport über das Netz-Framework in `CashCountKit`, Empfänger im Mac-Host | nein | klein |
 | **R8d** | Cloud-Übertragung: CloudKit-Upload (iPhone), Subscription + Eingang (Mac) | **ja** | mittel, plus Container-/Profil-Arbeit |
 | **R8e** | Abnahme: 3–5 echte Belege end-to-end, Kosten pro Beleg, Kurzbericht | je nach Weg | klein |
 
@@ -161,7 +171,7 @@ lauffähig, R8d ist die Ergänzung für „Mac steht nicht daneben“.
 
 - **Die iOS-Hülle ist der Löwenanteil.** Es gibt kein Xcode-Projekt im Repo; `src/` ist die PWA.
 - **VisionKit läuft nur auf echten Geräten** (kein Simulator) und braucht die Kamera-Freigabe.
-- **Multipeer-Sitzungen sind zerbrechlich** — Hintergrundaus, WLAN-Wechsel oder ein gesperrtes
+- **Lokale Sitzungen sind zerbrechlich** — Hintergrundaus, WLAN-Wechsel oder ein gesperrtes
   Gerät beenden die Verbindung; der Mac muss die App geöffnet haben.
 - **Notarisierung** ist Teil E und gehört in denselben Strang wie die Developer-ID-Signatur.
 - **Produktions-Schema vergessen** — der klassische CloudKit-Fehler: „läuft bei mir, läuft beim
@@ -174,7 +184,7 @@ lauffähig, R8d ist die Ergänzung für „Mac steht nicht daneben“.
 ## 9. Empfehlung
 
 1. **R8a + R8b bauen** (iOS-Hülle, VisionKit) — sie sind der Nutzen und brauchen kein Konto.
-2. **R8c (Multipeer) folgt darauf** — damit ist „Beleg mit dem iPhone aufnehmen, ohne Umweg“
+2. **R8c (lokale Übertragung) folgt darauf** — damit ist „Beleg mit dem iPhone aufnehmen, ohne Umweg“
    erfüllt, ohne auf den Konto-Strang zu warten.
 3. **R8d (CloudKit) als Folge von Teil E** — Container, Provisioning, Developer-ID-Signatur und
    Notarisierung sind derselbe Strang; CloudKit gehört dazu, statt daran vorbei geplant zu werden.
@@ -189,7 +199,7 @@ Wer das Konto ohnehin bezahlt, kann die Reihenfolge 2 und 3 tauschen: dann Cloud
 - Apple, [Enabling CloudKit in Your App](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app)
   (Mitgliedschaft, Container `iCloud.<Bundle-ID>`, Push wird automatisch mitgesetzt)
 - Apple, [TN3179 — Understanding local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
-  (Multipeer/Bonjour, `NSLocalNetworkUsageDescription`, `NSBonjourServices`)
+  (Bonjour, `NSLocalNetworkUsageDescription`, `NSBonjourServices`)
 - Apple, [CKQuerySubscription](https://www.developer.apple.com/documentation/cloudkit/ckquerysubscription)
 - Apple, [CloudKit](https://developer.apple.com/icloud/cloudkit/) und
   [Apple Developer Program — Membership Details](https://developer.apple.com/programs/whats-included/)

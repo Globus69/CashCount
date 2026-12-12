@@ -142,11 +142,11 @@ Das ist eine befristete, ausdrückliche Ausnahme von E3 für genau diesen Weg.
 (Continuity Camera) bleiben der direkte Mac-Weg für den Fall, dass das iPhone neben dem Mac
 liegt und die native Hülle noch nicht installiert ist.
 
-## E10 — Die lokale Übertragung: Multipeer, Löschen erst nach der Bestätigung
+## E10 — Die lokale Übertragung: Löschen erst nach der Bestätigung
 
-**Entschieden (12.12.2026):** Stufe 1 von W5 (E9) wird über **Multipeer Connectivity** gebaut:
-der Mac meldet sich als Bonjour-Dienst (`_cc-receipts._tcp`) an, das iPhone sucht ihn und lädt
-ihn ein. Kein Konto, keine Cloud, kein Server — nur das lokale Netz.
+**Entschieden (12.12.2026):** Stufe 1 von W5 (E9) wird lokal gebaut: der Mac meldet sich als
+Bonjour-Dienst (`_cc-receipts._tcp`) an, das iPhone sucht ihn und verbindet sich. Kein Konto,
+keine Cloud, kein Server — nur das lokale Netz.
 
 **Beleg → Quittung.** Der Beleg wird auf dem iPhone **erst gelöscht, wenn der Mac bestätigt
 hat**, dass er ihn angenommen und abgelegt hat. Bis dahin liegt er auf beiden Geräten: ein
@@ -164,6 +164,38 @@ mehr an. Jeder Beleg wird einzeln bestätigt, mehrere Geräte stören sich desha
 **E3 bleibt unberührt.** Der Bildinhalt reist nur im lokalen Netz vom iPhone zum Mac — nicht
 ins Ledger, nicht in den Geräte-Sync, nicht in den Export. Für den Cloud-Weg (Stufe 2) gilt
 die in E9 ausdrücklich entschiedene Ausnahme.
+
+**Überholt (12.12.2026, E11):** Der Transport läuft nicht über Multipeer Connectivity, sondern
+over das Netz-Framework — Multipeer ist in macOS/iOS 27 als veraltet markiert. Die Regel
+„Beleg → Quittung“ bleibt unverändert.
+
+## E11 — Der lokale Transport läuft über das Netz-Framework, nicht über Multipeer
+
+**Entschieden (12.12.2026):** Die lokale Übertragung nutzt das **Netz-Framework**
+(`NWListener`, `NWBrowser`, `NWConnection`) statt Multipeer Connectivity — letzteres ist in
+macOS/iOS 27 als veraltet markiert („Use Network Framework instead“).
+
+**Wie.** Der Mac hört (`NWListener`) und meldet sich als Bonjour-Dienst `_cc-receipts._tcp` an;
+das iPhone sucht (`NWBrowser`) und verbindet sich (`NWConnection`). Die Info.plist-Einträge
+bleiben dieselben wie beim Multipeer-Weg: `NSLocalNetworkUsageDescription` und
+`NSBonjourServices` — die lokale Netz-Zustimmung ist für die Bonjour-Suche nötig (TN3179).
+
+**Verschlüsselung.** Das Netz-Framework überträgt einen Byte-Strom, keine Nachrichten. Zwei
+Bausteine kamen dazu, beide im `CashCountKit` und damit ohne Geräte prüfbar:
+
+- **Schlüsselaustausch (X25519)** — beide Seiten erzeugen ein vorläufiges Schlüsselpaar und
+  tauschen die öffentlichen Schlüssel aus; daraus leiten sie denselben Sitzungsschlüssel ab
+  (HKDF). Es gibt keinen Schlüssel im Programm.
+- **Rahmen** — vier Byte Länge (groß endian) und der Inhalt. Der Puffer nimmt auch halbe Rahmen
+  auf, die über die Netzgrenze kommen.
+
+Danach ist jeder Rahmen mit ChaCha20-Poly1305 verschlüsselt. Im WLAN ist damit kein Beleg
+mitlesbar — dieselbe Zusage wie bei Multipeers `.required`.
+
+**Das Protokoll bleibt:** Nachrichten (Beleg, Bestätigung), Zustand, die Regel „Beleg →
+Quittung“ und der Ablagepunkt bleiben unberührt. Nur der Transport ist ein anderer.
+
+**Folge:** R8c wird auf dieser Grundlage umgestellt; die Deprecation-Warnungen entfallen.
 
 ## Offen
 
