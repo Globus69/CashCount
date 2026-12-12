@@ -66,8 +66,51 @@ Das iPhone erscheint darin als externes Aufnahmegerät. Die Mac-App bekommt eine
 **Wie:** Die geplante iOS-Hülle (WKWebView + CashCountKit) nimmt auf und sendet an den Mac: lokal über **Multipeer Connectivity** (direkt, ohne Cloud) oder in die Cloud (CloudKit). Die Mac-App holt die Belege (Abfrage oder Push).
 
 - **Umweg:** keiner.
-- **Voraussetzungen:** die iOS-Hülle (geplant, Phase 1), Mutterschiff.
+- **Entschieden (E9):** W5 wird in zwei Stufen gebaut — **W5a** lokal über Multipeer Connectivity
+  (ohne Cloud, ohne iCloud-Entitlements, ohne bezahltes Konto) und **W5b** über CloudKit (private
+  iCloud-Datenbank; setzt ein **bezahltes** Apple-Entwicklerkonto voraus). Begründung und
+  Voraussetzungen: `docs/receipts/MACHBARKEIT-W5.md`.
+- **Voraussetzungen:** die iOS-Hülle (geplant, Phase 1), Mutterschiff; für W5b zusätzlich
+  Developer-ID-Signatur mit iCloud-Container, Provisioning-Profil und Notarisierung (Teil E).
 - **Aufwand:** hoch — die ganze Hülle. Sie ist ohnehin der nächste Strang; die Übertragung wäre nur ein Modul darin.
+
+
+### W6 — PWA-Kamera direkt + Cloud-Upload (iPhone-first, kein Mac nötig)
+
+**Status: dokumentierte Alternative, nicht entschieden.** W6 ist der einzige weitere Weg ohne
+native App. Er wird hier festgehalten, weil er ohne Apple-Konto auskommt und die vorhandene
+Sync-Infrastruktur nutzt — er ist aber **nicht** die Entscheidung E9.
+
+**Wie:** Die PWA bekommt einen „Beleg scannen“-Button mit
+
+```html
+<input type="file" accept="image/*" capture="environment">
+```
+
+Das öffnet auf dem iPhone **direkt die Kamera** — keine Dateien-App, keine Fotos-App. Das aufgenommene Bild bleibt in der PWA (Blob/ArrayBuffer), wird auf max. 1600 px Langkante verkleinert (Canvas API) und als JPEG **per GitHub-Contents-API** in das private Sync-Repo `cashcount-daten` hochgeladen (Branch `main`, Pfad `receipts/<uuid>.jpg`). Die Mac-App beobachtet denselben Branch und verarbeitet neu eintreffende Dateien automatisch.
+
+- **Umweg:** keiner — kein Fotos-Öffnen, kein Datei-Auswählen, kein Finder.
+- **Wo läuft das Bild:** iPhone-Kamera → PWA → GitHub (`cashcount-daten`) → Mac-App.
+- **Voraussetzungen:** Geräte-Sync muss eingerichtet sein (Repo `cashcount-daten`, Fine-grained-Token mit Contents Read/Write — heute schon vorhanden). GitHub-Contents-API codiert Binärdateien als Base64, was Safari vollständig unterstützt.
+- **Aufwand:** klein bis mittel.
+  - iPhone/PWA: Input-Element, Canvas-Resize, Base64-Encode, Contents-API-PUT (≈ 80 Zeilen JS, kein neues Modul — `sync.js` stellt die Infrastruktur bereit).
+  - Mac: Polling des `receipts/`-Pfads im Repo, Download, vorhandene Bildverarbeitung.
+- **Datenschutz:** Das Bild verlässt das iPhone — das bricht **E3** („Bildinhalt reist nie mit den Daten“). Erfordert eine eigene Entscheidung (E10); E9 erlaubt das nur für die private iCloud-Datenbank, nicht für ein Git-Repo.
+- **Größe:** GitHub-Contents-API akzeptiert bis 100 MB; JPEG 1600 px Langkante ≈ 300–600 KB.
+- **Vorteil:** keine native App, kein WLAN-Pairing, kein Shortcut, kein Apple-Konto.
+- **Nachteil:** keine Dokumenterkennung, keine Perspektivkorrektur, keine Qualitätsbewertung (Browser-Kamera), und der Bildinhalt liegt in einem Dritten.
+
+
+## Sicherheitsanforderungen für die Push-Wege
+
+- Ein Sitzungstoken, an die Mac-Adresse gebunden; kein dauerhaft gültiger Schlüssel.
+- Der lokale Server nimmt nur die Bild-Upload-Route an (POST), weiterhin mit Pfad-Allowlist, Größengrenze und Bildtyp-Prüfung; die Bridge-Nonce gilt auch für Uploads.
+- Der Bildinhalt landet nur in der lokalen Ablage (`receipts/`) — nie im Ledger, nie im Sync, nie im Export (E3 bleibt).
+- Auf dem Cloud-Weg (Stufe 2, W5b) verlässt der Bildinhalt das Gerät — das ist in E9 ausdrücklich entschieden (private iCloud-Datenbank, Löschung nach dem Buchen). Für W4 und W6 bleibt die Frage offen.
+
+---
+
+---
 
 ## Vergleich
 
@@ -77,26 +120,39 @@ Das iPhone erscheint darin als externes Aufnahmegerät. Die Mac-App bekommt eine
 | W2 iPhone als Kameraquelle | keiner | iPhone → Mac-App (direkt) | iPhone in der Nähe, Kamera-Freigabe | mittel | Apple-dokumentiert |
 | W3 Webseite im LAN | keiner | iPhone → Mac (LAN) | gleiches WLAN, Token | mittel | ohne App möglich |
 | W4 iCloud + Shortcut | keiner bedient | iPhone → iCloud → Mac | iCloud Drive, Shortcuts | klein | ohne App möglich |
-| W5 iOS-Hülle | keiner | iPhone → Mac (Multipeer) oder CloudKit | die iOS-Hülle | hoch | geplant (AP 3) |
+| **W5a Hülle + Multipeer** | keiner | iPhone → Mac (direkt, lokal) | die iOS-Hülle | hoch (Hülle), gering (Transfer) | **entschieden (E9, Stufe 1)** |
+| **W5b Hülle + CloudKit** | keiner | iPhone → private iCloud-Datenbank → Mac | die iOS-Hülle + **bezahltes** Konto | hoch | **entschieden (E9, Stufe 2)** |
+| W6 PWA + GitHub | keiner | iPhone → GitHub → Mac | Sync eingerichtet, E3-Entscheidung | klein | Alternative, offen |
 
-**Ist es möglich?** Ja — auf allen fünf Wegen, und die zwei wichtigsten (W1, W2) brauchen weder eine iOS-App noch eine Cloud und nichts außer einem iPhone in der Nähe. W3 und W4 ergänzen den Fall, dass der Mac nicht neben dem iPhone steht.
+**Ist es möglich?** Ja — auf allen Wegen, und die Zielsetzung „ohne Umweg über Dateien, Fotos oder
+Zwischenablage“ erfüllt jeder davon. W1 und W2 brauchen weder eine iOS-App noch eine Cloud und
+nichts außer einem iPhone in der Nähe. W5 erfüllt es ebenfalls, verlangt dafür die native
+Hülle — und beim Cloud-Teil zusätzlich ein bezahltes Apple-Konto
+(`docs/receipts/MACHBARKEIT-W5.md`). W3 und W4 ergänzen den Fall, dass der Mac nicht neben dem
+iPhone steht.
 
 ## Empfehlung
 
-1. **W1 zuerst** (Kleinigkeit): Standard-Edit-Menü ergänzen, damit der echte Continuity-Camera-Punkt auftaucht. Danach ist der Zielablauf „Beleg mit dem iPhone aufnehmen, ohne Umweg“ bereits erfüllt — und W1 ist die Voraussetzung, um W2 sauber zu bauen (beide greifen auf dieselbe Bildübergabe zu).
-2. **W2 als Kern**: die iPhone-Kamera als Aufnahmequelle der Mac-App mit Live-Vorschau. Das ist die Form, die ohne Kopier-Schritt auskommt und in der App sichtbar ist, was aufgenommen wird.
-3. **W3 oder W4 erst, wenn der Mac nicht daneben steht**: W4 ist die Cloud-Variante ohne jede App-Entwicklung, W3 die Variante ohne Apple-Cloud. Beide setzen einen Upload-Weg voraus, den der lokale Server heute nicht hat.
-4. **W5 später**, zusammen mit der iOS-Hülle (AP 3): Multipeer bringt die direkte Übertragung ohne Cloud, ist aber an die Hülle gebunden.
+1. **W5a zuerst** (E9, Stufe 1): die native iOS-Hülle mit VisionKit-Scan und lokaler Übertragung
+   über Multipeer Connectivity. Das ist der Zielablauf, und er braucht kein Apple-Konto.
+2. **W5b danach** (E9, Stufe 2): CloudKit, sobald Teil E der Konto-Vorbereitung steht
+   (bezahltes Konto, Developer-ID-Signatur, Container, Profil, Notarisierung).
+3. **W1/W2 unabhängig davon**: der direkte Mac-Weg, wenn das iPhone neben dem Mac liegt —
+   kleinster Aufwand, sofort machbar, unabhängig von der Hülle.
+4. **W3/W4 als Ergänzung**, wenn der Sync nicht eingerichtet ist oder iCloud bevorzugt wird.
+5. **W6 bleibt offen** — es ist die Alternative ohne Apple-Konto, braucht aber eine eigene
+   Entscheidung zu E3.
 
-## Sicherheitsanforderungen für die Push-Wege
+## Entschieden
 
-- Ein Sitzungstoken, an die Mac-Adresse gebunden; kein dauerhaft gültiger Schlüssel.
-- Der lokale Server nimmt nur die Bild-Upload-Route an (POST), weiterhin mit Pfad-Allowlist, Größengrenze und Bildtyp-Prüfung; die Bridge-Nonce gilt auch für Uploads.
-- Der Bildinhalt landet nur in der lokalen Ablage (`receipts/`) — nie im Ledger, nie im Sync, nie im Export (E3 bleibt).
-- Beim Cloud-Weg (W4) ist zu entscheiden, ob der Bildinhalt das Gerät verlassen darf.
+- **E9 (12.12.2026):** W5 ist der nächste Strang (Paket R8 in `ITERATION.md`), in zwei Stufen:
+  lokal über Multipeer (Stufe 1), Cloud über CloudKit (Stufe 2). Vollständige Begründung und die
+  Voraussetzungen: `docs/receipts/MACHBARKEIT-W5.md` und `docs/receipts/ENTSCHEIDUNGEN.md`.
 
-## Zu entscheiden
+## Offen
 
-1. **Wie wird ausgelöst?** Auslöser am Mac (W1/W2) oder Push vom iPhone (W3/W4/W5)? Beides ist möglich; W1/W2 brauchen keine Cloud und keine App.
-2. **Datenschutz:** Darf der Bildinhalt das Gerät verlassen (nur in die Apple-Cloud) — oder bleibt er zwingend lokal?
-3. **Wie weit?** Nur der direkte Weg (W1+W2) oder zusätzlich der Weg über die Cloud (W3/W4)?
+- Der **iCloud-Container-Name** und die Freigabe der beiden Bundle-IDs im Container
+  (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.
+- **W6** (PWA + GitHub): braucht eine eigene Entscheidung, weil der Bildinhalt in ein
+  Git-Repository wandern würde.
+- Für **W4** (iCloud Drive + Shortcut) bleibt die Frage, ob der Bildinhalt in die iCloud darf.
