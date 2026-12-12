@@ -47,6 +47,20 @@ async function set(root, label, value, event = 'input') {
   await node.fire(event);
 }
 
+test('Der Bereich zeigt den Code, mit dem sich das iPhone verbindet', async () => {
+  const f = fixture();
+  try {
+    f.ctx.nativeRequest = async operation => operation === 'receipt.pairing'
+      ? { code: 'CC-192.168.1.112-54321-PPGHRR', host: '192.168.1.112', port: 54321 }
+      : null;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.match(f.container.textContent, /CC-192\.168\.1\.112-54321-PPGHRR/,
+                 'Der Code des Mac muss im Bereich stehen.');
+    cleanup();
+  } finally { f.close(); }
+});
+
 test('Der Bereich zeigt den leeren Belegbestand', async () => {
   const f = fixture();
   try {
