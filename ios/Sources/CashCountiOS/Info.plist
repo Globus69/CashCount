@@ -24,6 +24,9 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- Die Dokumentenkamera von VisionKit braucht diese Freigabe. -->
+	<key>NSCameraUsageDescription</key>
+	<string>CashCount fotografiert Belege, die auf diesem iPhone erfasst und an die Mac-App übertragen werden.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

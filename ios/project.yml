@@ -59,7 +59,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: CashCount
+        # Das Swift-Modul heisst wie das Target, das Produkt bleibt CashCount.
+        PRODUCT_MODULE_NAME: CashCountiOS
         INFOPLIST_FILE: Sources/CashCountiOS/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-    scheme:
-      testTargets: []
