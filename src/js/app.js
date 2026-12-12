@@ -1310,6 +1310,9 @@
     const native = nativeBridge();
     if (!native) return;               // Live-Version im Browser
     knopf.hidden = false;
+    // Der native Teil meldet, wenn sich die Zahl der wartenden Belege aendert
+    // (der Mac hat bestaetigt, das Geraet loescht seine Kopie).
+    window.addEventListener('cashcount:receiptPending', () => { updateScanHint(); });
     knopf.addEventListener('click', async () => {
       knopf.disabled = true;
       try {

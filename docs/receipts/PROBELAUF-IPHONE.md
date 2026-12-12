@@ -49,6 +49,12 @@ Warteschlange wird bei Erfolg geleert. Der Beleg war ausgewertet, aber nicht meh
 Entwurf, wartet der nächste — er erscheint, sobald der erste gebucht oder verworfen ist.
 6 neue Tests (`desktop/tests/native-events.test.mjs`, `desktop/tests/receipts-ui.test.mjs`).
 
+**Quittung: bestanden.** Nach dem Senden meldete das iPhone weiterhin „1 wartet“. Der Container des
+iPhones war jedoch leer (`Library/Application Support/CashCount/receipts` — keine Datei): Die Quittung
+des Mac war angekommen, das iPhone hatte seine Kopie gelöscht. Die Zahl am PWA-Knopf war nur
+**veraltet** — sie wurde nach der Quittung nicht nachgezogen. Behoben: Die iOS-Hülle meldet die Zahl
+der wartenden Belege jetzt an die Oberfläche (`receiptPending`), die PWA aktualisiert den Hinweis.
+
 ## Noch zu prüfen
 
 - Der Prüfbildschirm mit einem **frischen** Beleg aus dem iPhone (nach dem Fix).
