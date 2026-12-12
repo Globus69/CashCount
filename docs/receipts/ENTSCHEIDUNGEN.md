@@ -313,22 +313,22 @@ Internet und trägt, wenn die Cloud gerade nicht erreichbar ist.
 **Nach dem Upload bleibt die Kopie auf dem iPhone,** bis die Cloud den Beleg angenommen hat —
 wie im lokalen Weg.
 
-## Offen
+## E16 — Ein Beleg, der ankommt, während der Bereich „Belege“ nicht offen ist, geht nicht verloren
 
+**Festgehalten (12.12.2026, Probelauf mit dem iPhone):** Die Belegauswertung lief durch (HTTP 200),
+der Prüfbildschirm blieb aber leer. Grund: Der Bereich „Belege“ wird nur eingeblendet, wenn er
+geöffnet ist — ein Beleg, der währenddessen ankommt, hat keinen Empfänger. Das Ereignis ging verloren,
+und die Warteschlange wird bei Erfolg geleert. Der Beleg war ausgewertet, aber unsichtbar.
+
+**Die Regel:** Ein ausgewerteter Beleg muss zu sehen sein, bis er gebucht oder verworfen ist. Die
+nativen Ereignisse werden deshalb zwischengespeichert, wenn niemand zuhört (`native-events.mjs`), und
+der Bereich holt sie beim Öffnen nach. Ist schon ein Beleg im Entwurf, wartet der nächste; er
+erscheint, sobald der erste gebucht oder verworfen ist.
+
+**E3 bleibt unberührt:** Der Puffer liegt nur im Speicher der laufenden App und verlässt das Gerät
+nicht.
+
+## Offen
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den
   Fingerabdruck: derselbe Einkauf darf nicht doppelt gebucht werden).
 - Die Modell-Auswahl im Settings-Bereich (die Oberfläche hat bisher nur den Key).
-- Der Probelauf mit 3–5 echten Belegen (Nutzernahme: Continuity Camera).
-- W6 (PWA-Kamera + GitHub-Upload) ist als Alternative zum Cloud-Weg dokumentiert
-  (`docs/receipts/UEBERTRAGUNG.md`), aber **nicht entschieden** — der Weg bricht E3 und
-  braucht eine eigene Entscheidung (E11).
-- Der **Erwerb des bezahlten Apple-Entwicklerprogramms** — Voraussetzung für Stufe 2 (CloudKit)
-  und für Teil E (Developer ID, Notarisierung). Stand 12.12.2026: noch nicht aktiv, die Team-ID
-  ist leer. R8a–R8g (Hülle, VisionKit, lokale Übertragung, PWA in der App) laufen ohne Konto.
-  **Eigener nächster Schritt, im Detail: `docs/account/KONTO-NACHSTE-SCHRITTE.md`.** Mit E15
-  (Cloud als Hauptweg) wird das Konto zur Voraussetzung des Hauptwegs.
-- Die **Freigabe des lokalen Netzes** auf einem echten Gerät: das System fragt sie beim ersten
-  Verbindungsversuch. Im Simulator lässt sie sich nicht setzen.
-- Der iCloud-Container (`iCloud.de.sws.cashcount`) und die Freigabe der beiden Bundle-IDs im
-  Container (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E
-  und damit am Konto.

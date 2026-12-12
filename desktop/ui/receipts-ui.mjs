@@ -10,7 +10,7 @@ import {
   receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
 } from '../core/receipts.mjs';
 import { categoryFlags } from './category-flags.mjs';
-import { onNativeEvent } from './native-events.mjs';
+import { onNativeEvent, takeNativeEvents } from './native-events.mjs';
 
 const el = (tag, text, cls) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node; };
 const button = (text, action, cls) => { const node = el('button', text, cls); node.type = 'button'; node.addEventListener('click', action); return node; };
@@ -54,6 +54,10 @@ export function mount(container, ctx) {
   let keyState = null;
   // Der Code, mit dem sich das iPhone direkt mit diesem Mac verbindet.
   let pairing = null;
+  // Belege, die noch nicht geprueft sind: entweder kam der naechste, waehrend
+  // dieser Beleg geprueft wurde, oder der Beleg kam, als der Bereich gar nicht
+  // offen war.
+  let wartendeBelege = [];
 
   const offReceipt = onNativeEvent('receipt', payload => applyExtraction(payload, 'camera'));
   const offReceiptError = onNativeEvent('receiptError', detail => {
@@ -157,6 +161,8 @@ export function mount(container, ctx) {
       review = null;
       draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
       ctx.notify('Beleg gebucht: ' + booked.bookings.length + ' Buchungen.', 'success');
+      // Der naechste Beleg wartet schon - er wird sofort gezeigt.
+      uebernehmenAusDerWarteschlange();
     } catch (cause) {
       error = cause.message || String(cause);
       ctx.notify(error, 'error');
@@ -469,7 +475,31 @@ export function mount(container, ctx) {
   /// Das Ergebnis der nativen Auswertung fuellt den Belegentwurf: Laden, Summe
   /// und jede Position mit ihrer Kategorie (Vorschlag aus der Auswertung oder
   /// aus frueheren Buchungen).
+  /// Ist im Entwurf schon ein Beleg? Dann darf ein neuer Beleg ihn nicht
+  /// ueberschreiben - er wartet, bis der erste gebucht oder verworfen ist.
+  const entwurfBelegt = () => draft.positions.length > 0 || Boolean(draft.store) || Boolean(draft.total);
+
   function applyExtraction(payload, source) {
+    // Ist schon ein Beleg im Entwurf, wartet der naechste. So geht kein
+    // Beleg verloren, wenn mehrere ankommen.
+    if (entwurfBelegt()) {
+      wartendeBelege.push(payload);
+      render();
+      return;
+    }
+    anwenden(payload, source);
+  }
+
+  /// Der naechste wartende Beleg uebernimmt den Entwurf. Der bisherige
+  /// Entwurf ist gebucht oder verworfen - er wird nicht mitgenommen.
+  function uebernehmenAusDerWarteschlange() {
+    if (!wartendeBelege.length) return;
+    const naechster = wartendeBelege.shift();
+    draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
+    anwenden(naechster, 'camera');
+  }
+
+  function anwenden(payload, source) {
     const data = ctx.getData();
     // Die erkannte Buchungsart: eine Ausgangsrechnung ist eine Einnahme.
     const direction = payload?.direction === 'income' ? 'income' : 'expense';
@@ -564,6 +594,11 @@ export function mount(container, ctx) {
     root.append(el('h2', 'Belege', 'screen-title'));
     root.append(el('p', 'Kassenbeleg erfassen: jede Position wird eine eigene Buchung mit Produkt, Kategorie und Laden. Gebucht wird erst nach der Pruefung.', 'muted'));
     if (error) { const node = el('p', error, 'error'); node.setAttribute('role', 'alert'); root.append(node); }
+    if (wartendeBelege.length) {
+      root.append(el('p', wartendeBelege.length === 1
+        ? '1 Beleg wartet auf der Pruefung — er erscheint, sobald dieser Beleg gebucht oder verworfen ist.'
+        : wartendeBelege.length + ' Belege warten auf der Pruefung — sie erscheinen, sobald dieser Beleg gebucht oder verworfen ist.', 'muted'));
+    }
     if (mode === 'review') renderReview(root, data);
     else renderForm(root, data);
 
@@ -630,5 +665,18 @@ export function mount(container, ctx) {
   render();
   loadKeyState();
   loadPairing();
+  // Belege, die eintrafen, als dieser Bereich nicht offen war, gehen nicht
+  // verloren: sie werden jetzt gezeigt.
+  const nachgeholt = takeNativeEvents('receipt');
+  if (nachgeholt.length) {
+    wartendeBelege = nachgeholt;
+    applyExtraction(wartendeBelege.shift(), 'camera');
+  }
+  const nachgeholterFehler = takeNativeEvents('receiptError')[0];
+  if (nachgeholterFehler) {
+    error = nachgeholterFehler?.message ?? 'Die Belegauswertung ist fehlgeschlagen.';
+    ctx.notify(error, 'error');
+    render();
+  }
   return () => { alive = false; unsubscribe?.(); offReceipt?.(); offReceiptError?.(); container.replaceChildren(); };
 }
