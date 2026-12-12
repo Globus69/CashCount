@@ -3,10 +3,15 @@
 **Stand:** 12.12.2026 · **Zweig:** `account-prep` · **Zugehörig:** `docs/account/IST-ANALYSE.md`,
 `docs/account/NAMESPACE.md`, `docs/receipts/UEBERTRAGUNG.md`
 
-Dieser Schritt ist **eigenständig**: Er blockiert die App-Erfahrung nicht. Scannen, Kopplung und
-Übertragung laufen heute mit dem kostenlosen Team. Das Konto entscheidet, ob der Weg über die
-Cloud (Stufe 2) weitergeführt wird und ob die Apps ohne Gateskeeper-Sperre und ohne
-7-Tage-Neuinstallation laufen.
+Dieser Schritt ist **eigenständig vom Konto**, aber **Voraussetzung für den Hauptweg** der
+Belegübertragung: Seit der Entscheidung **E15 (12.12.2026)** gehen die Belege über die private
+iCloud-Datenbank zum Mac, das lokale Netz ist der Notweg (E15,
+`docs/receipts/ENTSCHEIDUNGEN.md`). CloudKit braucht eine Team-ID, einen Container und ein
+bereitgestelltes Schema — ohne das bezahlte Programm gibt es keine Cloud-Übertragung.
+
+Die App-Erfahrung blockiert das trotzdem nicht: Scannen, Kopplung und die Übertragung im lokalen
+Netz laufen heute mit dem kostenlosen Team. Das Konto bringt zusätzlich die Mac-Signatur
+(Developer ID, Notarisierung) und beendet die 7-Tage-Neuinstallation.
 
 ## Was das Konto bringt
 
@@ -37,6 +42,9 @@ nicht der Cloud-Weg.
 
 ## Was ohne Konto schon läuft (und deshalb nicht wartet)
 
+Diese Wege laufen heute und bleiben bestehen — sie sind der Notweg, wenn die Cloud gerade nicht
+da ist:
+
 - Die iPhone-App: Hülle, PWA, VisionKit-Scan, PIN-Kopplung, lokale Übertragung über das
   Netz-Framework — alles mit dem kostenlosen Team.
 - Die Mac-App: Anzeige des PIN, Prüfbildschirm, Auswertung, Buchen.
@@ -59,10 +67,11 @@ nicht der Cloud-Weg.
    `ios/scripts/build-ios.sh --device <UDID>`. Danach gilt das Profil ein Jahr, nicht sieben Tage.
 5. **Mac-App (Teil E):** Developer-ID-Zertifikat ausstellen, Hardened Runtime aktivieren,
    `notarytool` und Stapel. Erst dann lässt sich die Mac-App ohne Gatekeeper-Sperre verteilen.
-6. **Erst danach die Cloud (Stufe 2):** iCloud-Container anlegen, beide Bundle-IDs
-   (`de.sws.cashcount.budget`, `de.sws.cashcount.ios`) freigeben, CloudKit-Schema entwickeln und
-   bereitstellen. Erst danach ist die Frage „WLAN oder Cloud“ entscheidbar — siehe
-   `docs/receipts/UEBERTRAGUNG.md`.
+6. **Erst danach die Cloud (Stufe 2, der Hauptweg nach E15):** iCloud-Container
+   `iCloud.de.sws.cashcount` anlegen, beide Bundle-IDs (`de.sws.cashcount.budget`,
+   `de.sws.cashcount.ios`) freigeben, CloudKit-Schema entwickeln und bereitstellen. Das Modell und
+   die Regeln liegen schon im `CashCountKit` (`CloudReceiptStore.swift`); offen sind die
+   Container-Anbindung, die Subscription und der Eingang am Mac.
 
 ## Was beim Wechsel bricht — und was nicht
 
