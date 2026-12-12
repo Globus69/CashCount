@@ -56,6 +56,38 @@ const vereinheitlichen = positions => {
   return positions.map(position => ({ ...position, categoryIds: [...first.get(groupKey(position))] }));
 };
 
+// Zusatzfelder (Feldvertrag B1): optional, nur gesetzte Werte werden uebernommen.
+const BELEG_FELDER = ['time', 'address', 'paymentMethod', 'receiptNumber', 'vatCents', 'discountCents', 'depositCents'];
+const POSITION_FELDER = ['unit', 'vatRatePercent', 'discountCents'];
+const gesetzt = value => value !== undefined && value !== null && value !== '';
+const pickFelder = (source, keys) => {
+  const out = {};
+  for (const key of keys) if (gesetzt(source?.[key])) out[key] = source[key];
+  return out;
+};
+const positionDetails = source => {
+  const out = pickFelder(source, POSITION_FELDER);
+  if (source?.isDeposit === true) out.isDeposit = true;
+  return out;
+};
+const PAYMENT_LABELS = { cash: 'Bar', card: 'Karte', other: 'Sonstige' };
+
+/// Schlichte Infozeilen fuer den Pruefkopf: Uhrzeit, Zahlart, Anschrift, Bon-Nr.
+/// und (zweite Zeile) MwSt./Rabatt/Pfand. Leere Liste, wenn nichts bekannt ist.
+export function receiptMetaLines(meta) {
+  const m = meta ?? {};
+  const first = [];
+  if (gesetzt(m.time)) first.push(String(m.time));
+  if (gesetzt(m.paymentMethod)) first.push(PAYMENT_LABELS[m.paymentMethod] ?? String(m.paymentMethod));
+  if (gesetzt(m.address)) first.push(String(m.address));
+  if (gesetzt(m.receiptNumber)) first.push('Bon-Nr. ' + m.receiptNumber);
+  const second = [];
+  if (Number.isSafeInteger(m.vatCents)) second.push('MwSt. ' + euroText(m.vatCents));
+  if (Number.isSafeInteger(m.discountCents)) second.push('Rabatt ' + euroText(m.discountCents));
+  if (Number.isSafeInteger(m.depositCents)) second.push('Pfand ' + euroText(m.depositCents));
+  return [first.join(' · '), second.join(' · ')].filter(Boolean);
+}
+
 const newPosition = (data, product = '', direction = 'expense') => {
   const suggestion = suggestReceiptCategory(data, product, direction);
   const categories = leafCategories(data, direction);
@@ -76,7 +108,7 @@ export function mount(container, ctx) {
   let busy = false;
   let error = '';
   let mode = 'form';
-  const leererEntwurf = () => ({ date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', imageRef: '', positions: [] });
+  const leererEntwurf = () => ({ date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', imageRef: '', meta: {}, positions: [] });
   let draft = leererEntwurf();
   let review = null;
   let undoArmed = '';
@@ -155,6 +187,7 @@ export function mount(container, ctx) {
           total: (receipt.totalCents / 100).toFixed(2).replace('.', ','),
           source: receipt.source,
           imageRef: '',
+          meta: pickFelder(receipt, BELEG_FELDER),
           direction: receipt.direction === 'income' ? 'income' : 'expense',
           accountId: receipt.accountId ?? activeAccountId(data),
           positions: vereinheitlichen(receipt.positions.map(position => ({
@@ -163,6 +196,7 @@ export function mount(container, ctx) {
             originalName: position.originalName ?? '',
             amount: (position.amountCents / 100).toFixed(2).replace('.', ','),
             qty: position.qty !== undefined ? String(position.qty) : '',
+            ...positionDetails(position),
             categoryIds: position.categoryId ? [position.categoryId, ...(position.categoryIds ?? [])] : [],
           }))),
         });
@@ -194,12 +228,13 @@ export function mount(container, ctx) {
         originalName: position.originalName.trim() || undefined,
         amountCents: parseEuroCents(position.amount),
         qty: position.qty.trim() ? Number(position.qty.replace(',', '.')) : undefined,
+        ...positionDetails(position),
         categoryId: position.categoryIds[0],
         categoryIds: position.categoryIds.slice(1),
       }));
       const accountId = activeAccountId(data);
       if (!accountId) throw new Error('Bitte ein aktives Konto waehlen.');
-      const payload = { date: draft.date, store: draft.store.trim(), totalCents, source: draft.source, direction: draft.direction, positions };
+      const payload = { date: draft.date, store: draft.store.trim(), totalCents, source: draft.source, direction: draft.direction, ...pickFelder(draft.meta, BELEG_FELDER), positions };
       let withReceipt;
       if (review?.receiptId) withReceipt = updateReceipt(data, review.receiptId, payload);
       else withReceipt = createReceipt(data, payload);
@@ -501,6 +536,7 @@ export function mount(container, ctx) {
     panel.append(el('h3', 'Beleg pruefen'));
     panel.append(el('p', 'Buchungsart: ' + DIRECTION_LABELS[draft.direction] + ' — jede Position wird eine '
       + (draft.direction === 'income' ? 'Einnahme' : 'Ausgabe') + '.', 'muted'));
+    for (const text of receiptMetaLines(draft.meta)) panel.append(el('p', text, 'muted rcv-meta'));
     const positions = draft.positions;
     const table = el('table');
     table.setAttribute('aria-label', 'Positionen des Belegs');
@@ -779,6 +815,7 @@ export function mount(container, ctx) {
         amount,
         unsicher: amount === '',
         qty: row.quantity === undefined ? '' : String(row.quantity),
+        ...positionDetails(row),
         categoryIds: categoryId ? [categoryId, ...flags] : [],
       };
     }));
@@ -799,6 +836,7 @@ export function mount(container, ctx) {
       direction,
       accountId: '',
       imageRef: String(payload.imageRef ?? ''),
+      meta: pickFelder(payload, BELEG_FELDER),
       positions,
     });
     mode = 'form';

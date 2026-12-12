@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mount, groupPositions } from '../ui/receipts-ui.mjs';
+import { mount, groupPositions, receiptMetaLines } from '../ui/receipts-ui.mjs';
 import { emitNativeEvent, takeNativeEvents } from '../ui/native-events.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { TestNode, button, descendants, field, find, makeDocument, settle } from './acceptance/test-dom.mjs';
@@ -581,6 +581,80 @@ test('Kategoriewechsel haelt die Zeile an ihrer Stelle, hebt sie hervor und erha
     assert.deepEqual(namen(), vorher, 'gleiche Reihenfolge');
     assert.equal(f.container.scrollTop, 240, 'Scrollposition erhalten');
     assert.equal(zeilen(f.container).filter(z => z.className.includes('just-changed')).length, 1);
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('B1.3: die Infozeile zeigt Uhrzeit, Zahlart, Anschrift und Bon-Nr. in dieser Reihenfolge', () => {
+  assert.deepEqual(receiptMetaLines({ time: '14:32', paymentMethod: 'card', address: 'Odos Example 5, Athen', receiptNumber: '1234' }),
+    ['14:32 · Karte · Odos Example 5, Athen · Bon-Nr. 1234']);
+  assert.deepEqual(receiptMetaLines({ paymentMethod: 'cash' }), ['Bar']);
+  assert.deepEqual(receiptMetaLines({ paymentMethod: 'other', vatCents: 312, discountCents: 100, depositCents: 75 }),
+    ['Sonstige', 'MwSt. 3,12 € · Rabatt 1,00 € · Pfand 0,75 €']);
+  assert.deepEqual(receiptMetaLines({}), []);
+  assert.deepEqual(receiptMetaLines(undefined), []);
+});
+
+test('B1.3: der Pruefschirm zeigt die Infozeile nur mit Angaben', async () => {
+  const f = fixture();
+  try {
+    const mitAngaben = { ...beleg('m.jpg', 'Lidl'), time: '14:32', paymentMethod: 'card', address: 'Odos Example 5, Athen',
+      receiptNumber: '1234', vatCents: 312, discountCents: 100, depositCents: 75 };
+    f.ctx.nativeRequest = fakeHost([mitAngaben]).request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await settle();
+    assert.match(f.container.textContent, /14:32 · Karte · Odos Example 5, Athen · Bon-Nr\. 1234/);
+    assert.match(f.container.textContent, /MwSt\. 3,12 € · Rabatt 1,00 € · Pfand 0,75 €/);
+    cleanup();
+  } finally { f.close(); }
+  const g = fixture();
+  try {
+    g.ctx.nativeRequest = fakeHost([beleg('o.jpg', 'Aldi')]).request;
+    const cleanup = mount(g.container, g.ctx);
+    await settle();
+    await button(g.container, 'Beleg pruefen').fire('click');
+    await settle();
+    assert.doesNotMatch(g.container.textContent, /Bon-Nr\.|MwSt\./);
+    assert.equal(descendants(g.container).filter(n => /rcv-meta/.test(n.className ?? '')).length, 0);
+    cleanup();
+  } finally { g.close(); }
+});
+
+// Annahme: createReceipt im Kern uebernimmt die neuen Felder (parallele Kernanpassung);
+// der Test prueft den gespeicherten Beleg und ist erst danach gruen.
+test('B1.1: Beleg- und Positionsfelder der Auswertung werden beim Buchen durchgereicht, auch beim Zusammenfassen', async () => {
+  const f = fixture();
+  try {
+    const extraktion = { imageRef: 'x.jpg', store: 'Lidl', totalCents: 258, time: '09:05', paymentMethod: 'cash',
+      address: 'Hauptstr. 1', receiptNumber: 'A-77', vatCents: 40, discountCents: 20, depositCents: 25,
+      positions: [
+        { product: 'Milch', amountCents: 129, quantity: 1, unit: 'piece', vatRatePercent: 7, discountCents: 10 },
+        { product: 'Milch', amountCents: 129, quantity: 1, unit: 'piece', vatRatePercent: 7 },
+        { product: 'Pfand', amountCents: 25, isDeposit: true, vatRatePercent: 19 },
+      ] };
+    f.ctx.nativeRequest = fakeHost([extraktion]).request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    const r = f.state.receipts[0];
+    assert.equal(r.time, '09:05');
+    assert.equal(r.paymentMethod, 'cash');
+    assert.equal(r.address, 'Hauptstr. 1');
+    assert.equal(r.receiptNumber, 'A-77');
+    assert.equal(r.vatCents, 40);
+    assert.equal(r.discountCents, 20);
+    assert.equal(r.depositCents, 25);
+    assert.equal(r.positions.length, 3, 'zusammengefasste Positionen bleiben einzeln erhalten');
+    assert.equal(r.positions[0].unit, 'piece');
+    assert.equal(r.positions[0].vatRatePercent, 7);
+    assert.equal(r.positions[0].discountCents, 10);
+    assert.equal(r.positions[1].discountCents, undefined, 'leere Felder werden weggelassen');
+    assert.equal(r.positions[2].isDeposit, true);
+    assert.equal(r.positions[0].isDeposit, undefined);
     cleanup();
   } finally { f.close(); }
 });
