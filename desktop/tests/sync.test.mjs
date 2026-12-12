@@ -693,3 +693,14 @@ test('invalid catalog in the remote budget is rejected as SYNC_FORMAT', async ()
     assert.equal(inspected.error.code, 'SYNC_FORMAT', `case ${index}`);
   }
 });
+
+test('coicop und tags überstehen parseLedger → serialisieren → parseLedger unverändert', () => {
+  const root = desktopSnapshot();
+  root.ledger.categories[0].coicop = '07';
+  root.ledger.transactions[0].tags = ['Boot', 'Urlaub 2026'];
+  const first = normalizeDesktopData(root);
+  const again = normalizeDesktopData(JSON.parse(JSON.stringify(first)));
+  assert.equal(again.ledger.categories[0].coicop, '07');
+  assert.deepEqual(again.ledger.transactions[0].tags, ['Boot', 'Urlaub 2026']);
+  assert.deepEqual(again.ledger, first.ledger);
+});

@@ -1,3 +1,5 @@
+import { isCoicopCode } from './coicop.mjs';
+
 export const BUDGET_DESKTOP_VERSION = 1;
 // Verteilungsmatrix: budget.areas[] / budget.allocations[] (siehe CONTRACT.md).
 export const AREA_KINDS = Object.freeze(['reserve', 'fixed', 'recurring', 'variable', 'envelope', 'oneoff']);
@@ -209,6 +211,8 @@ export function validateLedger(input) {
       ref(id(c.parentId, `${p}.parentId`), categories, `${p}.parentId`);
     }
     optional(c, 'archived', bool, p);
+    // Zweck (COICOP-Abteilung "01"-"13"), optional.
+    optional(c, 'coicop', (v, q) => isCoicopCode(v) || fail('ENUM', q), p);
   });
   l.categories.forEach((c,i) => {
     const seen = new Set([c.id]); let parent = c.parentId;
@@ -256,6 +260,19 @@ export function validateLedger(input) {
     // Flags: zusaetzliche Kategorien derselben Buchung (z. B. ein Einkauf im
     // Laden, der Lebensmittel und Urlaub betrifft). Unbekanntes Zusatzfeld fuer
     // das mobile Ledger v2 - dort wird es unveraendert mitgefuehrt.
+    // Schlagworte: optional, hoechstens 12, je 1-40 Zeichen getrimmt, ohne Dubletten.
+    if (own(t, 'tags') && t.tags != null) {
+      array(t.tags, `${p}.tags`);
+      if (t.tags.length > 12) fail('ARRAY', `${p}.tags`, 'at most 12 tags allowed');
+      const seenTags = new Set();
+      t.tags.forEach((tag, index) => {
+        const q = `${p}.tags[${index}]`;
+        trimmedText(40)(tag, q);
+        const key = tag.toLocaleLowerCase('de-DE');
+        if (seenTags.has(key)) fail('DUPLICATE', q);
+        seenTags.add(key);
+      });
+    }
     if (own(t, 'categoryIds') && t.categoryIds != null) {
       array(t.categoryIds, `${p}.categoryIds`);
       if (t.categoryIds.length > 12) fail('ARRAY', `${p}.categoryIds`, 'at most 12 flags allowed');

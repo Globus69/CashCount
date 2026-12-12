@@ -321,9 +321,19 @@ const DB = (() => {
         if (!Number.isSafeInteger(r.amountCents) || r.amountCents <= 0) throw bad(what, i, 'Betrag');
         if (opts.date && (typeof r.date !== 'string' || !DATE_RE.test(r.date))) throw bad(what, i, 'Datum');
         if (opts.type && !['expense', 'income'].includes(r.type)) throw bad(what, i, 'Typ');
+        if (opts.tags && r.tags != null) {
+          const seen = new Set();
+          if (!Array.isArray(r.tags) || r.tags.length > 12) throw bad(what, i, 'Schlagworte');
+          for (const tag of r.tags) {
+            if (typeof tag !== 'string' || !tag || tag !== tag.trim() || tag.length > 40) throw bad(what, i, 'Schlagwort');
+            const key = tag.toLocaleLowerCase('de-DE');
+            if (seen.has(key)) throw bad(what, i, 'Schlagwort doppelt');
+            seen.add(key);
+          }
+        }
       });
     };
-    check('transactions', 'Buchung', { required: true, date: true, type: true });
+    check('transactions', 'Buchung', { required: true, date: true, type: true, tags: true });
     check('transfers', 'Umbuchung', { date: true });
     check('recurring', 'Regel', { type: true });
   }

@@ -477,3 +477,21 @@ test('Eine Buchung darf mehrere Flag-Kategorien tragen', () => {
   twice.ledger.transactions[0].categoryIds = ['parent', 'parent'];
   assert.throws(() => normalizeDesktopData(twice), e => e.code === 'DUPLICATE');
 });
+
+test('Kategorie: optionales coicop wird geprüft', () => {
+  const d = fixture();
+  d.ledger.categories[1].coicop = '09';
+  assert.equal(validateLedger(d.ledger).categories[1].coicop, '09');
+  bad(x => { x.ledger.categories[1].coicop = '99'; }, 'ENUM');
+});
+
+test('Buchung: optionale tags werden geprüft', () => {
+  const d = fixture();
+  d.ledger.transactions[0].tags = ['Boot', 'Urlaub 2026'];
+  assert.deepEqual(validateLedger(d.ledger).transactions[0].tags, ['Boot', 'Urlaub 2026']);
+  bad(x => { x.ledger.transactions[0].tags = Array.from({ length: 13 }, (_, i) => `t${i}`); }, 'ARRAY');
+  bad(x => { x.ledger.transactions[0].tags = 'Boot'; }, 'ARRAY');
+  bad(x => { x.ledger.transactions[0].tags = ['Boot', 'boot']; }, 'DUPLICATE');
+  bad(x => { x.ledger.transactions[0].tags = ['']; }, 'STRING');
+  bad(x => { x.ledger.transactions[0].tags = ['x'.repeat(41)]; }, 'STRING');
+});
