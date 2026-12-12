@@ -216,6 +216,19 @@ main {
 input[type="date"].field { color-scheme: dark; }
 .field--date { flex: 0 0 44%; }
 
+/* Beleg scannen (nur in der App sichtbar) */
+.scanbtn {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; margin: 0 0 12px; padding: 14px 16px;
+  border: 1px solid var(--accent); border-radius: 12px;
+  background: var(--accent); color: #fff;
+  font-size: 17px; font-weight: 700; text-align: left;
+}
+.scanbtn[hidden] { display: none; }
+.scanbtn:disabled { opacity: .6; }
+.scanbtn__icon { font-size: 20px; }
+.scanbtn__hint { margin-left: auto; font-size: 13px; font-weight: 500; opacity: .9; }
+
 .save {
   min-height: var(--tap); border: 0; border-radius: 14px;
   background: var(--accent); color: #fff; font-size: 18px; font-weight: 700;

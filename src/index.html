@@ -29,6 +29,14 @@
     <!-- ERFASSEN -->
     <section class="view" data-view="capture">
       <form id="captureForm" class="capture" autocomplete="off">
+        <!-- Beleg scannen: in der App oeffnet die native Kamera, der Beleg geht
+             an den Mac. In der Live-Version im Browser gibt es diese Funktion
+             nicht - der Knopf bleibt dann verborgen. -->
+        <button type="button" class="scanbtn" id="scanReceiptBtn" hidden>
+          <span class="scanbtn__icon" aria-hidden="true">📷</span>
+          <span class="scanbtn__text">Beleg scannen</span>
+          <span class="scanbtn__hint" id="scanReceiptHint"></span>
+        </button>
         <div class="amount">
           <input id="amountInput" class="amount__input" inputmode="decimal" placeholder="0,00" aria-label="Betrag">
           <span class="amount__cur">€</span>
