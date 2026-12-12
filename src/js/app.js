@@ -1552,6 +1552,12 @@
   // ---------- Init ----------
   async function init() {
     applyTheme();
+    // Sichtbare Version: zeigt sofort, ob die App den neuen Stand geladen hat.
+    const versionEl = document.getElementById('appVersion');
+    if (versionEl && typeof CashCountVersion !== 'undefined') {
+      const [y, m, d] = CashCountVersion.stand.split('-');
+      versionEl.textContent = 'Version ' + CashCountVersion.cache.replace('cashcount-', '') + ' · Stand ' + d + '.' + m + '.' + y;
+    }
     await DB.open();
     await DB.ensureSeed(CONFIG);
 

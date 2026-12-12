@@ -33,6 +33,7 @@ body { display: flex; flex-direction: column; min-height: 100dvh; }
 }
 .balance__left { display: flex; flex-direction: column; min-width: 0; }
 .balance__label { font-size: 13px; color: rgba(255,255,255,.85); }
+.balance__version { font-size: 11px; color: rgba(255,255,255,.7); }
 .balance__value { font-size: 26px; font-weight: 700; letter-spacing: -.5px; white-space: nowrap; }
 .balance__value.is-negative { color: var(--expense); }
 .balance__sub { font-size: 11px; color: rgba(255,255,255,.6); }
