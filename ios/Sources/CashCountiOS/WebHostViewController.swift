@@ -1,16 +1,22 @@
 import UIKit
 import WebKit
 
-/// Die iOS-Huelle: sie liefert die Web-Oberflaeche aus dem eigenen Bundle aus und
-/// laedt sie in eine WebView.
+/// Die iOS-Hülle: sie liefert die Web-Oberfläche aus dem eigenen Bundle aus und
+/// lädt sie in eine WebView.
 ///
-/// Der Server bindet 127.0.0.1 - wie auf dem Mac. Dadurch hat die Oberflaeche
-/// denselben Ursprung wie dort, und der lokale Speicher (IndexedDB) verhaelt
-/// sich wie erwartet. Die WebView darf ausschliesslich diesen Server besuchen.
+/// Der Server bindet 127.0.0.1 - wie auf dem Mac. Dadurch hat die Oberfläche
+/// denselben Ursprung wie dort, und der lokale Speicher (IndexedDB) verhält
+/// sich wie erwartet. Die WebView darf ausschließlich diesen Server besuchen.
+///
+/// Über der Oberfläche liegt die native Leiste: sie startet den Scan mit der
+/// Dokumentenkamera (R8b) und zeigt, wie viele Belege auf die Übertragung
+/// warten (R8c).
 final class WebHostViewController: UIViewController, WKNavigationDelegate {
     private var server: LocalHTTPServer?
     private var webView: WKWebView?
+    private var scanBar: ScanBarView?
     private let bridge = IOSBridge()
+    private let scanner = ReceiptScanner()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -42,14 +48,35 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
             webView.navigationDelegate = self
             webView.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(webView)
+
+            let bar = ScanBarView()
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(bar)
+            scanBar = bar
+
             NSLayoutConstraint.activate([
                 webView.topAnchor.constraint(equalTo: view.topAnchor),
                 webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
                 webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                // Die Leiste sitzt auf dem sicheren Bereich: darunter bleibt nur
+                // der Streifen der Home-Anzeige, der dieselbe Farbe traegt.
+                bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+                bar.heightAnchor.constraint(equalToConstant: ScanBarView.height),
+                webView.bottomAnchor.constraint(equalTo: bar.topAnchor),
             ])
+
             self.webView = webView
             bridge.attach(webView: webView, port: server.port)
+            scanner.onChange = { [weak self] count in
+                self?.scanBar?.update(pending: count)
+            }
+            bar.onScan = { [weak self] in
+                guard let self else { return }
+                self.scanner.start(from: self)
+            }
+            bar.update(pending: scanner.pendingCount())
             webView.load(URLRequest(url: entry, cachePolicy: .reloadIgnoringLocalCacheData))
         } catch {
             showFailure(error)
@@ -79,7 +106,7 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
         if let failure = error as? NativeError {
             message = failure.message
         } else {
-            message = "Die Oberflaeche konnte nicht gestartet werden."
+            message = "Die Oberfläche konnte nicht gestartet werden."
         }
         let label = UILabel()
         label.numberOfLines = 0

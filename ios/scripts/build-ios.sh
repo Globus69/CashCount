@@ -11,7 +11,13 @@ project_root="${0:A:h:h:h}"
 ios_root="$project_root/ios"
 build_root="${CASHCOUNT_IOS_BUILD_ROOT:-$ios_root/build}"
 run=0
-[[ "${1:-}" == "--run" ]] && run=1
+test=0
+for argument in "$@"; do
+  case "$argument" in
+    --run) run=1 ;;
+    --test) test=1 ;;
+  esac
+done
 
 command -v xcodegen >/dev/null 2>&1 || { print -u2 'XcodeGen fehlt (brew install xcodegen).'; exit 2; }
 command -v xcodebuild >/dev/null 2>&1 || { print -u2 'xcodebuild fehlt (Xcode Command Line Tools).'; exit 2; }
@@ -35,6 +41,17 @@ xcodebuild \
   -derivedDataPath "$build_root/DerivedData" \
   CODE_SIGNING_ALLOWED=NO \
   build
+
+if (( test )); then
+  xcodebuild \
+    -project "$ios_root/CashCountiOS.xcodeproj" \
+    -scheme CashCountiOS \
+    -configuration Debug \
+    -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+    -derivedDataPath "$build_root/DerivedData" \
+    CODE_SIGNING_ALLOWED=NO \
+    test
+fi
 
 app_path="$build_root/DerivedData/Build/Products/Debug-iphonesimulator/CashCount.app"
 [[ -d "$app_path" ]] || { print -u2 "Die App wurde nicht gebaut: $app_path fehlt."; exit 2; }
