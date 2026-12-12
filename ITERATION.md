@@ -96,6 +96,14 @@ danach gelöscht.
 Verschlüsselung jedes Rahmens (ChaCha20-Poly1305) — im WLAN ist kein Beleg mitlesbar. Die
 Info.plist-Einträge bleiben dieselben. 9 neue Tests für Verschlüsselung und Rahmen.
 
+**Stand 12.12.2026 (E12):** Der Mac zeigt im Bereich „Belege“ einen **Code**
+(`CC-<Adresse>-<Port>-<Kennwort>`). Das iPhone trägt ihn ein und verbindet sich damit direkt —
+ohne Suche im Netz. Das Kennwort wandert in die Ableitung des Sitzungsschlüssels: ohne das
+richtige Kennwort kommt keine Sitzung zustande. Der Code bleibt auf dem iPhone gemerkt, nach dem
+Start ist nichts mehr einzutippen. Die native App liegt auf einem echten iPhone (Personal Team,
+Sieben-Tage-Profil) und ist dort installiert; ein echter Beleg ist am Mac angekommen und im
+Prüfbildschirm ausgewertet worden.
+
 **Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 
 Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
