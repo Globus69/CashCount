@@ -1,0 +1,65 @@
+# XcodeGen-Spezifikation der nativen iOS-Huelle (Paket R8a).
+#
+# Das Projekt wird aus dieser Datei erzeugt: xcodegen generate (siehe
+# ios/scripts/build-ios.sh). Die Web-Oberflaeche kommt unveraendert aus dem
+# Desktop-Ordner, damit Mac und iPhone dieselbe Oberflaeche und denselben
+# Datenkern benutzen.
+name: CashCountiOS
+options:
+  minimumXcodeGenVersion: '2.42.0'
+  deploymentTarget:
+    iOS: '16.0'
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: '5.10'
+    TARGETED_DEVICE_FAMILY: '1,2'
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  # Die Belegauswertung (Swift-Paket) ist plattformneutral und wird von der
+  # Mac-Huelle wie von der iOS-Huelle benutzt. R8b (Scan) und R8c
+  # (Uebertragung) bauen darauf auf.
+  CashCountKit:
+    path: ../desktop/native/CashCountKit
+targets:
+  CashCountiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/CashCountiOS
+      # Die nativen Bausteine sind dieselben wie auf dem Mac: Fehlertyp,
+      # Bridge-Vertrag, Pruefung der Bridge-Aufrufe und der lokale Server.
+      - path: ../desktop/native/NativeError.swift
+      - path: ../desktop/native/BridgeBootstrap.swift
+      - path: ../desktop/native/BridgeValidation.swift
+      - path: ../desktop/native/LocalHTTPServer.swift
+      # Die Web-Oberflaeche: index.html, ui/ und core/ liegen danach im
+      # Bundle-Root und werden von dort ausgeliefert (127.0.0.1).
+      - path: ../desktop/index.html
+        buildPhase: resources
+      - path: ../desktop/ui
+        type: folder
+        buildPhase: resources
+      - path: ../desktop/core
+        type: folder
+        buildPhase: resources
+      # Die Konto-Konfiguration wird von core/accounts.mjs importiert - ohne
+      # diese Datei startet die Oberflaeche nicht.
+      - path: ../desktop/config.mjs
+        buildPhase: resources
+    dependencies:
+      - package: CashCountKit
+    # Die Kennungen kommen aus der zentralen Signing-Konfiguration - dort
+    # steht die Bundle-ID (de.sws.cashcount.ios) und die Team-ID.
+    configFiles:
+      Debug: config/Signing.xcconfig
+      Release: config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: CashCount
+        INFOPLIST_FILE: Sources/CashCountiOS/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    scheme:
+      testTargets: []

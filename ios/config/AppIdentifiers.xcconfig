@@ -1,0 +1,8 @@
+// Erzeugt von _shared/scripts/account/generate-app-identifiers.sh - nicht von Hand aendern.
+// ID_PREFIX kommt aus der zentralen Konfiguration; der Slug und das Suffix sind
+// die app-eigenen Bestandteile der Kennung.
+APP_ID_PREFIX = $(ID_PREFIX)
+APP_SLUG = cashcount
+APP_ID_SUFFIX = ios
+PRODUCT_BUNDLE_IDENTIFIER = $(APP_ID_PREFIX).$(APP_SLUG).$(APP_ID_SUFFIX)
+KEYCHAIN_ACCESS_GROUP = $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
