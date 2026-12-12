@@ -166,8 +166,6 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     private func empfaengerzustand(_ zustand: NWConnection.State, sitzung: Sitzung) {
         switch zustand {
-        case .ready:
-            state = .connected
         case .failed, .cancelled:
             verbindungVerloren(sitzung)
         default:
@@ -227,10 +225,11 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         switch zustand {
         case .ready:
             // Der Austausch beginnt: das iPhone schickt seinen Schlüssel.
+            // „Verbunden“ gemeldet wird erst, wenn der Sitzungsschlüssel steht
+            // (siehe verarbeite) — vorher kann noch nichts gesendet werden.
             if let eigenes = eigenesSchluesselpaar, let verbindung = connection {
                 sendRaw(eigenes.publicKeyData, auf: verbindung)
             }
-            state = .connected
         case .failed, .cancelled:
             verbindungVerloren()
         default:
@@ -307,6 +306,9 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                     return
                 }
                 sitzungsschluessel = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam)
+                // Erst jetzt ist die Sitzung benutzbar — vorher gäbe es nichts
+                // zu senden, der Mac wäre aber schon sichtbar.
+                state = .connected
                 continue
             }
             guard let key = sitzungsschluessel,
@@ -336,6 +338,8 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                 sitzung.key = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam)
                 // Der Mac antwortet mit seinem eigenen Schlüssel.
                 sendRaw(eigenes.publicKeyData, in: sitzung)
+                // Erst jetzt ist die Sitzung benutzbar.
+                state = .connected
                 continue
             }
             guard let key = sitzung.key,
