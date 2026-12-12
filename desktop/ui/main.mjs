@@ -11,8 +11,9 @@ if (typeof globalThis.structuredClone !== 'function') {
 
 // Die Navigation ist nach Aufgaben gegliedert: erst die Eingaben, dann das
 // Prüfen, dann das Planen, dann das Verwalten. Die Gruppenüberschriften
-// orientieren nur - angeklickt wird der Eintrag darunter. Das TODO steht
-// getrennt am Ende: es ist kein Arbeitsbereich, sondern der Ausblick.
+// orientieren nur - angeklickt wird der Eintrag darunter. "TODO & Ideen" steht
+// getrennt ganz oben: es ist kein Arbeitsbereich, sondern führt durch die
+// Iterationen.
 const NAV_GROUPS = [
   {
     id: 'eingaben', label: 'Eingaben',
@@ -49,8 +50,8 @@ const NAV_GROUPS = [
     ],
   },
 ];
-const NAV_LAST = [['todo', 'TODO', './todo-ui.mjs']];
-const pages = [...NAV_GROUPS.flatMap(group => group.items), ...NAV_LAST];
+const NAV_FIRST = [['todo', 'TODO & Ideen', './todo-ui.mjs']];
+const pages = [...NAV_FIRST, ...NAV_GROUPS.flatMap(group => group.items)];
 
 export function localToday(now = new Date()) {
   const y = String(now.getFullYear()).padStart(4, '0');
@@ -672,14 +673,14 @@ export function mountApp(root = document) {
     item.dataset.page = key;
     return item;
   };
+  for (const [key, label] of NAV_FIRST) navigation.append(navButton(key, label));
+  navigation.append(node('hr', undefined, 'nav-separator'));
   for (const group of NAV_GROUPS) {
     const heading = node('h2', group.label, 'nav-group');
     heading.id = 'nav-group-' + group.id;
     navigation.append(heading);
     for (const [key, label] of group.items) navigation.append(navButton(key, label));
   }
-  navigation.append(node('hr', undefined, 'nav-separator'));
-  for (const [key, label] of NAV_LAST) navigation.append(navButton(key, label));
   load();
   return { store, select, reload: load, getSyncStatus, syncNow, updateData: save, refreshSyncState };
 }

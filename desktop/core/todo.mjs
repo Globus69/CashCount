@@ -8,7 +8,7 @@
 // Der Eintrag wird von Hand gepflegt (wie die Roadmap) und nie von der App
 // gespeichert: die App liest nur.
 
-export const TODO_UPDATED = '2026-12-11';
+export const TODO_UPDATED = '2026-12-12';
 
 // Fragen sind offene Entscheidungen, keine Arbeitspakete: sie brauchen eine
 // Antwort des Nutzers, bevor daraus eine Iteration wird.
@@ -20,70 +20,79 @@ export const TODO_STATUS = Object.freeze({
   fertig: 'fertig',
 });
 
-/** Die Straenge mit ihren offenen Punkten. */
+/** Die Straenge mit ihren offenen Punkten. Die Etappen B0-B7 folgen
+ *  docs/receipts/UMSETZUNGSPLAN-2026-12-12.md (vom Leichten zum Schweren). */
 export const TODO_STRANDS = Object.freeze([
-  {
-    id: 'receipts',
-    title: 'Belegerfassung per Kamera (CashCount iOS)',
-    summary: 'Kassenbelege fotografieren, per Claude API auslesen, Artikel einzeln erfassen: jede Position des Belegs wird eine eigene Buchung mit Produkt, Kategorie und Laden.',
-    naechste: true,
-  },
+  { id: 'b0', plan: true, naechste: true, title: 'Etappe 0 · Aufräumen und Fehler', summary: 'Kleine Fehler aus dem Gerätetest und die Übersicht in der App.' },
+  { id: 'b1', plan: true, title: 'Etappe 1 · Mehr Einzelheiten erfassen', summary: 'Uhrzeit, Adresse, Zahlart, MwSt., Grundpreis; Händler und Produkte als Stammdaten; Buchung je Kategorie.' },
+  { id: 'b2', plan: true, title: 'Etappe 2 · Das System lernt', summary: 'Originaltext + Händler, Vertrauensstufen, Korrekturen als Lernstoff, Kontext für Claude.' },
+  { id: 'b3', plan: true, title: 'Etappe 3 · Neue Nacharbeit am Mac', summary: 'Kopf zuerst, Gruppen nach Kategorie, nur Offenes sichtbar, Eingang links, Bonbild, Tastatur.' },
+  { id: 'b4', plan: true, title: 'Etappe 4 · Ort', summary: 'Zuhause, Filiale aus der Bon-Adresse, Standort beim Scan, Wiedererkennen im Umkreis.' },
+  { id: 'b5', plan: true, title: 'Etappe 5 · Eingabe am iPhone', summary: 'Schnelleingabe mit letzten Händlern, Vorbelegung und Standortvorschlag.' },
+  { id: 'b6', plan: true, title: 'Etappe 6 · Preisvergleich', summary: 'Preisverlauf, Preis-Check im Geschäft, später Barcode am Regal.' },
+  { id: 'b7', plan: true, title: 'Etappe 7 · Auswertungen', summary: 'Drilldown, Zeit, persönliche Teuerung, Warenkorb-Vergleich, Karte.' },
   {
     id: 'account',
     title: 'Apple-Entwicklerkonto: Umstieg auf das bezahlte Team',
     summary: 'Signing zentralisieren, Daten und Container umziehen, Release mit Signatur und Notarisierung.',
-    naechste: false,
   },
   {
     id: 'revolut',
     title: 'Revolut-CSV-Import: Restarbeiten',
     summary: 'Der Import ist fertig; offen sind Mehrwaehrung, Materialisierung und die Zuordnung der Zeilen.',
-    naechste: false,
   },
 ]);
 
+const schritt = (strand, id, stufe, title, detail, status = TODO_STATUS.offen) =>
+  ({ strand, id, stufe, title, detail, status });
+
 /** Die einzelnen Punkte je Strang. */
 export const TODO_ITEMS = Object.freeze([
-  {
-    strand: 'receipts', id: 'Voraussetzung', status: TODO_STATUS.offen,
-    title: 'Native iOS-Huelle (WKWebView + CashCountKit)',
-    detail: 'Die native CashCount-iOS-App ist Phase 1 und steht im Repository noch aus. R2 und R3 setzen sie voraus; im Repo liegt bisher nur die PWA (src/).',
-  },
-  {
-    strand: 'receipts', id: 'R1', status: TODO_STATUS.offen,
-    title: 'Datenmodell + Vertrag + Migration + Tests',
-    detail: 'products[], receipts[] und receiptItems[] additiv; Vertrag und Version nachziehen; iPhone und Mac erhalten die neuen Felder verlustfrei. Vor der Umsetzung docs/receipts/DATENMODELL.md zeigen und auf Freigabe warten.',
-  },
-  {
-    strand: 'receipts', id: 'R2', status: TODO_STATUS.offen,
-    title: 'ReceiptExtractor + Claude-Client in CashCountKit',
-    detail: 'Protokoll ReceiptExtractor, erste Implementierung ClaudeReceiptExtractor (Messages API, Bild plus Tool-Use mit JSON-Schema). API-Key nur in der Keychain (eigener Eintrag, ThisDeviceOnly), Eingabe in den Einstellungen. Modellnamen und API-Details in docs.claude.com pruefen. Mit 3 bis 5 Beispielfotos einen echten Probelauf zeigen.',
-  },
-  {
-    strand: 'receipts', id: 'R3', status: TODO_STATUS.offen,
-    title: 'Kamera/Import, Bildaufbereitung, lokale Ablage, Warteschlange',
-    detail: 'VNDocumentCameraViewController (mehrseitig, entzerrt) oder Mediathek und Teilen-Menue; Bild auf hoechstens ca. 1600 px lange Kante, JPEG, nur lokal im App-Group-Container (receipts/). Offline-Warteschlange mit sichtbarem Status und Wiederholung mit Backoff.',
-  },
-  {
-    strand: 'receipts', id: 'R4', status: TODO_STATUS.offen,
-    title: 'Pruefbildschirm, Summenpruefung, Lernen der Zuordnungen',
-    detail: 'Foto und Positionen nebeneinander oder umschaltbar; jede Position bearbeitbar (Name, Kategorie, Menge, Preis, Produkt zusammenfuehren); Abweichung zur Belegsumme deutlich anzeigen (Toleranz 1 Cent je Position); jede Korrektur als Zuordnung speichern.',
-  },
-  {
-    strand: 'receipts', id: 'R5', status: TODO_STATUS.offen,
-    title: 'Verknuepfung mit Buchungen, Dublettenschutz',
-    detail: 'Passende bestehende Buchung suchen (Betrag, Datum plus/minus 2 Tage, Konto; einbezieht die Revolut-Importe). Treffer: Beleg anhaengen. Kein Treffer: neue Buchung vorschlagen (Bar oder Karte nach paymentMethod). Nie doppelt buchen.',
-  },
-  {
-    strand: 'receipts', id: 'R6', status: TODO_STATUS.offen,
-    title: 'Auswertung als reine Funktionen in desktop/core',
-    detail: 'Ausgaben nach Produktkategorie, Preisverlauf je Produkt und Laden, haeufigste Produkte, Preissteigerungen, Belege ohne Buchung und Buchungen ohne Beleg; Anzeige auf Mac und iPhone; Tests.',
-  },
-  {
-    strand: 'receipts', id: 'R7', status: TODO_STATUS.offen,
-    title: 'Abnahme',
-    detail: 'Kosten pro Beleg protokollieren (Token aus der API-Antwort, nur lokal), Kurzbericht, geaenderte Dateien, offene Fragen, Kostenschaetzung pro Beleg.',
-  },
+  schritt('b0', 'B0.1', 'L', 'TODO & Ideen oben im Menü', 'Nächster Schritt, Fortschritt je Etappe und Ideenliste in der Mac-App.', TODO_STATUS.fertig),
+  schritt('b0', 'B0.2', 'L', 'Originaltext fehlt', 'Prüfen, ob die strukturierte Ausgabe greift oder der Rückfall ohne Schema läuft; beheben. Abnahme: griechischer Bon zeigt den Originaltext.'),
+  schritt('b0', 'B0.3', 'L', 'Liste springt beim Zusammenfassen', 'Feste Reihenfolge nach Bon, Hervorhebung statt Sprung.'),
+  schritt('b0', 'B0.4', 'L', 'Gerätetest-Reste Phase 2/3', 'PIN nach Neustart, Vordergrund, Sync-Rückfrage, Export, Hinweise am Gerät abhaken.'),
+  schritt('b0', 'B0.5', 'M', 'Kompakteres Layout', 'Die ganze Mac-App kompakter: weniger Abstände und Leerraum, dichtere Tabellen und Formulare, Scrollen minimieren.'),
+  schritt('b0', 'B0.6', 'M', 'Linkes Menü neu ordnen und benennen', 'Bessere Struktur und klarere Namen der Bereiche und Gruppen; Vorschlag zuerst zur Freigabe zeigen.'),
+  schritt('b1', 'B1.1', 'L', 'Mehr Felder aus dem Bon', 'Prompt und Schema: Uhrzeit, Adresse, Zahlart, Belegnummer, MwSt., Rabatt, Pfand, Menge und Einheit; in receipts[] speichern.'),
+  schritt('b1', 'B1.2', 'L', 'Grundpreis je Position', 'Euro je kg, l oder Stück als reine Funktion in desktop/core, mit Tests.'),
+  schritt('b1', 'B1.3', 'L', 'Kopfzeile zeigt die neuen Felder', 'Uhrzeit, Adresse und Zahlart im Prüfbildschirm (nur Anzeige).'),
+  schritt('b1', 'B1.4', 'M', 'Händler-Stamm mit Art des Geschäfts', 'merchants[] mit Aliassen; Claude schlägt die Art vor, Bestätigung im Kopf. Vorher Frage F4.'),
+  schritt('b1', 'B1.5', 'L', 'Vorgabe-Kategorie aus der Art', 'Supermarkt belegt alle Positionen mit Lebensmittel vor.'),
+  schritt('b1', 'B1.6', 'M', 'Produktstamm mit Aliassen je Händler', 'Gleicher Kassentext beim selben Händler ergibt dasselbe Produkt.'),
+  schritt('b1', 'B1.7', 'M', 'Buchung je Kategorie', 'Eine Buchung je Kategorie und Beleg, Positionen bleiben im Beleg. Vorher Frage F1.'),
+  schritt('b2', 'B2.1', 'L', 'Treffer Originaltext + Händler zuerst', 'Der stärkste Hinweis geht allen anderen Vorschlägen vor.'),
+  schritt('b2', 'B2.2', 'M', 'Vertrauensstufen', 'sicher, wahrscheinlich, offen; Schwellwerte einstellbar.'),
+  schritt('b2', 'B2.3', 'L', 'Korrekturen lernen', 'Jede Korrektur aktualisiert Händler, Produkt und Kategorie und setzt die Stufe zurück.'),
+  schritt('b2', 'B2.4', 'M', 'Kontext an Claude', 'Bekannte Namen und Kategorien des Händlers werden mitgeschickt, keine Beträge oder Orte.'),
+  schritt('b3', 'B3.1', 'M', 'Kopf zuerst, Gruppen nach Kategorie', 'Gleiche Produkte als eine Zeile, Originaltext darunter; nur Ausnahmen werden verschoben.'),
+  schritt('b3', 'B3.2', 'L', 'Sichere Positionen eingeklappt', 'Nur Offenes und Wahrscheinliches ist sichtbar.'),
+  schritt('b3', 'B3.3', 'M', 'Eingang links, Beleg rechts', 'Nach dem Buchen öffnet sich der nächste Beleg.'),
+  schritt('b3', 'B3.4', 'M', 'Bonbild daneben', 'Zoombar, gleichzeitig mit der Liste.'),
+  schritt('b3', 'B3.5', 'M', 'Tastatur, Mehrfachauswahl, Ziehen', 'Ein Bon ist ohne Maus buchbar.'),
+  schritt('b3', 'B3.6', 'L', 'Restaurant-Modus', 'Eine Buchung, Positionen zur Info, Trinkgeld.'),
+  schritt('b3', 'B3.7', 'L', 'Hilfen bei Abweichungen', 'Summe weicht ab – Pfand? mit Ein-Klick-Lösung.'),
+  schritt('b3', 'B3.8', 'S', 'Position im Bonbild markieren', 'Die gewählte Zeile leuchtet im Bild.'),
+  schritt('b4', 'B4.1', 'L', 'Zuhause festlegen', 'Einstellung, damit der Scan zu Hause nicht als Einkaufsort gilt.'),
+  schritt('b4', 'B4.2', 'M', 'Filiale aus der Bon-Adresse', 'branches[] mit Geopunkt, Geokodierung auf dem Gerät.'),
+  schritt('b4', 'B4.3', 'M', 'Standort beim Scan', 'Nur mit Freigabe, nicht Zuhause und nur zeitnah zum Einkauf.'),
+  schritt('b4', 'B4.4', 'L', 'Filiale im Umkreis wiedererkennen', 'Der Stammbäcker ist vorbelegt.'),
+  schritt('b5', 'B5.1', 'M', 'Auszug der Stammdaten fürs iPhone', 'Händler, Filialen, Produkte und letzte Preise im Sync.'),
+  schritt('b5', 'B5.2', 'L', 'Letzte Händler als Knöpfe', 'Ein Tipp zum Händler.'),
+  schritt('b5', 'B5.3', 'L', 'Vorbelegung aus dem Händler', 'Kategorie, Konto und üblicher Betrag: Eingabe mit zwei Tipps.'),
+  schritt('b5', 'B5.4', 'M', 'Standort schlägt die Filiale vor', 'Vorschlag beim Öffnen im Geschäft.'),
+  schritt('b6', 'B6.1', 'L', 'Preisverlauf je Produkt und Händler', 'Reine Funktion auf Grundpreisen, mit Tests.'),
+  schritt('b6', 'B6.2', 'M', 'Preis-Check am iPhone', 'Produkt suchen: hier, anderswo, Unterschied; offline.'),
+  schritt('b6', 'B6.3', 'S', 'Barcode am Regal', 'Gelernte Zuordnung EAN zu Produkt. Vorher Frage F3.'),
+  schritt('b7', 'B7.1', 'M', 'Drilldown', 'Art, Händler, Filiale, Kategorie, Produkt. Vorher Frage F5.'),
+  schritt('b7', 'B7.2', 'L', 'Zeitliche Auswertung', 'Wochentag, Uhrzeit, Häufigkeit je Händler.'),
+  schritt('b7', 'B7.3', 'M', 'Persönliche Teuerung', 'Preisentwicklung des eigenen Warenkorbs je Monat.'),
+  schritt('b7', 'B7.4', 'M', 'Warenkorb-Vergleich', 'Was der Warenkorb in einem anderen Geschäft gekostet hätte.'),
+  schritt('b7', 'B7.5', 'S', 'Karte der Ausgaben', 'Ausgaben nach Ort mit Zeitfilter.'),
+  { strand: 'b1', id: 'F1', kind: TODO_KIND.frage, status: TODO_STATUS.offen, title: 'Altbestand umwandeln?', detail: 'Bisher je Position gebuchte Belege in Buchungen je Kategorie umwandeln oder so lassen (vor B1.7).' },
+  { strand: 'b1', id: 'F4', kind: TODO_KIND.frage, status: TODO_STATUS.offen, title: 'Geschäftsarten fest oder frei?', detail: 'Feste Startliste oder frei erweiterbar (vor B1.4).' },
+  { strand: 'b6', id: 'F3', kind: TODO_KIND.frage, status: TODO_STATUS.offen, title: 'Barcode wann?', detail: 'Barcode am Regal in Etappe 6 oder später (vor B6.3).' },
+  { strand: 'b7', id: 'F5', kind: TODO_KIND.frage, status: TODO_STATUS.offen, title: 'Zwei Kategorie-Ebenen genug?', detail: 'Reicht die heutige Tiefe für die gewünschte Granularität (vor B7.1).' },
   {
     strand: 'account', id: 'C', status: TODO_STATUS.laeuft,
     title: 'Zentrale Signing-Konfiguration',
@@ -150,6 +159,33 @@ export const TODO_ITEMS = Object.freeze([
     detail: 'Die Bundle-ID wird inzwischen aus desktop/config/Signing.xcconfig gelesen. Offen ist, ob das Skript darueber hinaus Version und Anzeigename aus der Konfiguration beziehen soll.',
   },
 ]);
+
+/** Ideen: noch nicht eingeplant, werden bei Bedarf zu Schritten. */
+export const TODO_IDEAS = Object.freeze([
+  { id: 'I1', title: 'Ideen direkt in der App erfassen', detail: 'Heute ist diese Liste nur lesend und wird im Repository gepflegt.' },
+  { id: 'I2', title: 'Sichere Stammbelege automatisch buchen', detail: 'Mit Tagesübersicht und Rückgängig, standardmäßig aus (Frage F2).' },
+  { id: 'I3', title: 'Beleg mit vorhandener Buchung verknüpfen', detail: 'Abgleich mit Revolut-Importen, Dublettenschutz.' },
+  { id: 'I4', title: 'Kosten je Beleg anzeigen', detail: 'Token aus der API-Antwort lokal protokollieren.' },
+  { id: 'I5', title: 'Mehrwährung bei Auslandseinkäufen', detail: 'Währung und Kurs am Beleg.' },
+  { id: 'I6', title: 'MwSt.-Auswertung je Satz', detail: 'Summen je Steuersatz.' },
+  { id: 'I7', title: 'Kopplung mit PAKE statt 6-stelligem PIN', detail: 'Restrisiko R5 aus der Analyse vom 12.12.2026.' },
+]);
+
+/** Der naechste offene Schritt des Plans (ohne Fragen). */
+export function naechsterSchritt() {
+  const planStrands = TODO_STRANDS.filter(strand => strand.plan).map(strand => strand.id);
+  for (const strandId of planStrands) {
+    const item = TODO_ITEMS.find(row => row.strand === strandId && row.status !== TODO_STATUS.fertig && row.kind !== TODO_KIND.frage);
+    if (item) return item;
+  }
+  return null;
+}
+
+/** Fortschritt eines Strangs: fertige und alle Schritte (ohne Fragen). */
+export function fortschritt(strandId) {
+  const items = TODO_ITEMS.filter(row => row.strand === strandId && row.kind !== TODO_KIND.frage);
+  return { fertig: items.filter(row => row.status === TODO_STATUS.fertig).length, gesamt: items.length };
+}
 
 /** Die Punkte eines Strangs. */
 export function todoItemsOf(strandId) {
