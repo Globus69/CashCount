@@ -1,2 +1,5 @@
 # Build-Artefakte des Swift-Pakets bleiben draussen.
 .build/
+
+# Aufloesungszustand von Xcode fuer lokale Pakete.
+.swiftpm/
