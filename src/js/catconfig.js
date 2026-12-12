@@ -231,6 +231,29 @@
     }
     row.appendChild(sel);
 
+    // Zweck (COICOP); ohne eigenen Zweck erbt eine Unterkategorie den des Elternteils.
+    if (kind !== 'income') {
+      const zs = document.createElement('select');
+      zs.className = 'krow__sel krow__zweck';
+      const inherited = cat.parentId ? Coicop.purposeOf(cat.parentId, cats) : null;
+      zs.title = 'Zweck (COICOP)';
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = inherited ? 'erbt: ' + Coicop.nameOf(inherited) : '— ohne Zweck —';
+      zs.appendChild(none);
+      Coicop.DIVISIONS.forEach((d) => {
+        const o = document.createElement('option');
+        o.value = d.code; o.textContent = d.code + ' ' + d.name;
+        zs.appendChild(o);
+      });
+      zs.value = Coicop.isCode(cat.coicop) ? cat.coicop : '';
+      zs.addEventListener('change', () => {
+        if (zs.value) cat.coicop = zs.value; else delete cat.coicop;
+        persist(cat).then(render);
+      });
+      row.appendChild(zs);
+    }
+
     const mkBtn = (label, title, onClick, opts = {}) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'kbtn' + (opts.danger ? ' kbtn--danger' : '');

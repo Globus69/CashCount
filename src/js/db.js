@@ -199,6 +199,7 @@ const DB = (() => {
       }
     }
     await syncConfigCategories(config);
+    await fillMissingCoicop(config);
   }
 
   // Konfig-Abgleich: in CONFIG.categoryTree/incomeCategories NEU eingetragene
@@ -241,6 +242,42 @@ const DB = (() => {
       }));
       order += 10;
     }
+  }
+
+  // Reine Abgleichslogik: welche Kategorien ohne Zweck bekommen welchen Startwert
+  // aus CONFIG.categoryTree (Name + Spalte bzw. Elternteil)? Archivierte,
+  // Einnahmen und Kategorien mit gültigem coicop bleiben unberührt.
+  function matchConfigCoicop(categories, config) {
+    const cats = categories || [];
+    const out = [];
+    const isCode = (v) => (typeof Coicop !== 'undefined' ? Coicop.isCode(v) : typeof v === 'string' && /^(0[1-9]|1[0-3])$/.test(v));
+    const open = (c) => c && c.type !== 'income' && !c.archived && !isCode(c.coicop);
+    for (const col of ((config && config.categoryTree) || [])) {
+      for (const item of (col.items || [])) {
+        const parent = cats.find((c) =>
+          c.type !== 'income' && !c.parentId && c.group === col.column && c.name === item.name);
+        if (!parent) continue;
+        if (open(parent) && isCode(item.coicop)) out.push({ id: parent.id, coicop: item.coicop });
+        for (const ch of (item.children || [])) {
+          const code = isCode(ch.coicop) ? ch.coicop : item.coicop;
+          const kid = cats.find((c) => c.parentId === parent.id && c.name === ch.name);
+          if (open(kid) && isCode(code)) out.push({ id: kid.id, coicop: code });
+        }
+      }
+    }
+    return out;
+  }
+
+  // Trägt den Startwert für den Zweck nur dort nach, wo das Feld fehlt.
+  async function fillMissingCoicop(config) {
+    const cats = await listCategories();
+    const changes = matchConfigCoicop(cats, config);
+    for (const ch of changes) {
+      const cat = cats.find((c) => c.id === ch.id);
+      cat.coicop = ch.coicop;
+      await putCategory(sanitizeCategory(cat));
+    }
+    return changes.length;
   }
 
   // Löscht eine Kategorie mit ihren Unterkategorien UND den wiederkehrenden
@@ -397,7 +434,7 @@ const DB = (() => {
   }
 
   return {
-    uuid, open, close, ensureSeed,
+    uuid, open, close, ensureSeed, fillMissingCoicop, matchConfigCoicop,
     getSettings, setSettings,
     listAccounts, putAccount, deleteAccount,
     listCategories, putCategory, deleteCategory, deleteCategoryTree,

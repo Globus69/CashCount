@@ -1061,6 +1061,38 @@
     $('#catParentRow').hidden = !isExpense || state.cat.hasChildren;
     // Spalte nur relevant für Ebene-1; bei gewähltem Elternknoten wird Spalte vererbt.
     $('#catGroupRow').hidden = !isExpense || !!hasParent;
+    if ($('#catCoicopRow')) $('#catCoicopRow').hidden = !isExpense;
+    updateCoicopHint();
+  }
+  // Auswahl "Zweck" (COICOP): wird beim ersten Öffnen unter "Übergeordnet" eingefügt.
+  function ensureCoicopRow() {
+    if ($('#catCoicop')) return;
+    const label = document.createElement('label');
+    label.className = 'fieldlabel'; label.id = 'catCoicopRow';
+    label.append('Zweck (optional)');
+    const sel = document.createElement('select');
+    sel.id = 'catCoicop'; sel.className = 'field';
+    const none = document.createElement('option'); none.value = ''; none.textContent = '— ohne —';
+    sel.appendChild(none);
+    Coicop.DIVISIONS.forEach((d) => {
+      const o = document.createElement('option'); o.value = d.code; o.textContent = d.code + ' ' + d.name;
+      sel.appendChild(o);
+    });
+    const hint = document.createElement('small'); hint.id = 'catCoicopHint'; hint.className = 'muted';
+    label.append(sel, hint);
+    $('#catParentRow').after(label);
+    const refresh = () => updateCoicopHint();
+    sel.addEventListener('change', refresh);
+    $('#catParent').addEventListener('change', refresh);
+  }
+  // Hinweis "erbt: …", wenn die Kategorie selbst keinen Zweck hat.
+  function updateCoicopHint() {
+    const hint = $('#catCoicopHint'); if (!hint) return;
+    hint.textContent = '';
+    if ($('#catCoicop').value || $('#catType').value === 'income') return;
+    const pid = $('#catParent').value || null;
+    const inherited = pid ? Coicop.purposeOf(pid, state.categories) : null;
+    if (inherited) hint.textContent = 'erbt: ' + Coicop.nameOf(inherited);
   }
   function openCatEdit(cat) {
     const isNew = !cat;
@@ -1076,7 +1108,10 @@
     populateCatSelects(cat);
     $('#catGroup').value = isNew ? (expenseGroups()[0] || (CONFIG.categoryTree[0] || {}).column || '') : (cat.group || '');
     $('#catParent').value = isNew ? '' : (cat.parentId || '');
+    ensureCoicopRow();
+    $('#catCoicop').value = isNew || !Coicop.isCode(cat.coicop) ? '' : cat.coicop;
     updateCatRowsVisibility();
+    updateCoicopHint();
     renderSwatches();
     $('#catOverlay').hidden = false;
   }
@@ -1102,6 +1137,8 @@
       order: existing ? (existing.order || 0) : (state.categories.length + 1) * 10,
       archived: $('#catArchived').checked,
     };
+    const coicop = $('#catCoicop').value;
+    if (type !== 'income' && Coicop.isCode(coicop)) cat.coicop = coicop; else delete cat.coicop;
     await DB.putCategory(cat);
     // Parent archiviert -> Kinder mit-archivieren (sonst unsichtbar, aber "gültig").
     if (cat.archived) {

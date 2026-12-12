@@ -1,4 +1,6 @@
 import { addEntryCategory, renameEntryCategory } from '../core/entries.mjs';
+import { normalizeDesktopData } from '../core/model.mjs';
+import { COICOP_DIVISIONS, isCoicopCode, coicopName, purposeOf } from '../core/coicop.mjs';
 
 const el = (tag, text, cls) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node; };
 const button = (text, action, cls) => { const node = el('button', text, cls); node.type = 'button'; node.addEventListener('click', action); return node; };
@@ -66,6 +68,31 @@ export function mount(container, ctx) {
     }
   }
 
+  // Zweck (COICOP) setzen oder mit "" entfernen; alles andere an der Kategorie bleibt.
+  async function setPurpose(id, code) {
+    if (busy) return;
+    error = '';
+    try {
+      const next = normalizeDesktopData(ctx.getData());
+      const category = next.ledger.categories.find(row => row.id === id);
+      if (!category) throw new Error('Diese Kategorie existiert nicht.');
+      if (code) {
+        if (!isCoicopCode(code)) throw new Error('Unbekannter Zweck.');
+        category.coicop = code;
+      } else delete category.coicop;
+      busy = true;
+      render();
+      await ctx.updateData(normalizeDesktopData(next));
+      ctx.notify('Zweck gespeichert.', 'success');
+    } catch (cause) {
+      error = cause.message || String(cause);
+      ctx.notify(error, 'error');
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
   function render() {
     if (!alive) return;
     const data = ctx.getData();
@@ -103,7 +130,7 @@ export function mount(container, ctx) {
     if (!categories.length) list.append(el('p', 'Noch keine Kategorien vorhanden.', 'muted'));
     const table = el('table');
     const head = el('tr');
-    for (const label of ['Kategorie', 'Art', 'Buchungen', 'Aktion']) head.append(el('th', label));
+    for (const label of ['Kategorie', 'Art', 'Buchungen', 'Zweck', 'Aktion']) head.append(el('th', label));
     table.append(head);
     for (const category of categories) {
       const line = el('tr');
@@ -130,6 +157,19 @@ export function mount(container, ctx) {
       line.append(nameCell);
       line.append(el('td', TYPE_LABELS[category.type] ?? category.type));
       line.append(el('td', String(countOf(data, category.id))));
+      const purposeCell = el('td');
+      const purpose = el('select');
+      purpose.disabled = busy;
+      const none = el('option', '— ohne —'); none.value = ''; purpose.append(none);
+      for (const division of COICOP_DIVISIONS) { const option = el('option', `${division.code} ${division.name}`); option.value = division.code; purpose.append(option); }
+      purpose.value = isCoicopCode(category.coicop) ? category.coicop : '';
+      purpose.addEventListener('change', () => setPurpose(category.id, purpose.value));
+      field(purposeCell, `Zweck von ${category.name}`, purpose);
+      if (!purpose.value) {
+        const inherited = purposeOf(category.id, data.ledger.categories);
+        if (inherited) purposeCell.append(el('span', `erbt: ${coicopName(inherited)}`, 'muted'));
+      }
+      line.append(purposeCell);
       const actionCell = el('td');
       const rename = button('Umbenennen', () => { editingId = category.id; editName = category.name; render(); });
       rename.disabled = busy;

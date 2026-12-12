@@ -108,3 +108,18 @@ test('Ein Fehler beim Speichern laesst die Eingabe stehen', async () => {
     cleanup();
   } finally { f.close(); }
 });
+
+test('Der Zweck einer Kategorie laesst sich setzen und wieder entfernen', async () => {
+  const f = fixture();
+  try {
+    const cleanup = mount(f.container, f.ctx);
+    await set(f.container, 'Zweck von Test Ausgabe', '09', 'change');
+    await settle();
+    assert.equal(f.state.ledger.categories.find(row => row.id === 'expense').coicop, '09');
+    await set(f.container, 'Zweck von Test Ausgabe', '', 'change');
+    await settle();
+    const category = f.state.ledger.categories.find(row => row.id === 'expense');
+    assert.ok(!('coicop' in category), 'ohne Zweck fehlt das Feld');
+    cleanup();
+  } finally { f.close(); }
+});

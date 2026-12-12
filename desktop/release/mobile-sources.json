@@ -6,16 +6,16 @@
   "files": {
     "src/css/styles.css": "9a53433326024603db73d75c09d29bf2c7ca67410bab431d86396d4a34a726e7",
     "src/index.html": "d6eb47c6857bff8d701478340748d98c734daeec15d20adb30d9e5eaf16ec6d9",
-    "src/js/app.js": "3e771f20d314c66bb6e3f6e077c70688df16fb79f442bea5541661de8eeb3bf1",
-    "src/js/catconfig.js": "bfb72932b638074a47e2f334ab4c8e1a33bb05b9cd49b3ae38f60a4ccbbf6256",
+    "src/js/app.js": "292e50c74d2c54ae42317ffab4ad9c34d117464fc1f82768731f1ef00732a9d8",
+    "src/js/catconfig.js": "ece20af0f9f182f9af0ad9520de8e1dd166b515f049cfe6f035df413aa44eba5",
     "src/js/coicop.js": "ebaa9dd4f780934df2a5c9f564c9081b0ab093c6b9b4069df5debb73f2daccd6",
-    "src/js/config.js": "8574f24b23b26c9d07b032f07ed5301d10b4f8914ea1df28b278f8334af545e5",
-    "src/js/db.js": "7e483e49d2c2dc711945bdf814939da81679ceb92c447c380ebdd3ba59a46a9b",
+    "src/js/config.js": "801204f75e545163512baaa894a80898cdfbfafdeaf22fc50f93e09cab862b32",
+    "src/js/db.js": "e07a61b4fd0dc2dc46b8d486d78d39c8e897080bcab4280107a12fa2967b9f5e",
     "src/js/exporter.js": "ebcc48b25c0c1a61b8ba398f98100713c7d951baedf942fc5d808057834b07ea",
     "src/js/money.js": "a1d46ab2fdf4d66569fb9adbd391a2be47882339e831c15209a26cdc0143fd9d",
     "src/js/places.js": "a6789a27c0ceba5042525bd27cfd73e1cd5e26994ca40391773eeac16307f5bf",
     "src/js/sync.js": "1fdd706af2cb2cbcabd7d6147dd94849960b4859849acf725cc1a05259fccc3b",
-    "src/kategorien.html": "4a3eeb11245773e62ac2cf564e13a0f82de92f9b4bf2fe411d69a022550e103c",
-    "src/service-worker.js": "20d749710b7cde42be82173f5913ca6b94e73b39d9a1d68b563e25f0107205c7"
+    "src/kategorien.html": "ac067bdda17c8107dce391acf26b429cd47ca79cb699806257266e95ab726610",
+    "src/service-worker.js": "bf0af0a1b77f41c799a3ef40cdc4c3ac93ecad2102cd7349e0d13024b0a024be"
   }
 }

@@ -55,28 +55,29 @@ const CONFIG = {
   // automatisch ergänzt (auch auf Geräten mit vorhandenen Daten). Bestehende
   // Kategorien werden dabei nie verändert oder gelöscht — Umbenennen/Löschen
   // machst du direkt in der App (Mehr -> Kategorien).
+  // coicop: Zweck (Abteilung "01"–"13"); Unterkategorien erben ihn vom Elternteil.
   categoryTree: [
     {
       column: "Einkauf",
       items: [
-        { name: "Lebensmittel", icon: "🛒", color: "#22c55e", children: [
+        { name: "Lebensmittel", icon: "🛒", color: "#22c55e", coicop: "01", children: [
           { name: "Supermarkt", icon: "🛒", color: "#22c55e" },
           { name: "Bäcker",     icon: "🥐", color: "#eab308" },
         ] },
-        { name: "Haushalt",     icon: "🧺", color: "#3b82f6" },
-        { name: "Kleidung",     icon: "👕", color: "#a855f7" },
+        { name: "Haushalt",     icon: "🧺", color: "#3b82f6", coicop: "05" },
+        { name: "Kleidung",     icon: "👕", color: "#a855f7", coicop: "03" },
         { name: "Sonstiges",    icon: "📦", color: "#64748b" },
       ],
     },
     {
       column: "Boot",
       items: [
-        { name: "Energie", icon: "⛽", color: "#f97316", children: [
+        { name: "Energie", icon: "⛽", color: "#f97316", coicop: "09", children: [
           { name: "Diesel", icon: "🛢️", color: "#f97316" },
           { name: "Benzin", icon: "⛽", color: "#eab308" },
           { name: "Gas",    icon: "🔥", color: "#ef4444" },
         ] },
-        { name: "Technik", icon: "🔧", color: "#14b8a6", children: [
+        { name: "Technik", icon: "🔧", color: "#14b8a6", coicop: "09", children: [
           { name: "Inside",  icon: "🛋️", color: "#14b8a6" },
           { name: "Outside", icon: "⚓", color: "#3b82f6" },
         ] },
@@ -85,7 +86,7 @@ const CONFIG = {
     {
       column: "Sonstiges",
       items: [
-        { name: "Geschenk", icon: "🎁", color: "#ec4899" },
+        { name: "Geschenk", icon: "🎁", color: "#ec4899", coicop: "13" },
       ],
     },
   ],
