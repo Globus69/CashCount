@@ -74,6 +74,8 @@ cp "$icon" "$app/Contents/Resources/CashCountBudget.icns"
 
 xcrun swiftc -swift-version 5 -O -module-cache-path "$build_root/ModuleCache" \
   "$desktop_root/native/Storage.swift" \
+  "$desktop_root/native/NativeError.swift" \
+  "$desktop_root/native/BridgeBootstrap.swift" \
   "$desktop_root/native/BridgeValidation.swift" \
   "$desktop_root/native/LocalHTTPServer.swift" \
   "$desktop_root/native/GitHubTransport.swift" \

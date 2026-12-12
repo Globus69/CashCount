@@ -81,7 +81,7 @@ test('native Save/Load keeps the real pendingBudget boolean for a Core retry aft
     const source = join(temporary, 'main.swift');
     const binary = join(temporary, 'native-checkpoint');
     await writeFile(source, swiftSource);
-    const compiled = spawnSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(temporary, 'ModuleCache'), resolve('desktop/native/Storage.swift'), source, '-o', binary], { encoding: 'utf8' });
+    const compiled = spawnSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(temporary, 'ModuleCache'), resolve('desktop/native/Storage.swift'), resolve('desktop/native/NativeError.swift'), source, '-o', binary], { encoding: 'utf8' });
     assert.equal(compiled.status, 0, compiled.stderr || compiled.error?.message);
     const saved = spawnSync(binary, [join(temporary, 'state')], {
       input: JSON.stringify({ data: local, checkpoint: partial.checkpoint, secondCheckpoint }), encoding: 'utf8',
