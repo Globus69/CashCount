@@ -101,7 +101,7 @@ test('Der Bereich zeigt den leeren Belegbestand', async () => {
   } finally { f.close(); }
 });
 
-test('Ein Beleg wird erfasst, geprueft und als eine Buchung je Position gebucht', async () => {
+test('Ein Beleg wird erfasst, geprueft und als eine Buchung je Kategorie gebucht', async () => {
   const f = fixture();
   try {
     const cleanup = mount(f.container, f.ctx);
@@ -519,7 +519,7 @@ test('Gleiche Produkte erscheinen als eine Zeile mit Zaehler und Summe, der Orig
   } finally { f.close(); }
 });
 
-test('Die Kategorie einer Gruppe gilt fuer alle gleichen Positionen, gebucht wird jede einzeln', async () => {
+test('Die Kategorie einer Gruppe gilt fuer alle gleichen Positionen, gebucht wird je Kategorie', async () => {
   const f = fixture();
   try {
     const cleanup = await mitGruppen(f);
@@ -530,10 +530,10 @@ test('Die Kategorie einer Gruppe gilt fuer alle gleichen Positionen, gebucht wir
     await button(f.container, 'Buchen').fire('click');
     await settle();
     const buchungen = f.state.ledger.transactions;
-    assert.equal(buchungen.length, 4, 'eine Buchung je Position');
-    const milch = buchungen.filter(row => row.product.trim().toLowerCase() === 'milch');
-    assert.equal(milch.length, 3);
-    assert.ok(milch.every(row => row.categoryId === 'drug' && row.amountCents === 129));
+    assert.equal(buchungen.length, 2, 'eine Buchung je Kategorie');
+    const milch = buchungen.find(row => row.categoryId === 'drug');
+    assert.equal(milch.amountCents, 387);
+    assert.equal(milch.product, undefined, 'Gruppenbuchung ohne product');
     assert.equal(buchungen.find(row => row.product === 'Brot').categoryId, 'milk');
     assert.equal(f.state.receipts[0].positions.length, 4);
     cleanup();
@@ -554,7 +554,7 @@ test('Ein falscher Betrag in einer Gruppe ist einzeln aenderbar und fliesst in d
     assert.match(f.container.textContent, /Summe der Positionen: 5,58 €/);
     await button(f.container, 'Buchen').fire('click');
     await settle();
-    assert.deepEqual(f.state.ledger.transactions.map(row => row.amountCents).sort((a, b) => a - b), [100, 129, 129, 200]);
+    assert.deepEqual(f.state.ledger.transactions.map(row => row.amountCents).sort((a, b) => a - b), [558], 'gleiche Kategorie: eine Buchung mit der Summe 1,00+1,29+1,29+2,00');
     cleanup();
   } finally { f.close(); }
 });
@@ -655,6 +655,92 @@ test('B1.1: Beleg- und Positionsfelder der Auswertung werden beim Buchen durchge
     assert.equal(r.positions[1].discountCents, undefined, 'leere Felder werden weggelassen');
     assert.equal(r.positions[2].isDeposit, true);
     assert.equal(r.positions[0].isDeposit, undefined);
+    cleanup();
+  } finally { f.close(); }
+});
+
+// ---- B1.4-B1.7: Haendler, Art des Geschaefts, Vorgabe, Produktstamm ----
+
+const mitKatalog = (f, catalog) => {
+  const data = f.ctx.getData();
+  data.ledger.categories.push({ id: 'drug', name: 'Drogerie', type: 'expense' });
+  data.ledger.categories.push({ id: 'bio', name: 'Bio', type: 'expense' });
+  data.catalog = { storeTypes: [], storeTypeDefaults: [], merchants: [], products: [], ...catalog };
+  return f.ctx.updateData(data);
+};
+const oeffnen = async (f, entry) => {
+  f.ctx.nativeRequest = fakeHost([entry]).request;
+  const cleanup = mount(f.container, f.ctx);
+  await settle();
+  await button(f.container, 'Beleg pruefen').fire('click');
+  await settle();
+  return cleanup;
+};
+const kat = f => field(f.container, 'Kategorie');
+
+test('B1.4: ein bekannter Haendler wird gezeigt, die Art kommt aus dem Haendler', async () => {
+  const f = fixture();
+  try {
+    await mitKatalog(f, { merchants: [{ id: 'm1', name: 'Rewe', storeTypeId: 'drugstore', aliases: [] }] });
+    const cleanup = await oeffnen(f, { ...beleg('a.jpg', 'REWE'), storeType: 'bakery' });
+    assert.match(f.container.textContent, /Händler: Rewe \(bekannt\)/);
+    assert.equal(field(f.container, 'Art des Geschäfts').value, 'drugstore');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('B1.4: unbekannter Haendler, Art aus dem Vorschlag der Auswertung', async () => {
+  const f = fixture();
+  try {
+    await mitKatalog(f, {});
+    const cleanup = await oeffnen(f, { ...beleg('a.jpg', 'Neu'), storeType: 'bakery' });
+    assert.match(f.container.textContent, /neuer Händler/);
+    assert.equal(field(f.container, 'Art des Geschäfts').value, 'bakery');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('B1.5: Vorgabe-Kategorie aus der Art, Artwechsel aendert nur Vorgaben', async () => {
+  const f = fixture();
+  try {
+    await mitKatalog(f, { storeTypeDefaults: [{ storeTypeId: 'drugstore', categoryId: 'drug' }, { storeTypeId: 'bakery', categoryId: 'bio' }] });
+    const entry = { imageRef: 'a.jpg', store: 'Neu', totalCents: 300, storeType: 'drugstore', positions: [
+      { product: 'Seife', amountCents: 100 }, { product: 'Brot', amountCents: 200, categoryHint: 'Milchprodukte' }] };
+    const cleanup = await oeffnen(f, entry);
+    assert.match(f.container.textContent, /Wird als 2 Buchungen gebucht/);
+    await set(f.container, 'Art des Geschäfts', 'bakery', 'change');
+    const werte = descendants(f.container).filter(n => n.tagName === 'select' && n.value !== undefined);
+    assert.ok(werte.length);
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    const cats = Object.fromEntries(f.state.ledger.transactions.map(t => [t.amountCents, t.categoryId]));
+    assert.equal(cats[100], 'bio', 'Vorgabe folgt der neuen Art');
+    assert.equal(cats[200], 'milk', 'Hinweis der Auswertung bleibt');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('B1.6: ein Produktstamm-Treffer setzt Name und Kategorie, Buchen lernt Haendler und Produkte', async () => {
+  const f = fixture();
+  try {
+    await mitKatalog(f, {
+      merchants: [{ id: 'm1', name: 'Rewe', aliases: [] }],
+      products: [{ id: 'p1', name: 'Vollmilch', categoryId: 'drug', aliases: [{ merchantId: 'm1', originalName: 'MILCH 1,5%' }] }],
+    });
+    const cleanup = await oeffnen(f, { imageRef: 'a.jpg', store: 'Rewe', totalCents: 129, storeType: 'supermarket',
+      positions: [{ product: 'Milch', originalName: 'MILCH 1,5%', amountCents: 129, categoryHint: 'Milchprodukte' }] });
+    assert.equal(field(f.container, 'Art des Geschäfts').value, 'supermarket');
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.equal(f.writes >= 1, true);
+    const tx = f.state.ledger.transactions[0];
+    assert.equal(tx.categoryId, 'drug');
+    assert.equal(tx.product, 'Vollmilch');
+    const merchant = f.state.catalog.merchants.find(m => m.name === 'Rewe');
+    assert.equal(merchant.storeTypeId, 'supermarket');
+    assert.equal(f.state.catalog.products.length, 1);
+    assert.equal(f.state.receipts[0].merchantId, merchant.id);
+    assert.equal(f.state.receipts[0].storeTypeId, 'supermarket');
     cleanup();
   } finally { f.close(); }
 });

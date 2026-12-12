@@ -23,9 +23,9 @@ export const TODO_STATUS = Object.freeze({
 /** Die Straenge mit ihren offenen Punkten. Die Etappen B0-B7 folgen
  *  docs/receipts/UMSETZUNGSPLAN-2026-12-12.md (vom Leichten zum Schweren). */
 export const TODO_STRANDS = Object.freeze([
-  { id: 'b0', plan: true, naechste: true, title: 'Etappe 0 · Aufräumen und Fehler', summary: 'Kleine Fehler aus dem Gerätetest und die Übersicht in der App.' },
+  { id: 'b0', plan: true, title: 'Etappe 0 · Aufräumen und Fehler', summary: 'Kleine Fehler aus dem Gerätetest und die Übersicht in der App.' },
   { id: 'b1', plan: true, title: 'Etappe 1 · Mehr Einzelheiten erfassen', summary: 'Uhrzeit, Adresse, Zahlart, MwSt., Grundpreis; Händler und Produkte als Stammdaten; Buchung je Kategorie.' },
-  { id: 'b2', plan: true, title: 'Etappe 2 · Das System lernt', summary: 'Originaltext + Händler, Vertrauensstufen, Korrekturen als Lernstoff, Kontext für Claude.' },
+  { id: 'b2', plan: true, naechste: true, title: 'Etappe 2 · Das System lernt', summary: 'Originaltext + Händler, Vertrauensstufen, Korrekturen als Lernstoff, Kontext für Claude.' },
   { id: 'b3', plan: true, title: 'Etappe 3 · Neue Nacharbeit am Mac', summary: 'Kopf zuerst, Gruppen nach Kategorie, nur Offenes sichtbar, Eingang links, Bonbild, Tastatur.' },
   { id: 'b4', plan: true, title: 'Etappe 4 · Ort', summary: 'Zuhause, Filiale aus der Bon-Adresse, Standort beim Scan, Wiedererkennen im Umkreis.' },
   { id: 'b5', plan: true, title: 'Etappe 5 · Eingabe am iPhone', summary: 'Schnelleingabe mit letzten Händlern, Vorbelegung und Standortvorschlag.' },
@@ -57,10 +57,10 @@ export const TODO_ITEMS = Object.freeze([
   schritt('b1', 'B1.1', 'L', 'Mehr Felder aus dem Bon', 'Umgesetzt: Uhrzeit, Adresse, Zahlart, Belegnummer, MwSt., Rabatt, Pfand, Einheit; in receipts[] gespeichert. Abnahme mit echtem Bon offen.', TODO_STATUS.laeuft),
   schritt('b1', 'B1.2', 'L', 'Grundpreis je Position', 'Umgesetzt: basePrice/formatBasePrice in desktop/core/unit-price.mjs, mit Tests.', TODO_STATUS.fertig),
   schritt('b1', 'B1.3', 'L', 'Kopfzeile zeigt die neuen Felder', 'Umgesetzt: Infozeile mit Uhrzeit, Zahlart, Adresse, Bon-Nr. sowie MwSt., Rabatt, Pfand. Abnahme am Mac offen.', TODO_STATUS.laeuft),
-  schritt('b1', 'B1.4', 'M', 'Händler-Stamm mit Art des Geschäfts', 'merchants[] mit Aliassen; Claude schlägt die Art vor, Bestätigung im Kopf. Vorher Frage F4.'),
-  schritt('b1', 'B1.5', 'L', 'Vorgabe-Kategorie aus der Art', 'Supermarkt belegt alle Positionen mit Lebensmittel vor.'),
-  schritt('b1', 'B1.6', 'M', 'Produktstamm mit Aliassen je Händler', 'Gleicher Kassentext beim selben Händler ergibt dasselbe Produkt.'),
-  schritt('b1', 'B1.7', 'M', 'Buchung je Kategorie', 'Eine Buchung je Kategorie und Beleg, Positionen bleiben im Beleg. Vorher Frage F1.'),
+  schritt('b1', 'B1.4', 'M', 'Händler-Stamm mit Art des Geschäfts', 'Umgesetzt: catalog.merchants mit Aliassen, 23 Standardarten + eigene in den Einstellungen; Claude schlägt die Art vor, Auswahl im Kopf. Abnahme: Lidl beim 2. Bon erkannt.', TODO_STATUS.laeuft),
+  schritt('b1', 'B1.5', 'L', 'Vorgabe-Kategorie aus der Art', 'Umgesetzt: Vorgabe-Kategorie je Art in den Einstellungen; belegt Positionen ohne Treffer vor. Abnahme am Mac offen.', TODO_STATUS.laeuft),
+  schritt('b1', 'B1.6', 'M', 'Produktstamm mit Aliassen je Händler', 'Umgesetzt: catalog.products mit Originaltext je Händler; Treffer setzt Name und Kategorie. Abnahme am Mac offen.', TODO_STATUS.laeuft),
+  schritt('b1', 'B1.7', 'M', 'Buchung je Kategorie', 'Umgesetzt: eine Buchung je Kategorie, Positionen bleiben im Beleg; Lernen aus den Positionen. Abnahme: Lidl-Bon ergibt 2 Buchungen.', TODO_STATUS.laeuft),
   schritt('b2', 'B2.1', 'L', 'Treffer Originaltext + Händler zuerst', 'Der stärkste Hinweis geht allen anderen Vorschlägen vor.'),
   schritt('b2', 'B2.2', 'M', 'Vertrauensstufen', 'sicher, wahrscheinlich, offen; Schwellwerte einstellbar.'),
   schritt('b2', 'B2.3', 'L', 'Korrekturen lernen', 'Jede Korrektur aktualisiert Händler, Produkt und Kategorie und setzt die Stufe zurück.'),

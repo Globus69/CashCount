@@ -2,6 +2,7 @@ import { isCalendarDay, normalizeDesktopData } from '../core/model.mjs';
 import { parseDesktopBackup, parseLegacyBackup } from '../core/persistence.mjs';
 import { accountBalanceAt, previewAccountCalibration, reconcileAdditionalAccounts } from '../core/accounts.mjs';
 import { euroText, parseEuroCents } from '../core/entries.mjs';
+import { addStoreType, allStoreTypes, defaultCategoryFor, removeStoreType, renameStoreType, setStoreTypeDefault, storeTypeName } from '../core/catalog.mjs';
 
 const el = (tag, text, parent) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; parent.append(node); return node; };
 const labelled = (parent, text, control) => { const label = el('label', text, parent); label.append(control); return control; };
@@ -219,6 +220,76 @@ export function mount(container, ctx) {
     }
     finally { busy = false; if (alive) render(); }
   }
+  let newStoreType = '';
+  const renameDrafts = new Map();
+  const expenseLeaves = data => {
+    const parents = new Set(data.ledger.categories.map(row => row.parentId).filter(Boolean));
+    return data.ledger.categories.filter(row => !row.archived && !parents.has(row.id) && (row.type === 'expense' || row.type === 'both'));
+  };
+  async function changeCatalog(work, success) {
+    if (busy) return false;
+    let ok = false;
+    try {
+      const next = work(ctx.getData());
+      await ctx.updateData(next);
+      ok = true;
+      if (success) { message = success; ctx.notify(message, 'success'); }
+    } catch (cause) { message = cause?.message || String(cause); ctx.notify(message, 'error'); }
+    if (alive) render();
+    return ok;
+  }
+  function renderStoreTypes(data) {
+    helpControl(
+      container,
+      'store-types',
+      'Geschäftsarten',
+      'Die Startliste ist fest. Eigene Arten kannst du ergänzen, umbenennen und entfernen, solange kein Händler sie nutzt. Die Vorgabe-Kategorie wird beim Buchen eines Belegs vorgeschlagen, wenn die Art des Ladens bekannt ist.',
+    );
+    const leaves = expenseLeaves(data);
+    const table = el('table', undefined, container);
+    table.setAttribute('aria-label', 'Geschäftsarten');
+    for (const type of allStoreTypes(data)) {
+      const row = el('tr', undefined, table);
+      const nameCell = el('td', undefined, row);
+      if (type.builtin) { el('span', type.name, nameCell); el('small', ' Standard', nameCell); }
+      else {
+        const input = document.createElement('input'); input.type = 'text'; input.maxLength = 60;
+        input.value = renameDrafts.get(type.id) ?? type.name; input.disabled = busy;
+        input.setAttribute('aria-label', `Name der Geschäftsart ${type.name}`);
+        input.addEventListener('input', () => { renameDrafts.set(type.id, input.value); });
+        nameCell.append(input);
+      }
+      const categoryCell = el('td', undefined, row);
+      const select = document.createElement('select'); select.disabled = busy;
+      select.setAttribute('aria-label', `Vorgabe-Kategorie für ${type.name}`);
+      const none = el('option', '– keine –', select); none.value = '';
+      const current = defaultCategoryFor(data, type.id);
+      for (const category of leaves) { const option = el('option', category.name, select); option.value = category.id; }
+      if (current && !leaves.some(category => category.id === current)) { const gone = el('option', 'Unbekannte Kategorie', select); gone.value = current; }
+      select.value = current ?? '';
+      select.addEventListener('change', () => { void changeCatalog(d => setStoreTypeDefault(d, type.id, select.value || null)); });
+      categoryCell.append(select);
+      const actionCell = el('td', undefined, row);
+      if (!type.builtin) {
+        const rename = el('button', 'Umbenennen', actionCell); rename.type = 'button'; rename.disabled = busy;
+        rename.addEventListener('click', () => { void changeCatalog(d => renameStoreType(d, type.id, renameDrafts.get(type.id) ?? type.name), 'Geschäftsart umbenannt.').then(ok => { if (ok) renameDrafts.delete(type.id); }); });
+        const remove = el('button', 'Entfernen', actionCell); remove.type = 'button'; remove.disabled = busy;
+        remove.addEventListener('click', () => { void changeCatalog(d => removeStoreType(d, type.id), 'Geschäftsart entfernt.'); });
+      }
+    }
+    const fresh = document.createElement('input'); fresh.type = 'text'; fresh.maxLength = 60; fresh.value = newStoreType; fresh.disabled = busy;
+    labelled(container, 'Neue Geschäftsart ', fresh);
+    fresh.addEventListener('input', () => { newStoreType = fresh.value; });
+    const add = el('button', 'Geschäftsart anlegen', container); add.type = 'button'; add.disabled = busy;
+    add.addEventListener('click', () => { void changeCatalog(d => addStoreType(d, newStoreType).data, 'Geschäftsart angelegt.').then(ok => { if (ok) { newStoreType = ''; if (alive) render(); } }); });
+    const merchants = data.catalog?.merchants ?? [];
+    if (merchants.length) {
+      const details = el('details', undefined, container);
+      el('summary', `Händler (${merchants.length})`, details);
+      const list = el('ul', undefined, details);
+      for (const merchant of merchants) el('li', `${merchant.name} · ${storeTypeName(data, merchant.storeTypeId) || 'keine Art'}`, list);
+    }
+  }
   function render() {
     if (!alive) return;
     container.replaceChildren();
@@ -329,6 +400,8 @@ export function mount(container, ctx) {
       }
       finally { busy = false; if (alive) render(); }
     });
+
+    renderStoreTypes(data);
 
     helpControl(
       container,

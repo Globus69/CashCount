@@ -9,6 +9,9 @@ import {
   bookReceipt, createReceipt, findReceipt, isReceiptBooked,
   receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
 } from '../core/receipts.mjs';
+import {
+  allStoreTypes, defaultCategoryFor, findMerchant, findProduct, learnProducts, upsertMerchant,
+} from '../core/catalog.mjs';
 import { categoryFlags } from './category-flags.mjs';
 import { categoryPicker } from './category-picker.mjs';
 import { onNativeEvent, takeNativeEvents } from './native-events.mjs';
@@ -53,7 +56,14 @@ export function groupPositions(positions) {
 const vereinheitlichen = positions => {
   const first = new Map();
   for (const position of positions) if (!first.has(groupKey(position))) first.set(groupKey(position), position.categoryIds);
-  return positions.map(position => ({ ...position, categoryIds: [...first.get(groupKey(position))] }));
+  const source = new Map();
+  for (const position of positions) if (!source.has(groupKey(position))) source.set(groupKey(position), position.categorySource);
+  return positions.map(position => {
+    const out = { ...position, categoryIds: [...first.get(groupKey(position))] };
+    const origin = source.get(groupKey(position));
+    if (origin) out.categorySource = origin; else delete out.categorySource;
+    return out;
+  });
 };
 
 // Zusatzfelder (Feldvertrag B1): optional, nur gesetzte Werte werden uebernommen.
@@ -97,6 +107,7 @@ const newPosition = (data, product = '', direction = 'expense') => {
     originalName: '',
     amount: '',
     qty: '',
+    categorySource: suggestion?.categoryId ? 'learned' : 'default',
     categoryIds: suggestion?.categoryId
       ? [suggestion.categoryId, ...(suggestion.categoryIds ?? []).filter(flag => flag !== suggestion.categoryId)]
       : (categories[0] ? [categories[0].id] : []),
@@ -108,7 +119,7 @@ export function mount(container, ctx) {
   let busy = false;
   let error = '';
   let mode = 'form';
-  const leererEntwurf = () => ({ date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', imageRef: '', meta: {}, positions: [] });
+  const leererEntwurf = () => ({ date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', imageRef: '', meta: {}, storeTypeId: '', positions: [] });
   let draft = leererEntwurf();
   let review = null;
   let undoArmed = '';
@@ -141,9 +152,25 @@ export function mount(container, ctx) {
   // Zuletzt geaenderte Gruppe: wird nach dem Neuzeichnen kurz hervorgehoben (statt zu springen).
   let geaendert = null;
   const markChanged = ids => { geaendert = ids[0] ?? null; };
-  const setGroupCategory = (ids, categoryIds) => {
+  const setGroupCategory = (ids, categoryIds, categorySource = 'user') => {
     markChanged(ids);
-    draft = { ...draft, positions: draft.positions.map(row => ids.includes(row.id) ? { ...row, categoryIds: [...categoryIds] } : row) };
+    draft = { ...draft, positions: draft.positions.map(row => ids.includes(row.id) ? { ...row, categoryIds: [...categoryIds], categorySource } : row) };
+  };
+  /// Vorgabe-Kategorie: die der Art des Geschaefts, sonst die erste passende.
+  const vorgabeKategorie = (data, storeTypeId, direction) => {
+    const allowed = leafCategories(data, direction);
+    const fromType = storeTypeId ? defaultCategoryFor(data, storeTypeId) : null;
+    if (fromType && allowed.some(row => row.id === fromType)) return fromType;
+    return allowed[0]?.id ?? '';
+  };
+  /// Die Art wechselt: nur Positionen mit der alten Vorgabe werden neu vorbelegt.
+  const setStoreType = (data, storeTypeId) => {
+    const next = vorgabeKategorie(data, storeTypeId, draft.direction);
+    draft = {
+      ...draft, storeTypeId,
+      positions: draft.positions.map(row => row.categorySource === 'default'
+        ? { ...row, categoryIds: next ? [next] : [] } : row),
+    };
   };
   const setDraft = next => { draft = { ...draft, ...next }; };
   const setPosition = (id, patch) => {
@@ -189,6 +216,7 @@ export function mount(container, ctx) {
           imageRef: '',
           meta: pickFelder(receipt, BELEG_FELDER),
           direction: receipt.direction === 'income' ? 'income' : 'expense',
+          storeTypeId: receipt.storeTypeId ?? findMerchant(data, receipt.store)?.storeTypeId ?? '',
           accountId: receipt.accountId ?? activeAccountId(data),
           positions: vereinheitlichen(receipt.positions.map(position => ({
             id: position.id,
@@ -197,6 +225,7 @@ export function mount(container, ctx) {
             amount: (position.amountCents / 100).toFixed(2).replace('.', ','),
             qty: position.qty !== undefined ? String(position.qty) : '',
             ...positionDetails(position),
+            categorySource: 'user',
             categoryIds: position.categoryId ? [position.categoryId, ...(position.categoryIds ?? [])] : [],
           }))),
         });
@@ -204,6 +233,10 @@ export function mount(container, ctx) {
       } else {
         if (!draft.positions.length) throw new Error('Bitte mindestens eine Position erfassen.');
         review = { receiptId: null };
+        if (!draft.storeTypeId) {
+          const known = findMerchant(data, draft.store);
+          if (known?.storeTypeId) setStoreType(data, known.storeTypeId);
+        }
       }
       mode = 'review';
       render();
@@ -241,7 +274,14 @@ export function mount(container, ctx) {
       const receiptId = review?.receiptId ?? withReceipt.receipts[withReceipt.receipts.length - 1].id;
       const booked = await bookReceipt(withReceipt, receiptId, { accountId });
       const imageRef = draft.imageRef;
-      await ctx.updateData(booked.data);
+      // Haendler und Produktstamm lernen, am Beleg merken: alles in einer Datenkette.
+      const storeTypeId = draft.storeTypeId || undefined;
+      const learnedMerchant = upsertMerchant(booked.data, { name: payload.store, storeTypeId, alias: payload.store });
+      let finalData = learnProducts(learnedMerchant.data, learnedMerchant.merchant.id, positions);
+      // createReceipt/updateReceipt reichen merchantId/storeTypeId nicht durch: hier am Beleg setzen.
+      finalData = { ...finalData, receipts: finalData.receipts.map(row => row.id === receiptId
+        ? { ...row, merchantId: learnedMerchant.merchant.id, ...(storeTypeId ? { storeTypeId } : {}) } : row) };
+      await ctx.updateData(finalData);
       mode = 'form';
       review = null;
       verwerfenArmed = false;
@@ -437,7 +477,7 @@ export function mount(container, ctx) {
     product.addEventListener('change', () => {
       const suggestion = suggestReceiptCategory(ctx.getData(), product.value, draft.direction);
       if (suggestion?.categoryId && !first.categoryIds.length) {
-        setGroupCategory(ids, [suggestion.categoryId, ...(suggestion.categoryIds ?? [])]);
+        setGroupCategory(ids, [suggestion.categoryId, ...(suggestion.categoryIds ?? [])], 'learned');
         render();
       }
     });
@@ -537,6 +577,25 @@ export function mount(container, ctx) {
     panel.append(el('p', 'Buchungsart: ' + DIRECTION_LABELS[draft.direction] + ' — jede Position wird eine '
       + (draft.direction === 'income' ? 'Einnahme' : 'Ausgabe') + '.', 'muted'));
     for (const text of receiptMetaLines(draft.meta)) panel.append(el('p', text, 'muted rcv-meta'));
+    const merchant = findMerchant(data, draft.store);
+    if (draft.store.trim()) {
+      panel.append(el('p', merchant ? 'Händler: ' + merchant.name + ' (bekannt)' : 'neuer Händler', 'muted rcv-merchant'));
+    }
+    const typeGrid = el('div', undefined, 'filter-grid');
+    const typeSelect = el('select');
+    typeSelect.disabled = busy;
+    const none = el('option', 'nicht festgelegt');
+    none.value = '';
+    typeSelect.append(none);
+    for (const type of allStoreTypes(data)) {
+      const option = el('option', type.name);
+      option.value = type.id;
+      typeSelect.append(option);
+    }
+    typeSelect.value = draft.storeTypeId;
+    typeSelect.addEventListener('change', () => { setStoreType(ctx.getData(), typeSelect.value); render(); });
+    field(typeGrid, 'Art des Geschäfts', typeSelect);
+    panel.append(typeGrid);
     const positions = draft.positions;
     const table = el('table');
     table.setAttribute('aria-label', 'Positionen des Belegs');
@@ -593,6 +652,9 @@ export function mount(container, ctx) {
     field(grid, 'Buchungsart', direction);
     panel.append(grid);
 
+    const buchungsGruppen = new Set(positions.map(row => (row.categoryIds[0] ?? '') + '|' + row.categoryIds.slice(1).sort().join(',')));
+    const nBuchungen = buchungsGruppen.size;
+    panel.append(el('p', 'Wird als ' + nBuchungen + (nBuchungen === 1 ? ' Buchung' : ' Buchungen') + ' gebucht (je Kategorie).', 'muted rcv-booking-hint'));
     const actions = el('div', undefined, 'row');
     const bookButton = button(busy ? 'Bucht …' : 'Buchen', () => book(), 'primary');
     bookButton.disabled = busy;
@@ -802,16 +864,26 @@ export function mount(container, ctx) {
     const direction = payload?.direction === 'income' ? 'income' : 'expense';
     const categories = leafCategories(data, direction);
     const byName = new Map(categories.map(row => [row.name.trim().toLowerCase(), row.id]));
+    const storeName = String(payload?.store ?? '').trim();
+    const merchant = findMerchant(data, storeName);
+    const proposed = allStoreTypes(data).some(type => type.id === payload?.storeType) ? payload.storeType : '';
+    const storeTypeId = merchant?.storeTypeId ?? proposed ?? '';
+    const vorgabe = vorgabeKategorie(data, storeTypeId, direction);
     const positions = vereinheitlichen((payload?.positions ?? []).map(row => {
       const hint = typeof row.categoryHint === 'string' ? row.categoryHint.trim().toLowerCase() : '';
-      const learned = suggestReceiptCategory(data, row.product, direction);
-      const categoryId = byName.get(hint) ?? learned?.categoryId ?? categories[0]?.id ?? '';
-      const flags = (learned?.categoryIds ?? []).filter(flag => flag !== categoryId);
+      const originalName = String(row.originalName ?? '').trim();
+      const stamm = merchant && originalName ? findProduct(data, merchant.id, originalName) : null;
+      const learned = suggestReceiptCategory(data, stamm?.name || row.product, direction);
+      const stammId = stamm?.categoryId && categories.some(c => c.id === stamm.categoryId) ? stamm.categoryId : '';
+      const found = stammId || byName.get(hint) || learned?.categoryId || '';
+      const categoryId = found || vorgabe;
+      const flags = found ? (learned?.categoryIds ?? []).filter(flag => flag !== categoryId) : [];
       const amount = centsText(row.amountCents);
       return {
         id: uuid(),
-        product: String(row.product ?? '').trim(),
-        originalName: String(row.originalName ?? '').trim(),
+        product: stamm?.name || String(row.product ?? '').trim(),
+        originalName,
+        categorySource: found ? 'learned' : 'default',
         amount,
         unsicher: amount === '',
         qty: row.quantity === undefined ? '' : String(row.quantity),
@@ -837,6 +909,7 @@ export function mount(container, ctx) {
       accountId: '',
       imageRef: String(payload.imageRef ?? ''),
       meta: pickFelder(payload, BELEG_FELDER),
+      storeTypeId,
       positions,
     });
     mode = 'form';

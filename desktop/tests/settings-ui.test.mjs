@@ -305,7 +305,7 @@ test('help buttons appear on each setting option and toggle inline help cleanly'
     nativeRequest: async () => ({ additionalAccounts: [] }), subscribe: () => () => {} };
   const cleanup = mount(root, ctx); await tick();
   const helpButtons = all(root, 'button').filter(node => node.textContent === '? Hilfe');
-  assert.equal(helpButtons.length, 9);
+  assert.equal(helpButtons.length, 10);
   for (const btn of helpButtons) {
     assert.equal(btn['aria-expanded'], 'false');
     assert.match(btn['aria-label'], /^Hilfe zu /);
