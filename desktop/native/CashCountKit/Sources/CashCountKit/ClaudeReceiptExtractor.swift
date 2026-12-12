@@ -51,6 +51,22 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         }
     }
 
+    /// Die feste Startliste der Geschaeftsarten (ID, deutsche Bedeutung).
+    /// Einzige Quelle fuer Prompt, Schema und Pruefung; gleich mit STORE_TYPES in desktop/core/catalog.mjs.
+    public static let storeTypeList: [(id: String, name: String)] = [
+        ("supermarket", "Supermarkt"), ("discounter", "Discounter"), ("bakery", "Bäckerei"),
+        ("butcher", "Metzgerei"), ("market", "Markt/Wochenmarkt"), ("drugstore", "Drogerie"),
+        ("pharmacy", "Apotheke"), ("restaurant", "Restaurant"), ("cafe", "Café"),
+        ("fastfood", "Imbiss/Fast Food"), ("bar", "Bar/Kneipe"), ("gasstation", "Tankstelle"),
+        ("kiosk", "Kiosk"), ("clothing", "Bekleidung"), ("electronics", "Elektronik"),
+        ("hardware", "Baumarkt"), ("furniture", "Möbel/Einrichtung"), ("books", "Bücher/Schreibwaren"),
+        ("online", "Onlinehandel"), ("transport", "Verkehr/Tickets"), ("health", "Arzt/Gesundheit"),
+        ("services", "Dienstleistung"), ("other", "Sonstiges"),
+    ]
+
+    /// Nur die IDs der Startliste.
+    public static let storeTypes: [String] = storeTypeList.map { $0.id }
+
     /// Die Anweisung an das Modell: lesen, uebersetzen, als JSON antworten.
     public static let prompt = """
     Du liest das Foto eines Kassenbelegs. Ermittle den Laden, das Datum, die Belegsumme und jede Position.
@@ -67,7 +83,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
     - Antworte ausschliesslich mit JSON: kein Text davor oder danach, keine Markdown-Fences.
 
     Die Antwort hat genau diese Form (die Werte sind nur ein Beispiel):
-    {"store":"Markt","date":"2026-01-31","totalCents":1250,"currency":"EUR","direction":"expense",
+    {"store":"Markt","storeType":"market","date":"2026-01-31","totalCents":1250,"currency":"EUR","direction":"expense",
      "time":"14:32","address":"Hauptstr. 1, 12345 Musterstadt","paymentMethod":"card","receiptNumber":"0123/45","vatCents":200,"discountCents":50,"depositCents":25,
      "positions":[{"product":"Produktname","originalName":"Originalname","amountCents":500,"quantity":2,"unit":"piece","vatRatePercent":19,"discountCents":50,"language":"en","confidence":0.8},
                   {"product":"Pfand","originalName":"PFAND","amountCents":25,"isDeposit":true}]}
@@ -85,6 +101,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
     - Je Position, wenn angegeben: "unit" die Einheit zur Menge ("piece", "kg", "g", "l" oder "ml"),
       "vatRatePercent" der MwSt.-Satz in Prozent (zum Beispiel 7 oder 19), "discountCents" der Rabatt
       auf die Position als positiver Centbetrag, "isDeposit": true bei einer Pfandzeile.
+    - "storeType": die Art des Geschaefts, genau eine dieser IDs (deutsche Bedeutung in Klammern): \(storeTypeList.map { "\($0.id) (\($0.name))" }.joined(separator: ", ")). Im Zweifel "other". Keine andere ID erfinden.
     - Fehlt eine Angabe, lasse das Feld weg - schreibe kein null und keine leere Liste. Ausnahme: "originalName" steht immer da.
     """
 
@@ -100,6 +117,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
             "totalCents": ["type": "integer"],
             "currency": ["type": "string"],
             "direction": ["type": "string", "enum": ["expense", "income"]],
+            "storeType": ["type": "string", "enum": storeTypes],
             "time": ["type": "string"],
             "address": ["type": "string"],
             "paymentMethod": ["type": "string", "enum": ["cash", "card", "other"]],
@@ -156,6 +174,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         var totalCents: Int?
         var currency: String?
         var direction: String?
+        var storeType: String?
         var positions: [RawPosition]
         var time: String?
         var address: String?
@@ -451,6 +470,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                                  totalCents: raw.totalCents,
                                  currency: raw.currency ?? "EUR",
                                  direction: direction,
+                                 storeType: raw.storeType.flatMap { ClaudeReceiptExtractor.storeTypes.contains($0) ? $0 : nil },
                                  positions: positions,
                                  time: ClaudeReceiptExtractor.cleanTime(raw.time),
                                  address: ClaudeReceiptExtractor.cleanText(raw.address, max: 200),

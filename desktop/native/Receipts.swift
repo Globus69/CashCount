@@ -277,6 +277,7 @@ final class ReceiptService {
         if let date = extraction.date { out["date"] = date }
         if let total = extraction.totalCents { out["totalCents"] = total }
         if let direction = extraction.direction { out["direction"] = direction }
+        if let storeType = extraction.storeType { out["storeType"] = storeType }
         if let time = extraction.time { out["time"] = time }
         if let address = extraction.address { out["address"] = address }
         if let method = extraction.paymentMethod { out["paymentMethod"] = method }

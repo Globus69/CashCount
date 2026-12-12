@@ -27,6 +27,7 @@ function fixture() {
     annotations: [],
     importRules: [],
     receipts: [],
+    catalog: { storeTypes: [], storeTypeDefaults: [], merchants: [], products: [] },
   };
 }
 

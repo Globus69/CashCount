@@ -62,6 +62,9 @@ enum NativeJSON {
         if let rawReceipts = root["receipts"] {
             try validateReceipts(rawReceipts)
         }
+        if let rawCatalog = root["catalog"] {
+            try validateCatalog(rawCatalog)
+        }
         try validateMatrix(root, full: true)
     }
 
@@ -142,7 +145,7 @@ enum NativeJSON {
         let allowed: Set<String> = ["id", "date", "store", "currency", "totalCents", "source", "direction",
                                     "photoFileName", "fingerprint", "bookedAt", "accountId", "positions",
                                     "time", "address", "paymentMethod", "receiptNumber",
-                                    "vatCents", "discountCents", "depositCents"]
+                                    "vatCents", "discountCents", "depositCents", "merchantId", "storeTypeId"]
         let positionAllowed: Set<String> = ["id", "product", "originalName", "language", "qty",
                                             "unitPriceCents", "amountCents", "categoryId", "categoryIds",
                                             "confidence", "transactionId", "unit", "vatRatePercent", "discountCents", "isDeposit"]
@@ -183,6 +186,8 @@ enum NativeJSON {
             try optional(receipt, "vatCents") { try centsValue($0, positive: false, "vatCents") }
             try optional(receipt, "discountCents") { try centsValue($0, positive: false, "discountCents") }
             try optional(receipt, "depositCents") { try centsValue($0, positive: false, "depositCents") }
+            try optional(receipt, "merchantId") { _ = try trimmed($0, max: Int.max, "merchantId") }
+            try optional(receipt, "storeTypeId") { _ = try trimmed($0, max: Int.max, "storeTypeId") }
             guard let positions = receipt["positions"] as? [Any] else { throw bad("positions") }
             guard !positions.isEmpty, positions.count <= 200 else { throw bad("positions") }
             var seenPositionIds = Set<String>()
@@ -244,6 +249,87 @@ enum NativeJSON {
                     guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), number.boolValue else {
                         throw bad("Position: isDeposit")
                     }
+                }
+            }
+        }
+    }
+
+    /// Katalog (`catalog`): Haendler, eigene Geschaeftsarten, Vorgabe-Kategorien und Produkte,
+    /// gleichwertig zur JS-Regel (`core/model.mjs`, `core/sync.mjs`). Optionaler Bestandteil.
+    /// categoryId/storeTypeId/merchantId sind Provenienz und werden NICHT auf Existenz geprueft.
+    static func validateCatalog(_ rawCatalog: Any) throws {
+        func bad(_ detail: String) -> NativeError { .invalid("Ungueltiger Katalog (catalog): \(detail)") }
+        func trimmed(_ value: Any?, max: Int, _ field: String) throws -> String {
+            guard let text = value as? String, !text.isEmpty,
+                  text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.hasPrefix("\u{FEFF}"), !text.hasSuffix("\u{FEFF}"),
+                  text.utf16.count <= max else { throw bad(field) }
+            return text
+        }
+        func optional(_ row: [String: Any], _ key: String, _ check: (Any) throws -> Void) throws {
+            guard let value = row[key], !(value is NSNull) else { return }
+            try check(value)
+        }
+        func list(_ root: [String: Any], _ key: String) throws -> [[String: Any]] {
+            guard let value = root[key] else { return [] }
+            guard let rows = value as? [Any] else { throw bad("\(key) kein Array") }
+            return try rows.map { raw in
+                guard let row = raw as? [String: Any] else { throw bad("\(key): Eintrag ist kein Objekt") }
+                return row
+            }
+        }
+        func aliasStrings(_ row: [String: Any]) throws {
+            guard let value = row["aliases"] else { return }
+            guard let aliases = value as? [Any], aliases.count <= 50 else { throw bad("aliases") }
+            var seen = Set<String>()
+            for raw in aliases {
+                let alias = try trimmed(raw, max: 120, "alias")
+                guard seen.insert(alias).inserted else { throw bad("doppelter alias") }
+            }
+        }
+        guard let root = rawCatalog as? [String: Any] else { throw bad("kein Objekt") }
+        guard Set(root.keys).isSubset(of: ["storeTypes", "storeTypeDefaults", "merchants", "products"]) else { throw bad("unbekanntes Feld") }
+        var typeIds = Set<String>(), typeNames = Set<String>()
+        for row in try list(root, "storeTypes") {
+            guard Set(row.keys).isSubset(of: ["id", "name"]) else { throw bad("storeTypes: unbekanntes Feld") }
+            guard typeIds.insert(try trimmed(row["id"], max: Int.max, "storeTypes.id")).inserted else { throw bad("storeTypes: doppelte id") }
+            let name = try trimmed(row["name"], max: 60, "storeTypes.name")
+            guard typeNames.insert(name.lowercased()).inserted else { throw bad("storeTypes: doppelter Name") }
+        }
+        var defaultTypes = Set<String>()
+        for row in try list(root, "storeTypeDefaults") {
+            guard Set(row.keys).isSubset(of: ["storeTypeId", "categoryId"]) else { throw bad("storeTypeDefaults: unbekanntes Feld") }
+            guard defaultTypes.insert(try trimmed(row["storeTypeId"], max: Int.max, "storeTypeDefaults.storeTypeId")).inserted else {
+                throw bad("storeTypeDefaults: doppelte storeTypeId")
+            }
+            _ = try trimmed(row["categoryId"], max: Int.max, "storeTypeDefaults.categoryId")
+        }
+        let merchants = try list(root, "merchants")
+        guard merchants.count <= 2000 else { throw bad("zu viele Haendler") }
+        var merchantIds = Set<String>()
+        for row in merchants {
+            guard Set(row.keys).isSubset(of: ["id", "name", "storeTypeId", "aliases"]) else { throw bad("merchants: unbekanntes Feld") }
+            guard merchantIds.insert(try trimmed(row["id"], max: Int.max, "merchants.id")).inserted else { throw bad("merchants: doppelte id") }
+            _ = try trimmed(row["name"], max: 120, "merchants.name")
+            try optional(row, "storeTypeId") { _ = try trimmed($0, max: Int.max, "merchants.storeTypeId") }
+            try aliasStrings(row)
+        }
+        let products = try list(root, "products")
+        guard products.count <= 20000 else { throw bad("zu viele Produkte") }
+        var productIds = Set<String>()
+        for row in products {
+            guard Set(row.keys).isSubset(of: ["id", "name", "categoryId", "aliases"]) else { throw bad("products: unbekanntes Feld") }
+            guard productIds.insert(try trimmed(row["id"], max: Int.max, "products.id")).inserted else { throw bad("products: doppelte id") }
+            _ = try trimmed(row["name"], max: 120, "products.name")
+            try optional(row, "categoryId") { _ = try trimmed($0, max: Int.max, "products.categoryId") }
+            if let value = row["aliases"] {
+                guard let aliases = value as? [Any], aliases.count <= 50 else { throw bad("products.aliases") }
+                for raw in aliases {
+                    guard let alias = raw as? [String: Any], Set(alias.keys).isSubset(of: ["merchantId", "originalName"]) else {
+                        throw bad("products.aliases: ungueltiger Eintrag")
+                    }
+                    _ = try trimmed(alias["merchantId"], max: Int.max, "products.aliases.merchantId")
+                    _ = try trimmed(alias["originalName"], max: 200, "products.aliases.originalName")
                 }
             }
         }
@@ -917,7 +1003,7 @@ final class NativeStore {
               let budgetHash = journal["budgetHash"] as? String, validHash(budgetHash),
               let writesLedger = journal["writesLedger"] as? NSNumber, CFGetTypeID(writesLedger) == CFBooleanGetTypeID(),
               candidateRequired.isSubset(of: Set(candidate.keys)),
-              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations", "importRules", "receipts"]),
+              Set(candidate.keys).subtracting(candidateRequired).isSubset(of: ["annotations", "importRules", "receipts", "catalog"]),
               candidate["budget"] is [String: Any], candidate["plans"] is [String: Any],
               candidate["goals"] is [Any], candidate["envelopes"] is [String: Any], candidate["refunds"] is [Any],
               (candidate["annotations"] == nil || candidate["annotations"] is [Any]) else {
@@ -1090,6 +1176,9 @@ final class NativeStore {
         if let rawReceipts = root["receipts"] {
             // Das Journal enthält kein Ledger: nur die Feldregeln, keine Buchungsreferenz.
             try NativeJSON.validateReceipts(rawReceipts)
+        }
+        if let rawCatalog = root["catalog"] {
+            try NativeJSON.validateCatalog(rawCatalog)
         }
         // Verteilungsmatrix: Ziele/Umschläge aus dem Kandidaten, Kategorie-/Wiederkehrend-Verweise nur im vollen Root.
         try NativeJSON.validateMatrix(root, full: false)

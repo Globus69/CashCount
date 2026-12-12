@@ -71,6 +71,8 @@ public struct ReceiptExtraction: Codable, Equatable {
     /// Die erkannte Buchungsart: "expense" (Eingangsrechnung) oder "income"
     /// (Ausgangsrechnung). Fehlt sie, ist der Beleg eine Ausgabe.
     public var direction: String?
+    /// Vorschlag fuer die Art des Geschaefts: eine ID der Startliste (ClaudeReceiptExtractor.storeTypes).
+    public var storeType: String?
     public var positions: [ExtractedPosition]
     /// Die Uhrzeit vom Bon als "HH:MM".
     public var time: String?
@@ -88,7 +90,7 @@ public struct ReceiptExtraction: Codable, Equatable {
     public var depositCents: Int?
 
     public init(store: String, date: String? = nil, totalCents: Int? = nil, currency: String = "EUR",
-                direction: String? = nil, positions: [ExtractedPosition],
+                direction: String? = nil, storeType: String? = nil, positions: [ExtractedPosition],
                 time: String? = nil, address: String? = nil, paymentMethod: String? = nil,
                 receiptNumber: String? = nil, vatCents: Int? = nil, discountCents: Int? = nil,
                 depositCents: Int? = nil) {
@@ -97,6 +99,7 @@ public struct ReceiptExtraction: Codable, Equatable {
         self.totalCents = totalCents
         self.currency = currency
         self.direction = direction
+        self.storeType = storeType
         self.positions = positions
         self.time = time
         self.address = address

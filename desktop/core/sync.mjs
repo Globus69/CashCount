@@ -39,6 +39,7 @@ const budgetSection = budget => {
 // Die Regeliste wird wie die optionalen Matrix-Listen nur geschrieben, wenn sie
 // Inhalt hat. Ein leerer Bestand bleibt damit byte-identisch und bestehende
 // Checkpoint-Hashes bleiben gueltig.
+const catalogHasContent = c => plain(c) && ['storeTypes', 'storeTypeDefaults', 'merchants', 'products'].some(k => Array.isArray(c[k]) && c[k].length > 0);
 export const budgetPart = root => ({
   budget: budgetSection(root.budget),
   plans: root.plans,
@@ -48,6 +49,7 @@ export const budgetPart = root => ({
   annotations: root.annotations ?? [],
   ...(Array.isArray(root.importRules) && root.importRules.length > 0 ? { importRules: root.importRules } : {}),
   ...(Array.isArray(root.receipts) && root.receipts.length > 0 ? { receipts: root.receipts } : {}),
+  ...(catalogHasContent(root.catalog) ? { catalog: root.catalog } : {}),
 });
 const isEmpty = root => {
   const empty = createEmptyDesktopData();
@@ -106,10 +108,42 @@ function validateBudgetStructure(v) {
       opt(r.createdFrom,x => trimmed(x,64));
     }
   }
+  if (v.catalog !== undefined) {
+    const c = v.catalog;
+    obj(c,['storeTypes','storeTypeDefaults','merchants','products']);
+    const list = k => c[k] === undefined ? [] : arr(c[k]);
+    const storeTypes = list('storeTypes'), defaults = list('storeTypeDefaults'), merchants = list('merchants'), products = list('products');
+    unique(storeTypes,'id'); unique(defaults,'storeTypeId'); unique(merchants,'id'); unique(products,'id');
+    if (merchants.length > 2000 || products.length > 20000) bad();
+    const typeNames = new Set();
+    for (const r of storeTypes) {
+      obj(r,['id','name']); id(r.id); trimmed(r.name,60);
+      const folded = r.name.toLowerCase();
+      if (typeNames.has(folded)) bad();
+      typeNames.add(folded);
+    }
+    for (const r of defaults) { obj(r,['storeTypeId','categoryId']); id(r.storeTypeId); id(r.categoryId); }
+    const aliasStrings = (rows, max) => {
+      if (rows === undefined) return;
+      arr(rows);
+      if (rows.length > 50) bad();
+      for (const a of rows) trimmed(a,max);
+      if (new Set(rows).size !== rows.length) bad();
+    };
+    for (const r of merchants) { obj(r,['id','name','storeTypeId','aliases']); id(r.id); trimmed(r.name,120); opt(r.storeTypeId,id); aliasStrings(r.aliases,120); }
+    for (const r of products) {
+      obj(r,['id','name','categoryId','aliases']); id(r.id); trimmed(r.name,120); opt(r.categoryId,id);
+      if (r.aliases !== undefined) {
+        arr(r.aliases);
+        if (r.aliases.length > 50) bad();
+        for (const a of r.aliases) { obj(a,['merchantId','originalName']); id(a.merchantId); trimmed(a.originalName,200); }
+      }
+    }
+  }
   if (v.receipts !== undefined) {
     arr(v.receipts); unique(v.receipts,'id');
     for (const r of v.receipts) {
-      obj(r,['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','time','address','paymentMethod','receiptNumber','vatCents','discountCents','depositCents','positions']);
+      obj(r,['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','time','address','paymentMethod','receiptNumber','vatCents','discountCents','depositCents','merchantId','storeTypeId','positions']);
       id(r.id); day(r.date); trimmed(r.store,120); cents(r.totalCents);
       if (!['camera','file','manual'].includes(r.source)) bad();
       opt(r.direction,x => { if (!['expense','income'].includes(x)) bad(); });
@@ -117,6 +151,7 @@ function validateBudgetStructure(v) {
       opt(r.address,x => trimmed(x,200)); opt(r.receiptNumber,x => trimmed(x,60));
       opt(r.paymentMethod,x => { if (!['cash','card','other'].includes(x)) bad(); });
       opt(r.vatCents,x => cents(x)); opt(r.discountCents,x => cents(x)); opt(r.depositCents,x => cents(x));
+      opt(r.merchantId,id); opt(r.storeTypeId,id);
       arr(r.positions);
       for (const p of r.positions) {
         obj(p,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit']);
@@ -247,6 +282,7 @@ async function remoteState(transport) {
     parsed.root.importRules = budget.importRules ?? [];
     // Belege liegen in der Budgetdatei; ohne diese Zeile leerte ein Pull sie.
     parsed.root.receipts = budget.receipts ?? [];
+    parsed.root.catalog = budget.catalog ?? createEmptyDesktopData().catalog;
   }
   // The ledger is validated on its own in parseLedger. During a partial write,
   // every old budget section can still refer to removed ledger IDs.

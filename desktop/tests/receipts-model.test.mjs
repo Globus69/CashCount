@@ -131,3 +131,47 @@ test('Die Desktop-Budgetdatei traegt die neuen Belegfelder', () => {
   assert.equal(part.receipts[0].receiptNumber, 'B-1');
   assert.equal(part.receipts[0].positions[0].discountCents, 5);
 });
+
+const catalog = () => ({
+  storeTypes: [{ id: 'type-1', name: 'Hofladen' }],
+  storeTypeDefaults: [{ storeTypeId: 'bakery', categoryId: 'food' }],
+  merchants: [{ id: 'm1', name: 'Lidl', storeTypeId: 'discounter', aliases: ['lidl gmbh'] }],
+  products: [{ id: 'pr1', name: 'Milch', categoryId: 'food', aliases: [{ merchantId: 'm1', originalName: 'H-MILCH 1,5%' }] }],
+});
+
+test('catalog: fehlt er, ist er leer; ein gueltiger bleibt unveraendert', () => {
+  const root = withLedger();
+  delete root.catalog;
+  assert.deepEqual(normalizeDesktopData(root).catalog, { storeTypes: [], storeTypeDefaults: [], merchants: [], products: [] });
+  root.catalog = catalog();
+  assert.deepEqual(normalizeDesktopData(root).catalog, catalog());
+});
+
+test('catalog: ungueltige Formen und Grenzen werden abgewiesen', () => {
+  const bad = [
+    c => { c.erfunden = []; },
+    c => { c.storeTypes = [{ id: 'a', name: 'X' }, { id: 'b', name: 'x' }]; },
+    c => { c.storeTypes = [{ id: 'a', name: 'x'.repeat(61) }]; },
+    c => { c.storeTypeDefaults = [{ storeTypeId: 'bakery', categoryId: 'a' }, { storeTypeId: 'bakery', categoryId: 'b' }]; },
+    c => { c.merchants = [{ id: 'm1', name: '' }]; },
+    c => { c.merchants = [{ id: 'm1', name: 'Lidl', aliases: ['a', 'a'] }]; },
+    c => { c.merchants = [{ id: 'm1', name: 'Lidl', aliases: Array.from({ length: 51 }, (_, i) => `a${i}`) }]; },
+    c => { c.merchants = Array.from({ length: 2001 }, (_, i) => ({ id: `m${i}`, name: `H${i}`, aliases: [] })); },
+    c => { c.products = [{ id: 'p', name: 'A', aliases: [{ merchantId: 'm1', originalName: 'x'.repeat(201) }] }]; },
+    c => { c.products = [{ id: 'p', name: 'A' }, { id: 'p', name: 'B' }]; },
+  ];
+  for (const [index, mutate] of bad.entries()) {
+    const root = withLedger();
+    root.catalog = catalog();
+    mutate(root.catalog);
+    assert.throws(() => normalizeDesktopData(root), /./, `Fall ${index}`);
+  }
+});
+
+test('Belege tragen merchantId und storeTypeId ohne Existenzpruefung', () => {
+  const root = withLedger();
+  root.receipts = [receipt({ merchantId: 'unbekannt', storeTypeId: 'supermarket' })];
+  assert.equal(normalizeDesktopData(root).receipts[0].storeTypeId, 'supermarket');
+  root.receipts = [receipt({ merchantId: ' ' })];
+  assert.throws(() => normalizeDesktopData(root), /./);
+});

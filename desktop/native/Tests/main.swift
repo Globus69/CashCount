@@ -684,6 +684,70 @@ rejects("Beleg mit ungueltiger Buchungsart abgewiesen", message: receiptStructur
     try store.save(receiptRoot([receipt]))
 }
 
+// Katalog (catalog): Form und Grenzen wie core/model.mjs; keine Existenzpruefung der Verweise.
+func catalogRoot(_ catalog: Any) -> [String: Any] {
+    var root = empty
+    root["catalog"] = catalog
+    return root
+}
+let validCatalog: [String: Any] = [
+    "storeTypes": [["id": "type-1", "name": "Hofladen"]],
+    "storeTypeDefaults": [["storeTypeId": "bakery", "categoryId": "food"]],
+    "merchants": [["id": "m1", "name": "Lidl", "storeTypeId": "discounter", "aliases": ["lidl gmbh"]]],
+    "products": [["id": "pr1", "name": "Milch", "categoryId": "food",
+                  "aliases": [["merchantId": "m1", "originalName": "H-MILCH 1,5%"]]]],
+]
+try store.save(catalogRoot(validCatalog))
+check(((try store.load()?["catalog"]) as? [String: Any])?["merchants"] is [Any], "Root mit catalog verlustfrei gespeichert und geladen")
+let catalogStructural = "Ungueltiger Katalog"
+rejects("catalog als Array abgewiesen", message: catalogStructural) { try store.save(catalogRoot([Any]())) }
+rejects("catalog mit unbekanntem Feld abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["erfunden"] = []
+    try store.save(catalogRoot(catalog))
+}
+rejects("Geschaeftsart mit doppeltem Namen abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["storeTypes"] = [["id": "a", "name": "Hofladen"], ["id": "b", "name": "hofladen"]]
+    try store.save(catalogRoot(catalog))
+}
+rejects("Haendler mit leerem Namen abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["merchants"] = [["id": "m1", "name": "", "aliases": [String]()]]
+    try store.save(catalogRoot(catalog))
+}
+rejects("Haendler mit doppeltem Alias abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["merchants"] = [["id": "m1", "name": "Lidl", "aliases": ["lidl", "lidl"]]]
+    try store.save(catalogRoot(catalog))
+}
+rejects("Haendler mit mehr als 50 Aliasen abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["merchants"] = [["id": "m1", "name": "Lidl", "aliases": (0..<51).map { "a\($0)" }]]
+    try store.save(catalogRoot(catalog))
+}
+rejects("Produkt mit zu langem Originalnamen abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["products"] = [["id": "pr1", "name": "Milch",
+                            "aliases": [["merchantId": "m1", "originalName": String(repeating: "x", count: 201)]]]]
+    try store.save(catalogRoot(catalog))
+}
+rejects("Produkt mit doppelter id abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["products"] = [["id": "pr1", "name": "A"], ["id": "pr1", "name": "B"]]
+    try store.save(catalogRoot(catalog))
+}
+rejects("Vorgabe-Kategorie mit doppelter Art abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["storeTypeDefaults"] = [["storeTypeId": "bakery", "categoryId": "a"], ["storeTypeId": "bakery", "categoryId": "b"]]
+    try store.save(catalogRoot(catalog))
+}
+var catalogReceipt = validReceipt
+catalogReceipt["merchantId"] = "m1"
+catalogReceipt["storeTypeId"] = "supermarket"
+try store.save(receiptRoot([catalogReceipt]))
+check((try store.load()?["receipts"] as? [[String: Any]])?[0]["storeTypeId"] as? String == "supermarket", "Beleg mit merchantId und storeTypeId erhalten")
+
 // Belegdetails (B1): neue optionale Felder, Werte nach Feldvertrag.
 var detailReceipt = validReceipt
 detailReceipt["time"] = "14:32"

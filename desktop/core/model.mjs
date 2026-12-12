@@ -311,13 +311,14 @@ export function createEmptyDesktopData() {
     envelopes: { settings: null, buckets: [], allocations: [] }, refunds: [],
     annotations: [],
     importRules: [],
-    receipts: []
+    receipts: [],
+    catalog: { storeTypes: [], storeTypeDefaults: [], merchants: [], products: [] }
   };
 }
 
 export function normalizeDesktopData(input) {
   const raw = object(input, 'root');
-  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations','importRules','receipts'], 'root');
+  fields(raw, ['budgetDesktopVersion','ledger','budget','plans','goals','envelopes','refunds','annotations','importRules','receipts','catalog'], 'root');
   if (raw.budgetDesktopVersion !== BUDGET_DESKTOP_VERSION) fail('VERSION', 'budgetDesktopVersion');
   const d = createEmptyDesktopData();
   d.ledger = validateLedger(raw.ledger);
@@ -340,6 +341,7 @@ export function normalizeDesktopData(input) {
   d.annotations = raw.annotations === undefined ? [] : clone(array(raw.annotations,'annotations'),'annotations');
   d.importRules = raw.importRules === undefined ? [] : clone(array(raw.importRules,'importRules'),'importRules');
   d.receipts = raw.receipts === undefined ? [] : clone(array(raw.receipts,'receipts'),'receipts');
+  if (raw.catalog !== undefined) d.catalog = clone(object(raw.catalog,'catalog'),'catalog');
   const rows = (items,p,key,allowed,fn) => {
     array(items,p);
     items.forEach((row,i) => { object(row,`${p}[${i}]`); });
@@ -577,7 +579,7 @@ export function normalizeDesktopData(input) {
   // Kategorie und Buchung einer Position sind Provenienz und werden bewusst
   // NICHT auf Existenz geprueft: eine geloeschte Kategorie oder Buchung macht
   // den Beleg wirkungslos, aber nicht ungueltig (Muster importRules).
-  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','time','address','paymentMethod','receiptNumber','vatCents','discountCents','depositCents','positions'],(r,p) => {
+  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','time','address','paymentMethod','receiptNumber','vatCents','discountCents','depositCents','merchantId','storeTypeId','positions'],(r,p) => {
     id(r.id,`${p}.id`);
     day(r.date,`${p}.date`);
     trimmedText(120)(r.store,`${p}.store`);
@@ -600,6 +602,8 @@ export function normalizeDesktopData(input) {
     optional(r,'vatCents',nonnegative,p);
     optional(r,'discountCents',nonnegative,p);
     optional(r,'depositCents',nonnegative,p);
+    optional(r,'merchantId',id,p);
+    optional(r,'storeTypeId',id,p);
     array(r.positions,`${p}.positions`);
     if (r.positions.length === 0) fail('ARRAY',`${p}.positions`,'at least one position required');
     if (r.positions.length > 200) fail('ARRAY',`${p}.positions`,'at most 200 positions allowed');
@@ -637,6 +641,54 @@ export function normalizeDesktopData(input) {
       optional(position,'isDeposit',(v,z)=>{ if (v !== true) fail('BOOLEAN',z); },q);
     });
   });
+  // Katalog: Haendler, eigene Geschaeftsarten, Vorgabe-Kategorien und Produkte.
+  // categoryId/storeTypeId/merchantId sind Provenienz und werden bewusst NICHT
+  // auf Existenz geprueft (Muster receipts), nur auf die Form.
+  {
+    const c = d.catalog;
+    fields(c,['storeTypes','storeTypeDefaults','merchants','products'],'catalog');
+    for (const k of ['storeTypes','storeTypeDefaults','merchants','products']) if (!own(c,k)) c[k] = [];
+    const seenText = (set,v,q) => { if (set.has(v)) fail('DUPLICATE',q); set.add(v); };
+    const names = new Set();
+    rows(c.storeTypes,'catalog.storeTypes','id',['id','name'],(r,p) => {
+      id(r.id,`${p}.id`);
+      trimmedText(60)(r.name,`${p}.name`);
+      seenText(names,r.name.toLowerCase(),`${p}.name`);
+    });
+    rows(c.storeTypeDefaults,'catalog.storeTypeDefaults','storeTypeId',['storeTypeId','categoryId'],(r,p) => {
+      id(r.storeTypeId,`${p}.storeTypeId`);
+      id(r.categoryId,`${p}.categoryId`);
+    });
+    if (c.merchants.length > 2000) fail('ARRAY','catalog.merchants','at most 2000 merchants allowed');
+    if (c.products.length > 20000) fail('ARRAY','catalog.products','at most 20000 products allowed');
+    const aliasList = (v,q) => {
+      array(v,q);
+      if (v.length > 50) fail('ARRAY',q,'at most 50 aliases allowed');
+      const seen = new Set();
+      v.forEach((a,index) => { trimmedText(120)(a,`${q}[${index}]`); seenText(seen,a,`${q}[${index}]`); });
+    };
+    rows(c.merchants,'catalog.merchants','id',['id','name','storeTypeId','aliases'],(r,p) => {
+      id(r.id,`${p}.id`);
+      trimmedText(120)(r.name,`${p}.name`);
+      optional(r,'storeTypeId',id,p);
+      if (!own(r,'aliases')) r.aliases = [];
+      aliasList(r.aliases,`${p}.aliases`);
+    });
+    rows(c.products,'catalog.products','id',['id','name','categoryId','aliases'],(r,p) => {
+      id(r.id,`${p}.id`);
+      trimmedText(120)(r.name,`${p}.name`);
+      optional(r,'categoryId',id,p);
+      if (!own(r,'aliases')) r.aliases = [];
+      array(r.aliases,`${p}.aliases`);
+      if (r.aliases.length > 50) fail('ARRAY',`${p}.aliases`,'at most 50 aliases allowed');
+      r.aliases.forEach((a,index) => {
+        const q = `${p}.aliases[${index}]`;
+        object(a,q); fields(a,['merchantId','originalName'],q);
+        id(a.merchantId,`${q}.merchantId`);
+        trimmedText(200)(a.originalName,`${q}.originalName`);
+      });
+    });
+  }
   rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {
     ref(id(a.transactionId,`${p}.transactionId`),tx,`${p}.transactionId`);
     optional(a,'costType',(v,q) => enumValue(v,['fixed','variable','one_off'],q),p,true);

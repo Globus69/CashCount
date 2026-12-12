@@ -642,3 +642,54 @@ test('receipts with direction and all optional detail fields survive push, inspe
     assert.equal(inspected.error.code, 'SYNC_FORMAT');
   }
 });
+
+test('an empty catalog is neither written nor hashed, a filled one survives push and pull byte for byte', async () => {
+  const root = withBudget();
+  const empty = structuredClone(root);
+  empty.catalog = { storeTypes: [], storeTypeDefaults: [], merchants: [], products: [] };
+  assert.equal('catalog' in budgetPart(empty), false);
+  assert.equal(await fingerprint(budgetPart(empty)), await fingerprint(budgetPart(root)));
+
+  const t = fake(), c = createSyncClient(t), local = withBudget();
+  local.catalog = {
+    storeTypes: [{ id: 'type-1', name: 'Hofladen' }],
+    storeTypeDefaults: [{ storeTypeId: 'bakery', categoryId: IDS.food }],
+    merchants: [{ id: 'm1', name: 'Beispielmarkt', storeTypeId: 'discounter', aliases: ['beispielmarkt gmbh'] }],
+    products: [{ id: 'pr1', name: 'Milch', categoryId: IDS.food, aliases: [{ merchantId: 'm1', originalName: 'H-MILCH 1,5%' }] }],
+  };
+  const before = JSON.stringify(normalizeDesktopData(local));
+  assert.notEqual(await fingerprint(budgetPart(local)), await fingerprint(budgetPart(root)));
+  const point = (await c.inspect(local)).checkpoint;
+  const pushed = await c.push(local, point, { confirmed: true });
+  assert.equal(pushed.status, 'synced');
+  assert.deepEqual(JSON.parse(t.files.get(BUDGET_FILE).content).catalog, local.catalog);
+  const fresh = createSyncClient(t);
+  assert.equal((await fresh.inspect(local, pushed.checkpoint)).status, 'ready');
+  const pulled = await fresh.pull(local, pushed.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.equal(JSON.stringify(pulled.data), before);
+});
+
+test('invalid catalog in the remote budget is rejected as SYNC_FORMAT', async () => {
+  const t = fake(), c = createSyncClient(t), base = withBudget();
+  let point = (await c.inspect(base)).checkpoint;
+  point = (await c.push(base, point, { confirmed: true })).checkpoint;
+  const original = JSON.parse(t.files.get(BUDGET_FILE).content);
+  const cases = [
+    budget => { budget.catalog = null; },
+    budget => { budget.catalog = []; },
+    budget => { budget.catalog = { erfunden: [] }; },
+    budget => { budget.catalog = { merchants: [{ id: 'm1', name: '' }] }; },
+    budget => { budget.catalog = { merchants: [{ id: 'm1', name: 'A' }, { id: 'm1', name: 'B' }] }; },
+    budget => { budget.catalog = { storeTypes: [{ id: 'a', name: 'X' }, { id: 'b', name: 'x' }] }; },
+    budget => { budget.catalog = { products: [{ id: 'p', name: 'A', aliases: [{ merchantId: 'm', originalName: 'x'.repeat(201) }] }] }; },
+  ];
+  for (const [index, mutate] of cases.entries()) {
+    const invalid = structuredClone(original);
+    mutate(invalid);
+    t.files.set(BUDGET_FILE, { sha: sha(980 + index), content: JSON.stringify(invalid) });
+    const inspected = await c.inspect(base, point);
+    assert.equal(inspected.status, 'invalid', `case ${index} should be invalid`);
+    assert.equal(inspected.error.code, 'SYNC_FORMAT', `case ${index}`);
+  }
+});

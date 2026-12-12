@@ -326,6 +326,37 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         XCTAssertEqual(result.receiptNumber?.count, 60)
     }
 
+    func testLiestDieGeschaeftsart() async throws {
+        let result = try await extractRaw(#"{"store":"Edeka","storeType":"supermarket","direction":"expense","positions":[{"product":"Milch","amountCents":129}]}"#)
+        XCTAssertEqual(result.storeType, "supermarket")
+    }
+
+    func testUnbekannteGeschaeftsartWirdVerworfen() async throws {
+        let result = try await extractRaw(#"{"store":"Edeka","storeType":"spaetkauf","direction":"expense","positions":[{"product":"Milch","amountCents":129}]}"#)
+        XCTAssertNil(result.storeType)
+    }
+
+    func testFehlendeGeschaeftsartBleibtNil() async throws {
+        let result = try await extractRaw(#"{"store":"Edeka","direction":"expense","positions":[{"product":"Milch","amountCents":129}]}"#)
+        XCTAssertNil(result.storeType)
+    }
+
+    func testSchemaEnumEntsprichtDerVertragsliste() throws {
+        let expected = ["supermarket", "discounter", "bakery", "butcher", "market", "drugstore", "pharmacy",
+                        "restaurant", "cafe", "fastfood", "bar", "gasstation", "kiosk", "clothing", "electronics",
+                        "hardware", "furniture", "books", "online", "transport", "health", "services", "other"]
+        XCTAssertEqual(expected.count, 23)
+        XCTAssertEqual(ClaudeReceiptExtractor.storeTypes, expected)
+        let properties = ClaudeReceiptExtractor.schema["properties"] as? [String: Any] ?? [:]
+        let storeType = properties["storeType"] as? [String: Any] ?? [:]
+        XCTAssertEqual(storeType["enum"] as? [String], expected)
+        let required = ClaudeReceiptExtractor.schema["required"] as? [String] ?? []
+        XCTAssertFalse(required.contains("storeType"))
+        XCTAssertEqual(required, ["store", "positions", "direction"])
+        XCTAssertTrue(ClaudeReceiptExtractor.prompt.contains("storeType"))
+        XCTAssertTrue(ClaudeReceiptExtractor.prompt.contains("gasstation (Tankstelle)"))
+    }
+
     func testDasSchemaEnthaeltDieBelegdetails() throws {
         let schema = ClaudeReceiptExtractor.schema
         let properties = schema["properties"] as? [String: Any] ?? [:]
