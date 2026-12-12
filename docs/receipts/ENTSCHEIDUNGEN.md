@@ -51,6 +51,10 @@ iOS-Hülle sie später unverändert.
 CashCountKit) kommt, werden dort nur die VisionKit-Dokumentenkamera und das Teilen-Menü ergänzt;
 der Extractor, die Keychain und die Warteschlange bleiben dieselben.
 
+**Überholt (12.12.2026):** E9 zieht die Hülle für den nächsten Strang (R8) nach vorn — die
+inhaltliche Zusage bleibt: dort kommen die VisionKit-Kamera und der Übertragungsweg dazu, der
+Extractor bleibt derselbe.
+
 ## E6 — Strukturierte Ausgabe mit Rückfall
 
 **Entschieden:** Die Claude-API wird mit strukturierter Ausgabe (`output_config.format` mit
@@ -93,9 +97,59 @@ das ist dieselbe Flussart wie im Ledger und braucht keine Sonderregel.
 Einnahme-Kategorie), die Kategorien der Positionen passen sich der Art an, und die Auswertung
 weist Ausgaben und Einnahmen getrennt aus.
 
+## E9 — Belegerfassung auf dem iPhone: native iOS-Hülle, VisionKit-Scan, CloudKit-Übertragung
+
+**Entschieden (12.12.2026):** Der Beleg wird **auf dem iPhone** aufgenommen und **ohne Umweg
+über Dateien, Fotos oder Zwischenablage** in der Mac-App sichtbar. Dazu braucht es eine **native
+iOS-Hülle** (AP 3: WKWebView + `CashCountKit`) — der Scan wird in der App ausgelöst, nicht am
+Mac.
+
+**Scan (VisionKit).** `VNDocumentCameraViewController` (iOS 13+) erkennt die Dokumentkanten
+automatisch, korrigiert die Perspektive und beurteilt die Aufnahmequalität; bei Mängeln wird
+eine neue Aufnahme verlangt, bevor gespeichert werden kann. Bewusst **nicht** die Browser-Kamera
+(`capture="environment"`): die öffnet die normale Kamera ohne Dokumenterkennung, ohne
+Perspektivkorrektur und ohne Qualitätsbewertung.
+
+**Übertragung (W5).** Die iOS-Hülle schickt den Beleg an den Mac
+(`docs/receipts/UEBERTRAGUNG.md`). Die Machbarkeitsprüfung
+(`docs/receipts/MACHBARKEIT-W5.md`) zerlegt den Weg in zwei Stufen:
+
+1. **Lokal über Multipeer Connectivity** — ohne Cloud, ohne iCloud-Entitlements, ohne
+   bezahltes Konto; die iOS-Hülle muss dafür nur installiert sein. Nötig sind
+   `NSLocalNetworkUsageDescription` und `NSBonjourServices` (`_<typ>._tcp`) in den Info.plists
+   beider Apps (Apple TN3179: Multipeer nutzt intern Bonjour); beide Apps müssen im Vordergrund
+   laufen, sonst endet die Sitzung.
+2. **Über CloudKit** — private iCloud-Datenbank des eigenen Apple-IDs. Datensatz
+   `PendingReceipt` (uuid, JPEG-BLOB, `capturedAt`); die Mac-App abonniert Änderungen
+   (`CKQuerySubscription`), zeigt neue Belege im Eingang, lädt sie, wertet sie aus und bucht
+   sie. Nach erfolgreichem Buchen wird der Datensatz gelöscht.
+
+**Voraussetzung für Stufe 2:** ein **bezahltes** Apple-Entwicklerkonto. CloudKit ist auf iOS
+und auf macOS an eine bezahlte Mitgliedschaft geknüpft — in Apples Capability-Tabellen ist die
+Spalte „kostenloses Apple Developer“ bei „iCloud: CloudKit“ und „Push notifications“ leer. Auf
+der Mac-Seite genügt die **Developer-ID-Signatur** (kein Mac App Store), zusätzlich mit
+eingebettetem Provisioning-Profil, iCloud-Entitlements und Notarisierung — das ist derselbe
+Strang wie Teil E der Konto-Vorbereitung. **Stufe 1 braucht davon nichts** und erfüllt die
+Zielsetzung bereits vollständig.
+
+**E3 angepasst:** Auf dem Cloud-Weg verlässt der Bildinhalt das Gerät. Er landet in der privaten
+iCloud-Datenbank des eigenen Apple-IDs (Apples eigene, verschlüsselte Infrastruktur, kein
+Dritter), ausschließlich bis zum Buchen; danach wird der Datensatz gelöscht. **Ledger,
+Geräte-Sync (GitHub) und Export bleiben unverändert** — dort reist der Bildinhalt weiterhin nie.
+Das ist eine befristete, ausdrückliche Ausnahme von E3 für genau diesen Weg.
+
+**Folge:** W5 wird als Paket **R8** in die Iteration eingetragen (`ITERATION.md`). W1/W2
+(Continuity Camera) bleiben der direkte Mac-Weg für den Fall, dass das iPhone neben dem Mac
+liegt und die native Hülle noch nicht installiert ist.
+
 ## Offen
 
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den
   Fingerabdruck: derselbe Einkauf darf nicht doppelt gebucht werden).
 - Die Modell-Auswahl im Settings-Bereich (die Oberfläche hat bisher nur den Key).
 - Der Probelauf mit 3–5 echten Belegen (Nutzernahme: Continuity Camera).
+- W6 (PWA-Kamera + GitHub-Upload) ist als Alternative zum Cloud-Weg dokumentiert
+  (`docs/receipts/UEBERTRAGUNG.md`), aber **nicht entschieden** — der Weg bricht E3 und
+  braucht eine eigene Entscheidung (E10).
+- Der iCloud-Container-Name und die Freigabe der beiden Bundle-IDs im Container
+  (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.
