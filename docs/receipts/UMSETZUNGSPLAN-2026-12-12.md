@@ -86,10 +86,10 @@ Stufen: **L** leicht (≤ ½ Tag) · **M** mittel (≈ 1 Tag) · **S** schwer (m
 | B7.5 | S | **Karte** der Ausgaben | Karte mit Filter |
 
 ## Offene Entscheidungen
-- **F1** Bestehende Buchungen je Position umwandeln oder lassen? (vor B1.7)
+- **F1** ~~Bestehende Buchungen umwandeln?~~ Entschieden: nein, nur ein Testbeleg (12.12.)
 - **F2** Automatisches Buchen sicherer Stammbelege später einschalten? (Idee, nach Etappe 3)
 - **F3** Barcode am Regal in Etappe 6 oder später? (vor B6.3)
-- **F4** Geschäftsarten: feste Liste oder frei erweiterbar? (vor B1.4)
+- **F4** ~~Geschäftsarten fest oder frei?~~ Entschieden: feste Startliste, erweiterbar (12.12.)
 - **F5** Reichen zwei Kategorie-Ebenen? (vor B7.1)
 
 ## Ideen (noch nicht eingeplant)
