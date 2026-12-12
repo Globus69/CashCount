@@ -37,7 +37,18 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     private let role: Role
     private let peerName: String
+    /// Das Kennwort der Kopplung. Leer, wenn die Gegenstelle ohne Code gefunden
+    /// wird — dann zaehlt nur der Schluesselaustausch.
+    private let secret: String
     private let queue = DispatchQueue(label: "de.sws.cashcount.transfer")
+
+    /// Das Ziel aus dem Code: Adresse, Port und Kennwort. Wenn es gesetzt ist,
+    /// wird der Mac direkt verbunden — ohne Suche im Netz.
+    private var target: ReceiptTransferPairing.Target?
+    /// Der Port, auf dem der Mac hört. Nach dem Start bekannt.
+    public private(set) var port: UInt16?
+    /// Der gewünschte Port — fest, damit der Code gültig bleibt.
+    private let gewuenschterPort: UInt16?
 
     /// Der Mac: der Listener, über den die Belege ankommen.
     private var listener: NWListener?
@@ -73,10 +84,30 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         }
     }
 
-    public init(role: Role, peerName: String) {
+    public init(role: Role, peerName: String, secret: String = "", port: UInt16? = nil) {
         self.role = role
         self.peerName = peerName
+        self.secret = secret
+        self.gewuenschterPort = port
         super.init()
+    }
+
+    /// Merkt das Ziel aus dem Code. Die Verbindung startet mit start() — der
+    /// Mac wird dann nicht gesucht, sondern direkt verbunden.
+    public func setTarget(_ target: ReceiptTransferPairing.Target) {
+        self.target = target
+    }
+
+    /// Verbindet direkt mit dem Ziel aus dem Code. Der Mac wird nicht gesucht —
+    /// die Adresse steht im Code.
+    public func connect(to target: ReceiptTransferPairing.Target) {
+        self.target = target
+        browser?.cancel()
+        browser = nil
+        connection?.cancel()
+        connection = nil
+        verbinden(mit: .hostPort(host: NWEndpoint.Host(target.host),
+                                  port: NWEndpoint.Port(rawValue: target.port)!))
     }
 
     public func start() {
@@ -84,7 +115,16 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         case .receiver:
             hoeren()
         case .sender:
-            suchen()
+            // Das eigene Schlüsselpaar braucht es für beide Wege — es ist die
+            // Grundlage des Schlüsselaustauschs.
+            eigenesSchluesselpaar = ReceiptTransferCipher.KeyPair()
+            if let target {
+                state = .searching
+                verbinden(mit: .hostPort(host: NWEndpoint.Host(target.host),
+                                        port: NWEndpoint.Port(rawValue: target.port)!))
+            } else {
+                suchen()
+            }
         }
     }
 
@@ -126,7 +166,17 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     private func hoeren() {
         do {
-            let listener = try NWListener(using: Self.parameter())
+            // Ein fester Port macht den Code bestaendig: der Mac kann ihn
+            // nennen, ohne dass sich etwas aendert. Ist der Port besetzt, wird
+            // ein freier genommen — dann nennt der Mac den neuen.
+            let listener: NWListener
+            if let gewuenschterPort,
+               let port = NWEndpoint.Port(rawValue: gewuenschterPort),
+               let fester = try? NWListener(using: Self.parameter(), on: port) {
+                listener = fester
+            } else {
+                listener = try NWListener(using: Self.parameter())
+            }
             listener.service = NWListener.Service(name: peerName, type: Self.serviceType)
             listener.newConnectionHandler = { [weak self] connection in
                 self?.uebernehmen(connection)
@@ -144,6 +194,8 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     private func hoerzustand(_ zustand: NWListener.State) {
         switch zustand {
+        case .ready:
+            port = listener?.port?.rawValue
         case .failed(let fehler):
             state = .failed("Der Mac konnte sich nicht anmelden: \(fehler.localizedDescription)")
         case .cancelled:
@@ -176,7 +228,6 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
     // MARK: - Das iPhone sucht
 
     private func suchen() {
-        eigenesSchluesselpaar = ReceiptTransferCipher.KeyPair()
         let beschreibung = NWBrowser.Descriptor.bonjour(type: Self.serviceType, domain: nil)
         let browser = NWBrowser(for: beschreibung, using: Self.parameter())
         browser.browseResultsChangedHandler = { [weak self] ergebnisse, _ in
@@ -238,12 +289,12 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
     }
 
     /// Nach einem Abbruch: der Mac wird wieder gesucht.
-    private func verbindungVerloren() {
+    private func verbindungVerloren(fehler: String? = nil) {
         connection?.cancel()
         connection = nil
         sitzungsschluessel = nil
         framing = ReceiptTransferFraming()
-        state = .searching
+        state = fehler.map { .failed($0) } ?? .searching
         guard letzterEndpunkt != nil else { return }
         queue.asyncAfter(deadline: .now() + 3) { [weak self] in
             guard let self, let endpunkt = self.letzterEndpunkt else { return }
@@ -305,7 +356,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                     verbindungVerloren()
                     return
                 }
-                sitzungsschluessel = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam)
+                sitzungsschluessel = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam, secret: secret)
                 // Erst jetzt ist die Sitzung benutzbar — vorher gäbe es nichts
                 // zu senden, der Mac wäre aber schon sichtbar.
                 state = .connected
@@ -314,7 +365,11 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             guard let key = sitzungsschluessel,
                   let offen = try? key.open(inhalt),
                   let message = try? ReceiptTransferMessage.decode(offen) else {
-                verbindungVerloren()
+                // Ein falsches Kennwort scheitert hier: beide Seiten kommen
+                // auf verschiedene Schluessel.
+                verbindungVerloren(fehler: secret.isEmpty
+                                   ? nil
+                                   : "Der Code passt nicht zu diesem Mac.")
                 return
             }
             DispatchQueue.main.async { [weak self] in self?.onMessage?(message) }
@@ -335,7 +390,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                     verbindungVerloren(sitzung)
                     return
                 }
-                sitzung.key = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam)
+                sitzung.key = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam, secret: secret)
                 // Der Mac antwortet mit seinem eigenen Schlüssel.
                 sendRaw(eigenes.publicKeyData, in: sitzung)
                 // Erst jetzt ist die Sitzung benutzbar.

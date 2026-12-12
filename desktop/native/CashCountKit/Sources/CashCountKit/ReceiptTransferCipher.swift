@@ -61,7 +61,13 @@ public enum ReceiptTransferCipher {
     private static let salt = Data("cashcount-receipts".utf8)
 
     /// Leitet aus dem gemeinsamen Geheimnis den Sitzungsschlüssel ab.
-    public static func sessionKey(sharedSecret: SharedSecret) -> SessionKey {
+    ///
+    /// Das Kennwort wandert in die Ableitung hinein: zwei Seiten mit
+    /// unterschiedlichem Kennwort kommen nicht auf denselben Schlüssel — die
+    /// Sitzung scheitert dann an der ersten Nachricht.
+    public static func sessionKey(sharedSecret: SharedSecret, secret: String = "") -> SessionKey {
+        var salt = Data("cashcount-receipts".utf8)
+        salt.append(Data(secret.utf8))
         let key = sharedSecret.hkdfDerivedSymmetricKey(using: SHA256.self,
                                                        salt: salt,
                                                        sharedInfo: Data(),
