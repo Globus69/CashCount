@@ -5,14 +5,25 @@ final class LocalHTTPServer {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "de.sws.cashcount.budget.http")
     private let resourceDirectory: URL
+    /// Zusaetzliche Ziele fuer connect-src (z. B. die GitHub-API der PWA).
+    private let connectSources: [String]
     private let ready = DispatchSemaphore(value: 0)
     private var startError: Error?
     private(set) var port: UInt16 = 0
 
-    init(resourceDirectory: URL) throws {
+    /// - Parameters:
+    ///   - resourceDirectory: das Verzeichnis, das ausgeliefert wird.
+    ///   - port: ein fester Port. Er ist wichtig fuer die iOS-Huelle: nur bei
+    ///     gleichem Port bleibt der Ursprung gleich und damit der IndexedDB-
+    ///     Bestand der PWA ueber den Start hinaus erhalten.
+    ///   - connectSources: weitere Ziele fuer connect-src. Leer heisst: die
+    ///     Oberflaeche darf nur sich selbst ansprechen.
+    init(resourceDirectory: URL, port: UInt16? = nil, connectSources: [String] = []) throws {
         self.resourceDirectory = resourceDirectory.standardizedFileURL
+        self.connectSources = connectSources
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: .any)
+        let gewaehlt = port.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: gewaehlt)
         listener = try NWListener(using: parameters, on: .any)
     }
 
@@ -79,8 +90,13 @@ final class LocalHTTPServer {
         case "mjs", "js": mime = "text/javascript; charset=utf-8"
         case "css": mime = "text/css; charset=utf-8"
         case "json": mime = "application/json; charset=utf-8"
+        case "webmanifest": mime = "application/manifest+json"
+        case "txt": mime = "text/plain; charset=utf-8"
         case "svg": mime = "image/svg+xml"
         case "png": mime = "image/png"
+        case "jpg", "jpeg": mime = "image/jpeg"
+        case "webp": mime = "image/webp"
+        case "ico": mime = "image/x-icon"
         default: return message(403, "Forbidden")
         }
         return packet(200, "OK", mime, bytes)
@@ -91,7 +107,10 @@ final class LocalHTTPServer {
     }
 
     private func packet(_ status: Int, _ reason: String, _ mime: String, _ body: Data) -> Data {
-        let headers = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(mime)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n\r\n"
+        // connect-src nennt nur, was die Oberflaeche wirklich braucht: sich
+        // selbst und - auf Wunsch - die GitHub-API fuer den Geraeteabgleich.
+        let connect = (["'self'"] + connectSources).joined(separator: " ")
+        let headers = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(mime)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src \(connect); script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'\r\n\r\n"
         var result = Data(headers.utf8)
         result.append(body)
         return result
