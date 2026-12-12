@@ -8,25 +8,26 @@ import UIKit
 /// sobald er sich gemeldet hat. Ein Beleg wird erst gelöscht, wenn der Mac
 /// bestätigt hat, dass er ihn angenommen hat.
 ///
-/// Zwei Wege zum Mac: die Suche im Netz (automatisch) und der Code, den der
-/// Mac im Bereich „Belege“ anzeigt. Mit dem Code wird der Mac direkt
-/// verbunden — ohne Suche. Der Code bleibt gemerkt, damit nach dem Start
-/// nichts mehr einzutippen ist.
+/// Die Kopplung läuft über einen PIN: sechs Ziffern, die der Mac im Bereich
+/// „Belege“ anzeigt. Der PIN wird einmal eingetragen und bleibt gemerkt —
+/// danach verbindet sich das iPhone von selbst, ohne dass noch etwas zu tun
+/// ist. Ohne PIN geht nichts raus: der Mac nimmt nur Belege von einem Gerät
+/// an, das den PIN kennt.
 final class TransferController {
-    /// Der Fehler beim Eingeben des Codes.
+    /// Der Fehler beim Eintragen des PIN.
     enum Fehler: LocalizedError {
-        case ungueltigerCode
+        case ungueltigerPin
 
         var errorDescription: String? {
             switch self {
-            case .ungueltigerCode:
-                return "Der Code gehört nicht zu einem Mac (er sieht so aus: CC-192.168.1.24-54321-A7B2C3)."
+            case .ungueltigerPin:
+                return "Der PIN hat sechs Ziffern (der Mac zeigt ihn im Bereich „Belege“)."
             }
         }
     }
 
-    /// Der Schluessel, unter dem der Code gemerkt wird.
-    private static let codeSchluessel = "cashcount.transfer.code"
+    /// Der Schluessel, unter dem der PIN gemerkt wird.
+    private static let pinSchluessel = "cashcount.transfer.pin"
 
     private var client: NetworkReceiptTransfer?
     private var sender: ReceiptTransferSender?
@@ -43,38 +44,34 @@ final class TransferController {
         self.pending = pending
     }
 
-    /// Der gemerkte Code — leer, wenn der Mac im Netz gesucht wird.
-    var code: String {
-        UserDefaults.standard.string(forKey: Self.codeSchluessel) ?? ""
+    /// Der gemerkte PIN — leer, wenn noch keiner eingetragen ist.
+    var pin: String {
+        UserDefaults.standard.string(forKey: Self.pinSchluessel) ?? ""
     }
 
-    /// Trägt den Code ein und verbindet neu. Der Code bleibt gemerkt.
-    func setCode(_ eingabe: String) throws {
-        guard let target = ReceiptTransferPairing.parse(eingabe) else {
-            throw Fehler.ungueltigerCode
+    /// Trägt den PIN ein und verbindet. Der PIN bleibt gemerkt.
+    func setPin(_ eingabe: String) throws {
+        guard let pin = ReceiptTransferPairing.normalizePin(eingabe) else {
+            throw Fehler.ungueltigerPin
         }
-        UserDefaults.standard.set(target.code, forKey: Self.codeSchluessel)
+        UserDefaults.standard.set(pin, forKey: Self.pinSchluessel)
         start()
     }
 
-    /// Vergisst den Code — der Mac wird wieder im Netz gesucht.
-    func clearCode() {
-        UserDefaults.standard.removeObject(forKey: Self.codeSchluessel)
-        start()
-    }
-
+    /// Startet die Übertragung — mit dem gemerkten PIN. Ohne PIN läuft nichts.
     func start() {
         client?.stop()
         sender = nil
 
-        let gemerkterCode = code
-        let target = gemerkterCode.isEmpty ? nil : ReceiptTransferPairing.parse(gemerkterCode)
+        let gemerkterPin = pin
+        guard let pin = ReceiptTransferPairing.normalizePin(gemerkterPin) else {
+            onStateChange?(.idle)
+            return
+        }
+
         let client = NetworkReceiptTransfer(role: .sender,
                                             peerName: UIDevice.current.name,
-                                            secret: target?.secret ?? "")
-        // Das Ziel wird vor dem Start gesetzt: der Transport verbindet dann
-        // direkt, statt den Mac zu suchen.
-        if let target { client.setTarget(target) }
+                                            secret: pin)
         self.client = client
 
         let sender = ReceiptTransferSender(client: client,

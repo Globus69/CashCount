@@ -47,16 +47,16 @@ async function set(root, label, value, event = 'input') {
   await node.fire(event);
 }
 
-test('Der Bereich zeigt den Code, mit dem sich das iPhone verbindet', async () => {
+test('Der Bereich zeigt den PIN, mit dem sich das iPhone verbindet', async () => {
   const f = fixture();
   try {
     f.ctx.nativeRequest = async operation => operation === 'receipt.pairing'
-      ? { code: 'CC-192.168.1.112-54321-PPGHRR', host: '192.168.1.112', port: 54321 }
+      ? { pin: '471823' }
       : null;
     const cleanup = mount(f.container, f.ctx);
     await settle();
-    assert.match(f.container.textContent, /CC-192\.168\.1\.112-54321-PPGHRR/,
-                 'Der Code des Mac muss im Bereich stehen.');
+    assert.match(f.container.textContent, /471823/,
+                 'Der PIN des Mac muss im Bereich stehen.');
     cleanup();
   } finally { f.close(); }
 });
