@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   STORE_TYPES, addStoreType, allStoreTypes, defaultCategoryFor, emptyCatalog, findMerchant,
   findProduct, learnProducts, normalizeAlias, removeStoreType, renameStoreType,
-  setStoreTypeDefault, storeTypeName, upsertMerchant,
+  setStoreTypeDefault, storeTypeName, upsertMerchant, linkPlaceToMerchant, merchantForTransaction,
 } from '../core/catalog.mjs';
 
 const counter = () => { let n = 0; return () => 'id-' + (++n); };
@@ -141,4 +141,50 @@ test('learnProducts: neu, aktualisieren, Pfand und Leere ueberspringen', () => {
   assert.equal(data.catalog.products.length, 2);
   assert.throws(() => learnProducts(data, '', []), /Händler/);
   assert.equal(learnProducts(data, 'm1', undefined).catalog.products.length, 2);
+});
+
+test('STORE_TYPES tragen ein osm-Feld (Text, ggf. leer)', () => {
+  assert.ok(STORE_TYPES.every(type => typeof type.osm === 'string'));
+  assert.equal(STORE_TYPES.find(type => type.id === 'bakery').osm, 'shop=bakery');
+  assert.equal(STORE_TYPES.find(type => type.id === 'gasstation').osm, 'amenity=fuel');
+});
+
+test('linkPlaceToMerchant verschiebt einen Ort vom alten zum neuen Haendler', () => {
+  const ids = counter();
+  let { data } = upsertMerchant(base(), { name: 'Bäcker A' }, ids);
+  const b = upsertMerchant(data, { name: 'Bäcker B' }, ids);
+  data = b.data;
+  const [a, bm] = data.catalog.merchants;
+  const first = linkPlaceToMerchant(data, a.id, 'p1');
+  assert.deepEqual(first.catalog.merchants[0].placeIds, ['p1']);
+  assert.equal(data.catalog.merchants[0].placeIds, undefined);
+  assert.deepEqual(linkPlaceToMerchant(first, a.id, 'p1'), first);
+  const moved = linkPlaceToMerchant(first, bm.id, 'p1');
+  assert.equal(moved.catalog.merchants[0].placeIds, undefined);
+  assert.deepEqual(moved.catalog.merchants[1].placeIds, ['p1']);
+  assert.throws(() => linkPlaceToMerchant(moved, 'fehlt', 'p1'));
+  assert.throws(() => linkPlaceToMerchant(moved, a.id, ''));
+});
+
+test('merchantForTransaction findet ueber placeId vor Name', () => {
+  const ids = counter();
+  let { data } = upsertMerchant(base(), { name: 'Bäcker A' }, ids);
+  data = upsertMerchant(data, { name: 'Bäcker B' }, ids).data;
+  const [a, b] = data.catalog.merchants;
+  data = linkPlaceToMerchant(data, b.id, 'p1');
+  assert.equal(merchantForTransaction(data, { place: { id: 'p1', name: 'Bäcker A' } }).id, b.id);
+  assert.equal(merchantForTransaction(data, { place: { id: 'p9', name: 'bäcker a' } }).id, a.id);
+  assert.equal(merchantForTransaction(data, { place: { id: 'p9', name: 'Unbekannt' } }), null);
+  assert.equal(merchantForTransaction(data, {}), null);
+});
+
+test('Modell nimmt placeIds am Haendler an und behaelt sie; 51 werden abgewiesen', async () => {
+  const { createEmptyDesktopData, normalizeDesktopData } = await import('../core/model.mjs');
+  const d = createEmptyDesktopData();
+  d.catalog = { storeTypes: [], storeTypeDefaults: [], products: [], merchants: [{ id: 'm1', name: 'Lidl', aliases: [], placeIds: ['p1', 'p2'] }] };
+  assert.deepEqual(normalizeDesktopData(d).catalog.merchants[0].placeIds, ['p1', 'p2']);
+  d.catalog.merchants[0].placeIds = Array.from({ length: 51 }, (_, i) => 'p' + i);
+  assert.throws(() => normalizeDesktopData(d));
+  d.catalog.merchants[0].placeIds = [''];
+  assert.throws(() => normalizeDesktopData(d));
 });

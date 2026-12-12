@@ -5,6 +5,7 @@ import {
   COST_TYPE_LABELS,
   SCOPES,
   SCOPE_LABELS,
+  annotationForTransaction,
   collectAnnotationSuggestions,
   enrichTransactions,
   filterTransactions,
@@ -750,4 +751,15 @@ test('handles amount tie-breakers, invalid filter/group options, and deep catego
   assert.throws(() => filterTransactions(enriched, { flow: 'transfer' }), RangeError);
   assert.throws(() => filterTransactions(enriched, { sortBy: 'random' }), RangeError);
   assert.throws(() => groupTransactions(enriched, 'unknown'), RangeError);
+});
+
+test('annotationForTransaction vereint tx.tags und annotation.tags ohne Gross/Klein-Dubletten', () => {
+  const merged = annotationForTransaction(
+    { id: 't1', tags: ['Boot'] },
+    { transactionId: 't1', tags: ['boot', 'Werft'], note: 'x' },
+  );
+  assert.deepEqual(merged.tags, ['Boot', 'Werft']);
+  assert.equal(merged.note, 'x');
+  assert.deepEqual(annotationForTransaction({ id: 't2', tags: ['Boot'] }, null), { transactionId: 't2', tags: ['Boot'] });
+  assert.equal(annotationForTransaction({ id: 't3' }, null), null);
 });

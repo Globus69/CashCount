@@ -131,7 +131,10 @@ function validateBudgetStructure(v) {
       for (const a of rows) trimmed(a,max);
       if (new Set(rows).size !== rows.length) bad();
     };
-    for (const r of merchants) { obj(r,['id','name','storeTypeId','aliases']); id(r.id); trimmed(r.name,120); opt(r.storeTypeId,id); aliasStrings(r.aliases,120); }
+    for (const r of merchants) {
+      obj(r,['id','name','storeTypeId','aliases','placeIds']); id(r.id); trimmed(r.name,120); opt(r.storeTypeId,id); aliasStrings(r.aliases,120);
+      if (r.placeIds !== undefined) { arr(r.placeIds); if (r.placeIds.length > 50) bad(); for (const x of r.placeIds) id(x); }
+    }
     for (const r of products) {
       obj(r,['id','name','categoryId','aliases']); id(r.id); trimmed(r.name,120); opt(r.categoryId,id);
       if (r.aliases !== undefined) {

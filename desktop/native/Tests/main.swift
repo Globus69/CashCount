@@ -726,6 +726,18 @@ rejects("Haendler mit mehr als 50 Aliasen abgewiesen", message: catalogStructura
     catalog["merchants"] = [["id": "m1", "name": "Lidl", "aliases": (0..<51).map { "a\($0)" }]]
     try store.save(catalogRoot(catalog))
 }
+do {
+    var withPlaces = validCatalog
+    withPlaces["merchants"] = [["id": "m1", "name": "Lidl", "aliases": [String](), "placeIds": ["place-1", "place-2"]]]
+    try store.save(catalogRoot(withPlaces))
+    let loaded = ((try store.load()?["catalog"]) as? [String: Any])?["merchants"] as? [[String: Any]]
+    check((loaded?.first?["placeIds"] as? [String])?.count == 2, "Haendler mit placeIds gespeichert und geladen")
+}
+rejects("Haendler mit mehr als 50 placeIds abgewiesen", message: catalogStructural) {
+    var catalog = validCatalog
+    catalog["merchants"] = [["id": "m1", "name": "Lidl", "aliases": [String](), "placeIds": (0..<51).map { "p\($0)" }]]
+    try store.save(catalogRoot(catalog))
+}
 rejects("Produkt mit zu langem Originalnamen abgewiesen", message: catalogStructural) {
     var catalog = validCatalog
     catalog["products"] = [["id": "pr1", "name": "Milch",

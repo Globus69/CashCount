@@ -685,12 +685,17 @@ export function normalizeDesktopData(input) {
       const seen = new Set();
       v.forEach((a,index) => { trimmedText(120)(a,`${q}[${index}]`); seenText(seen,a,`${q}[${index}]`); });
     };
-    rows(c.merchants,'catalog.merchants','id',['id','name','storeTypeId','aliases'],(r,p) => {
+    rows(c.merchants,'catalog.merchants','id',['id','name','storeTypeId','aliases','placeIds'],(r,p) => {
       id(r.id,`${p}.id`);
       trimmedText(120)(r.name,`${p}.name`);
       optional(r,'storeTypeId',id,p);
       if (!own(r,'aliases')) r.aliases = [];
       aliasList(r.aliases,`${p}.aliases`);
+      if (own(r,'placeIds')) {
+        array(r.placeIds,`${p}.placeIds`);
+        if (r.placeIds.length > 50) fail('ARRAY',`${p}.placeIds`,'at most 50 places allowed');
+        r.placeIds.forEach((x,index) => id(x,`${p}.placeIds[${index}]`));
+      }
     });
     rows(c.products,'catalog.products','id',['id','name','categoryId','aliases'],(r,p) => {
       id(r.id,`${p}.id`);

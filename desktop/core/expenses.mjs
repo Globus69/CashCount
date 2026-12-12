@@ -48,12 +48,36 @@ function cloneAnnotation(annotation) {
   return copy;
 }
 
-/** Shared iOS place is a display default; explicit desktop annotation wins. */
+/** Vereint Schlagworte der Buchung (iPhone) und der Notiz (Mac); Dubletten ohne Gross/Klein, erste Schreibweise gewinnt. */
+function mergeTags(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      if (typeof raw !== 'string') continue;
+      const tag = raw.trim();
+      const key = tag.toLocaleLowerCase('de-DE');
+      if (!tag || seen.has(key)) continue;
+      seen.add(key);
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
+/** Shared iOS place is a display default; explicit desktop annotation wins. Tags of tx and annotation are merged. */
 export function annotationForTransaction(tx, annotation) {
   const placeName = typeof tx.place?.name === 'string' ? tx.place.name.trim() : '';
-  if (!placeName) return cloneAnnotation(annotation);
-  return { transactionId: tx.id, ...cloneAnnotation(annotation),
-    merchant: annotation?.merchant ?? placeName, location: annotation?.location ?? placeName };
+  const txTags = mergeTags(tx.tags);
+  if (!placeName && txTags.length === 0) return cloneAnnotation(annotation);
+  const result = { transactionId: tx.id, ...cloneAnnotation(annotation) };
+  if (placeName) {
+    result.merchant = annotation?.merchant ?? placeName;
+    result.location = annotation?.location ?? placeName;
+  }
+  if (txTags.length > 0) result.tags = mergeTags(tx.tags, annotation?.tags);
+  return result;
 }
 
 function hasClassification(annotation) {

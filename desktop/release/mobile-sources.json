@@ -4,18 +4,19 @@
   "baseline": "16cdb72",
   "reason": "12.12.2026 (Produktionsreife, Phase 2/3): Betragseingabe robust (1.500 = 1500 EUR), Regeln/Kategorien behalten unsichtbare Felder, vierteljaehrlich/halbjaehrlich im Editor, deterministische IDs fuer wiederkehrende Buchungen, Start ohne Warten auf den Sync, Rueckfragen vor dem Loeschen, Datum nach Tageswechsel, automatische Schnappschuesse vor jedem Ueberschreiben (DB v3) mit Wiederherstellung, Validierung beim Import, Sync mit Zeitlimit und Schutz beim ersten Abgleich, CSV ohne Formel-Injection, Service Worker v18 network-first fuer Navigationen, Touch-Ziele 44 px, Zoom erlaubt. Kein Live-Deployment ohne Freigabe. Frueher: Zwei explizite Nutzeraufträge. 09.12.2026: gemeinsame Kategorien und iOS-Ortslernen; Betrag bleibt leer, übernommene Notiz wird rot hervorgehoben. 10.12.2026: Geraeteabgleich iOS-Mac ueber das private GitHub-Repository pruefen und Fehler beheben - Loeschen einer Kategorie loescht abhaengige Regeln mit, der mobile Schreiber schreibt nur bei echter Aenderung. 12.12.2026: Die iPhone-App zeigt die PWA aus src/ statt der Desktop-Oberflaeche; die PWA bekommt den Knopf 'Beleg scannen' (Bruecke zur nativen Kamera, nur in der App sichtbar) und ruft den Uebertragungsstand ab; in der App wird der Service Worker nicht registriert (die App liefert ihre Dateien aus dem Bundle). Die Zahl der wartenden Belege wird jetzt gemeldet, damit am Knopf keine veraltete Zahl stehen bleibt. Cacheversion auf v17. Kein Live-Deployment ohne Freigabe., Dateien groesser als 1 MB werden ueber dieselbe Contents-Adresse roh gelesen, Cacheversion auf v15. Kein Live-Deployment ohne Freigabe. 11.12.2026: Revolut-Import - der iPhone materialisiert Vertraege aus dem Import nicht (autoBook: false), damit die bereits gebuchten Zahlungen des Mac nicht doppelt entstehen. 11.12.2026: Revolut-Restarbeit - der iPhone zaehlt bei einer Mehrwaehrungs-Umbuchung den umgerechneten Betrag im Zielkonto und materialisiert Regeln mit quarterly und halfyearly.",
   "files": {
-    "src/css/styles.css": "9a53433326024603db73d75c09d29bf2c7ca67410bab431d86396d4a34a726e7",
-    "src/index.html": "d6eb47c6857bff8d701478340748d98c734daeec15d20adb30d9e5eaf16ec6d9",
-    "src/js/app.js": "292e50c74d2c54ae42317ffab4ad9c34d117464fc1f82768731f1ef00732a9d8",
+    "src/css/styles.css": "6bd183325596a7dc1de0f7add3aaf475e310fc343c8c5aeccec80ebda03eafe6",
+    "src/index.html": "f5cdb807c00fe5e87be048b86548368f62b39aabf17c0ab11345a96bbd86039b",
+    "src/js/app.js": "81544eb750de6ebfb7c6d0685486071a230c264137c717afe79d953b3d87d0c9",
     "src/js/catconfig.js": "ece20af0f9f182f9af0ad9520de8e1dd166b515f049cfe6f035df413aa44eba5",
     "src/js/coicop.js": "ebaa9dd4f780934df2a5c9f564c9081b0ab093c6b9b4069df5debb73f2daccd6",
     "src/js/config.js": "801204f75e545163512baaa894a80898cdfbfafdeaf22fc50f93e09cab862b32",
     "src/js/db.js": "e07a61b4fd0dc2dc46b8d486d78d39c8e897080bcab4280107a12fa2967b9f5e",
-    "src/js/exporter.js": "ebcc48b25c0c1a61b8ba398f98100713c7d951baedf942fc5d808057834b07ea",
+    "src/js/exporter.js": "c4d32535b98bf7e9ef20af20b1fd94fcacd1b37044608758e7bd78f5abe88c22",
     "src/js/money.js": "a1d46ab2fdf4d66569fb9adbd391a2be47882339e831c15209a26cdc0143fd9d",
     "src/js/places.js": "a6789a27c0ceba5042525bd27cfd73e1cd5e26994ca40391773eeac16307f5bf",
     "src/js/sync.js": "1fdd706af2cb2cbcabd7d6147dd94849960b4859849acf725cc1a05259fccc3b",
+    "src/js/tags.js": "9c3e47c4d32dad684e615aff28776ff5d5daac390f953116aa6457349325ddde",
     "src/kategorien.html": "ac067bdda17c8107dce391acf26b429cd47ca79cb699806257266e95ab726610",
-    "src/service-worker.js": "bf0af0a1b77f41c799a3ef40cdc4c3ac93ecad2102cd7349e0d13024b0a024be"
+    "src/service-worker.js": "34cd677e69fcc6e43286b45539a9d6ae0984660590e2bf4eb6f13420f56cbcb2"
   }
 }

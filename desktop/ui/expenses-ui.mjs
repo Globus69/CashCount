@@ -13,6 +13,7 @@ import {
   upsertTransactionAnnotation,
 } from '../core/expenses.mjs';
 import { isCalendarMonth } from '../core/model.mjs';
+import { linkPlaceToMerchant, upsertMerchant } from '../core/catalog.mjs';
 import { assignTransactionCategory, entryCategories } from '../core/entries.mjs';
 import { categoryPicker } from './category-picker.mjs';
 
@@ -357,6 +358,27 @@ export function mount(container, ctx) {
     }
   };
 
+  // Ordnet den Ort der Buchung (place.id vom iPhone) dem Haendler zu, dessen Name im Feld "Geschäft" steht.
+  const linkPlace = async () => {
+    if (busy || disposed || !editingId || !draft) return;
+    const name = draft.merchant.trim();
+    const tx = ctx.getData().ledger.transactions.find(row => row.id === editingId);
+    if (!name || !tx?.place?.id) return;
+    busy = true;
+    editorError = '';
+    try {
+      const { data: withMerchant, merchant } = upsertMerchant(ctx.getData(), { name });
+      await ctx.updateData(linkPlaceToMerchant(withMerchant, merchant.id, tx.place.id));
+      ctx.notify?.('Ort dem Händler zugeordnet.', 'info');
+    } catch (cause) {
+      editorError = cause instanceof Error ? cause.message : String(cause);
+      ctx.notify?.(editorError, 'error');
+    } finally {
+      busy = false;
+      if (!disposed) render();
+    }
+  };
+
   const clearAnnotation = async () => {
     if (busy || disposed || !editingId) return;
     editorError = '';
@@ -604,6 +626,10 @@ export function mount(container, ctx) {
     const clearBtn = makeButton('Zuordnung leeren', () => clearAnnotation(), { disabled: busy });
     const cancelBtn = makeButton('Abbrechen', () => cancelEditor(), { disabled: busy });
     actions.append(saveBtn, clearBtn, cancelBtn);
+    const placeTx = ctx.getData().ledger.transactions.find(row => row.id === item.id);
+    if (placeTx?.place?.id && draft.merchant.trim()) {
+      actions.append(makeButton('Ort diesem Händler zuordnen', () => linkPlace(), { disabled: busy }));
+    }
     form.append(actions);
 
     return form;

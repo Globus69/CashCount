@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeByPurpose, summarizeStatistics } from '../core/analytics.mjs';
+import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeByPurpose, summarizeByStoreType, summarizeStatistics } from '../core/analytics.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { mount } from '../ui/analytics-ui.mjs';
 import { makeDocument, descendants, button, find } from './acceptance/test-dom.mjs';
@@ -416,4 +416,34 @@ test('Belegbuchung mit mehreren Positionsgruppen zählt je Buchung nach deren Ka
   const res = summarizeByPurpose(d, { asOfDate: '2026-03-10' });
   assert.deepEqual(res.map(r => [r.code, r.totalCents, r.count]), [['01', 800, 1], [null, 450, 1]]);
   assert.throws(() => summarizeByPurpose(d, {}), RangeError);
+});
+
+test('summarizeByStoreType: Ort ueber placeId, Beleg-Haendler, Unbekannt, nur Ausgaben des Monats', () => {
+  const d = createEmptyDesktopData();
+  d.ledger.accounts = [{ id: 'bank', name: 'Bank', startBalanceCents: 0 }];
+  d.catalog = {
+    storeTypes: [], storeTypeDefaults: [], products: [],
+    merchants: [
+      { id: 'm1', name: 'Bäcker Schmidt', storeTypeId: 'bakery', aliases: [], placeIds: ['p1'] },
+      { id: 'm2', name: 'Lidl', storeTypeId: 'discounter', aliases: [] },
+    ],
+  };
+  const tx = (id, amountCents, extra = {}) => ({ id, date: '2026-03-05', type: 'expense', amountCents, accountId: 'bank', categoryId: 'c', ...extra });
+  d.ledger.transactions = [
+    tx('a', 300, { place: { id: 'p1', name: 'Irgendwas' } }),
+    tx('b', 1200),
+    tx('c', 500, { place: { id: 'p2', name: 'Lidl' } }),
+    tx('d', 900, { type: 'income' }),
+    tx('e', 700, { date: '2026-02-05' }),
+  ];
+  d.receipts = [{ id: 'r1', merchantId: 'm2', positions: [{ transactionId: 'b' }] }];
+  const rows = summarizeByStoreType(d, { month: '2026-03' });
+  assert.deepEqual(rows.map(r => [r.storeTypeId, r.name, r.totalCents, r.count]), [
+    ['discounter', 'Discounter', 1700, 2],
+    ['bakery', 'Bäckerei', 300, 1],
+  ]);
+  d.ledger.transactions.push(tx('f', 100));
+  const withUnknown = summarizeByStoreType(d, { month: '2026-03' });
+  assert.deepEqual(withUnknown.at(-1), { storeTypeId: null, name: 'Unbekannt', totalCents: 100, count: 1 });
+  assert.throws(() => summarizeByStoreType(d, {}), RangeError);
 });

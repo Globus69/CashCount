@@ -25,7 +25,7 @@ const Exporter = (() => {
       const a = (accounts || []).find((x) => x.id === (id || defaultAccountId));
       return a ? a.name : '';
     };
-    const head = ['Datum', 'Typ', 'Kategorie', 'Konto', 'Betrag', 'Notiz'];
+    const head = ['Datum', 'Typ', 'Kategorie', 'Konto', 'Betrag', 'Notiz', 'Schlagworte'];
     const rows = [...transactions]
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
       .map((t) => [
@@ -35,6 +35,7 @@ const Exporter = (() => {
         accName(t.accountId),
         Money.format(t.amountCents, { withSymbol: false }),
         t.note || '',
+        Array.isArray(t.tags) ? t.tags.join(', ') : '',
       ].map(csvEscape).join(';'));
     return '﻿' + [head.join(';'), ...rows].join('\r\n');
   }

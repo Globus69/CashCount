@@ -5,6 +5,7 @@ import { summarizeDesktopGoals } from './goals.mjs';
 import { forecastDesktop } from './forecast.mjs';
 import { annotationForTransaction } from './expenses.mjs';
 import { purposeOf, coicopName } from './coicop.mjs';
+import { merchantForTransaction, storeTypeName } from './catalog.mjs';
 import { isActiveContract, monthlyEquivalentCents } from './recurring-math.mjs';
 
 const previousMonth = month => {
@@ -129,6 +130,43 @@ export function summarizeByPurpose(data, { month, asOfDate } = {}) {
     bucket.totalCents = addCents(bucket.totalCents, tx.amountCents);
     bucket.count += 1;
     buckets.set(code, bucket);
+  }
+  return [...buckets.values()].sort((a, b) => b.totalCents - a.totalCents || a.name.localeCompare(b.name, 'de'));
+}
+
+/**
+ * Summarizes expenses of one month by store type of the merchant. The merchant comes from the
+ * receipt that booked the transaction (merchantId), else from the transaction place.
+ * Expenses without a known merchant or store type land in a `storeTypeId: null` row ("Unbekannt").
+ */
+export function summarizeByStoreType(data, { month, asOfDate } = {}) {
+  if (month === undefined && asOfDate !== undefined && !isCalendarDay(asOfDate)) {
+    throw new RangeError(`Ungültiger Stichtag: ${asOfDate}`);
+  }
+  const targetMonth = month ?? asOfDate?.slice(0, 7);
+  if (!isCalendarMonth(targetMonth)) throw new RangeError(`Ungültiger Monat: ${targetMonth}`);
+  const transactions = Array.isArray(data?.ledger?.transactions) ? data.ledger.transactions : [];
+  const merchants = Array.isArray(data?.catalog?.merchants) ? data.catalog.merchants : [];
+  const merchantById = new Map(merchants.map(m => [m.id, m]));
+  const merchantByTx = new Map();
+  for (const receipt of Array.isArray(data?.receipts) ? data.receipts : []) {
+    const merchant = merchantById.get(receipt.merchantId);
+    if (!merchant) continue;
+    for (const position of Array.isArray(receipt.positions) ? receipt.positions : []) {
+      if (position.transactionId) merchantByTx.set(position.transactionId, merchant);
+    }
+  }
+  const buckets = new Map();
+  for (const tx of transactions) {
+    if (tx.type !== 'expense' || monthOfDay(tx.date) !== targetMonth) continue;
+    const merchant = merchantByTx.get(tx.id) ?? merchantForTransaction(data, tx);
+    const storeTypeId = merchant?.storeTypeId ? merchant.storeTypeId : null;
+    const known = storeTypeId !== null && storeTypeName(data, storeTypeId) !== '';
+    const key = known ? storeTypeId : null;
+    const bucket = buckets.get(key) ?? { storeTypeId: key, name: key === null ? 'Unbekannt' : storeTypeName(data, key), totalCents: 0, count: 0 };
+    bucket.totalCents = addCents(bucket.totalCents, tx.amountCents);
+    bucket.count += 1;
+    buckets.set(key, bucket);
   }
   return [...buckets.values()].sort((a, b) => b.totalCents - a.totalCents || a.name.localeCompare(b.name, 'de'));
 }

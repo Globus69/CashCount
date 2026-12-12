@@ -61,6 +61,8 @@
           <input type="date" id="dateInput" class="field field--date" aria-label="Datum">
           <input type="text" id="noteInput" class="field" placeholder="Notiz (optional)" aria-label="Notiz (optional)" aria-describedby="placeNoteHint">
         </div>
+        <div class="row"><input type="text" id="tagsInput" class="field" placeholder="Schlagworte (kommagetrennt)" aria-label="Schlagworte (kommagetrennt)" autocapitalize="sentences" maxlength="200"></div>
+        <div class="chips tagchips" id="tagChips" aria-label="Zuletzt benutzte Schlagworte"></div>
         <p id="placeNoteHint" class="place-note-hint" hidden>Notiz aus letztem Kauf – bitte prüfen und gegebenenfalls ändern.</p>
 
         <div class="card place-capture" id="placeCapture">
@@ -273,6 +275,8 @@
       </label>
       <div class="row"><input type="date" id="editDate" class="field"></div>
       <div class="row"><input type="text" id="editNote" class="field" placeholder="Notiz (optional)"></div>
+      <div class="row"><input type="text" id="editTags" class="field" placeholder="Schlagworte (kommagetrennt)" aria-label="Schlagworte (kommagetrennt)" maxlength="200"></div>
+      <div class="chips tagchips" id="editTagChips" aria-label="Zuletzt benutzte Schlagworte"></div>
       <div class="sheet__actions">
         <button type="button" class="btn danger" id="editDelete">Löschen</button>
         <button type="button" class="btn" id="editCancel">Abbrechen</button>
@@ -358,6 +362,7 @@
   <script src="js/exporter.js"></script>
   <script src="js/sync.js"></script>
   <script src="js/places.js"></script>
+  <script src="js/tags.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

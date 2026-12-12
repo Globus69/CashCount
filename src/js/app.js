@@ -401,6 +401,7 @@
 
   // ---------- Render: Erfassen ----------
   function renderCapture() {
+    renderTagChips('#tagChips', '#tagsInput');
     $$('#captureType .typebtn').forEach((b) =>
       b.classList.toggle('is-active', b.dataset.type === state.capture.type));
     syncCategory(state.capture, state.capture.type);
@@ -882,6 +883,26 @@
     })();
     return placeRequest;
   }
+  // Schlagworte: Chips der zuletzt benutzten; Tippen schaltet das Wort im Feld um.
+  function renderTagChips(boxSel, inputSel) {
+    const box = $(boxSel), input = $(inputSel);
+    const active = Tags.normalize(input.value).map((x) => x.toLocaleLowerCase('de-DE'));
+    box.replaceChildren();
+    for (const tag of Tags.recent(state.transactions, 8)) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (active.includes(tag.toLocaleLowerCase('de-DE')) ? ' is-active' : '');
+      b.textContent = tag;
+      b.addEventListener('click', () => {
+        const cur = Tags.normalize(input.value), k = tag.toLocaleLowerCase('de-DE');
+        const has = cur.some((x) => x.toLocaleLowerCase('de-DE') === k);
+        input.value = (has ? cur.filter((x) => x.toLocaleLowerCase('de-DE') !== k) : [...cur, tag]).join(', ');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      box.appendChild(b);
+    }
+  }
+
   async function saveCapture(e) {
     e.preventDefault();
     if (captureSaving) return;
@@ -903,13 +924,16 @@
       const place = Places.placeFor(position,$('#placeName').value,capturePlaceMatch,DB.uuid());
       if (place) t.place = place;
     }
+    const tags = Tags.normalize($('#tagsInput').value);
+    if (tags.length) t.tags = tags;
     await DB.putTransaction(t);
     state.transactions.push(t);
     Sync.markDirty();
-    $('#amountInput').value = ''; $('#noteInput').value = ''; $('#placeName').value = '';
+    $('#amountInput').value = ''; $('#noteInput').value = ''; $('#placeName').value = ''; $('#tagsInput').value = '';
     $('#noteInput').classList.remove('field--suggested-note'); $('#placeNoteHint').hidden = true;
     captureDraftTouched = false; capturePosition = null; capturePlaceMatch = null;
     $('#dateInput').value = todayISO();
+    renderTagChips('#tagChips', '#tagsInput');
     refreshBalances(); renderHistory();
     toast('Gespeichert ✓');
     } catch (error) { toast('Speichern fehlgeschlagen: ' + error.message); }
@@ -968,6 +992,8 @@
     $('#editAmount').value = Money.format(t.amountCents, { withSymbol: false });
     $('#editDate').value = t.date;
     $('#editNote').value = t.note || '';
+    $('#editTags').value = Tags.normalize(t.tags || []).join(', ');
+    renderTagChips('#editTagChips', '#editTags');
     fillAccountSelect($('#editAccount'), state.edit.accountId);
     renderEditOverlay();
     $('#editOverlay').hidden = false;
@@ -1006,6 +1032,8 @@
     t.amountCents = cents; t.type = state.edit.type; t.categoryId = state.edit.categoryId;
     t.accountId = $('#editAccount').value || state.edit.accountId;
     t.date = $('#editDate').value || t.date; t.note = $('#editNote').value.trim();
+    const editTags = Tags.normalize($('#editTags').value);
+    if (editTags.length) t.tags = editTags; else delete t.tags;
     await DB.putTransaction(t);
     Sync.markDirty();
     closeEdit(); refreshBalances(); renderHistory();
@@ -1374,7 +1402,9 @@
       if(state.capture.type==='expense' && placeEnabled())void locateCapture({explicit:true});
     });
     $('#captureForm').addEventListener('submit', (e) => { saveCapture(e).catch((err) => { console.error(err); toast('Fehler: ' + err.message); }); });
-    for (const id of ['amountInput','noteInput','dateInput','placeName']) $('#'+id).addEventListener('input',touchCapture);
+    $('#tagsInput').addEventListener('input', () => renderTagChips('#tagChips', '#tagsInput'));
+    $('#editTags').addEventListener('input', () => renderTagChips('#editTagChips', '#editTags'));
+    for (const id of ['amountInput','noteInput','dateInput','placeName','tagsInput']) $('#'+id).addEventListener('input',touchCapture);
     $('#noteInput').addEventListener('input', () => { $('#noteInput').classList.remove('field--suggested-note'); $('#placeNoteHint').hidden = true; });
     $('#placeEnabled').checked = placeEnabled();
     $('#locatePlaceBtn').disabled = !placeEnabled();

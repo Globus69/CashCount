@@ -375,3 +375,6 @@ select.field { -webkit-appearance: none; appearance: none; }
 .place-note-hint{margin:0;padding:.4rem .6rem;border-radius:.4rem;color:#a11616;background:#fff0ee;font-weight:700;font-size:.9rem}
 .place-suggestions{display:flex;flex-wrap:wrap;gap:.5rem}
 .place-capture .fieldlabel{display:grid;gap:.35rem}
+
+.tagchips { margin: 4px 0 8px; }
+.tagchips:empty { display: none; }

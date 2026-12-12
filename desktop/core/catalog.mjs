@@ -20,19 +20,28 @@ export const MAX_PRODUCT_NAME = 120;
 export const MAX_ALIAS = 120;
 export const MAX_ORIGINAL_NAME = 200;
 export const MAX_ALIASES = 50;
+export const MAX_PLACE_IDS = 50;
 export const MAX_MERCHANTS = 2000;
 export const MAX_PRODUCTS = 20000;
 
+// `osm` ist nur eine Zuordnung fuer spaeter (keine Abfrage bei OpenStreetMap).
+// Leerer String = keine eindeutige OSM-Entsprechung (Sammelbegriffe oder Arten,
+// die OSM nicht als Ort fuehrt: Onlinehandel, Verkehr/Tickets, Dienstleistung,
+// Sonstiges). Imbiss/Fast Food und Bar/Kneipe haben je einen eigenen OSM-Wert.
 export const STORE_TYPES = Object.freeze([
-  ['supermarket', 'Supermarkt'], ['discounter', 'Discounter'], ['bakery', 'Bäckerei'],
-  ['butcher', 'Metzgerei'], ['market', 'Markt/Wochenmarkt'], ['drugstore', 'Drogerie'],
-  ['pharmacy', 'Apotheke'], ['restaurant', 'Restaurant'], ['cafe', 'Café'],
-  ['fastfood', 'Imbiss/Fast Food'], ['bar', 'Bar/Kneipe'], ['gasstation', 'Tankstelle'],
-  ['kiosk', 'Kiosk'], ['clothing', 'Bekleidung'], ['electronics', 'Elektronik'],
-  ['hardware', 'Baumarkt'], ['furniture', 'Möbel/Einrichtung'], ['books', 'Bücher/Schreibwaren'],
-  ['online', 'Onlinehandel'], ['transport', 'Verkehr/Tickets'], ['health', 'Arzt/Gesundheit'],
-  ['services', 'Dienstleistung'], ['other', 'Sonstiges'],
-].map(([id, name]) => Object.freeze({ id, name })));
+  ['supermarket', 'Supermarkt', 'shop=supermarket'], ['discounter', 'Discounter', 'shop=supermarket'],
+  ['bakery', 'Bäckerei', 'shop=bakery'], ['butcher', 'Metzgerei', 'shop=butcher'],
+  ['market', 'Markt/Wochenmarkt', 'amenity=marketplace'], ['drugstore', 'Drogerie', 'shop=chemist'],
+  ['pharmacy', 'Apotheke', 'amenity=pharmacy'], ['restaurant', 'Restaurant', 'amenity=restaurant'],
+  ['cafe', 'Café', 'amenity=cafe'], ['fastfood', 'Imbiss/Fast Food', 'amenity=fast_food'],
+  ['bar', 'Bar/Kneipe', 'amenity=bar'], ['gasstation', 'Tankstelle', 'amenity=fuel'],
+  ['kiosk', 'Kiosk', 'shop=kiosk'], ['clothing', 'Bekleidung', 'shop=clothes'],
+  ['electronics', 'Elektronik', 'shop=electronics'], ['hardware', 'Baumarkt', 'shop=doityourself'],
+  ['furniture', 'Möbel/Einrichtung', 'shop=furniture'], ['books', 'Bücher/Schreibwaren', 'shop=books'],
+  ['online', 'Onlinehandel', ''], ['transport', 'Verkehr/Tickets', ''],
+  ['health', 'Arzt/Gesundheit', 'amenity=doctors'],
+  ['services', 'Dienstleistung', ''], ['other', 'Sonstiges', ''],
+].map(([id, name, osm]) => Object.freeze({ id, name, osm })));
 
 const fail = message => { throw new Error(message); };
 
@@ -236,4 +245,41 @@ export const learnProducts = (data, merchantId, positions, idFactory = newId) =>
     }
   }
   return withCatalog(data, catalog);
+};
+
+const checkPlaceId = placeId => { if (!isId(placeId)) fail('Der Ort ist ungültig.'); };
+
+/**
+ * Ordnet einen Ort (place.id vom iPhone) einem Haendler zu. Idempotent; der Ort
+ * wird bei jedem anderen Haendler entfernt. Aendert nur `placeIds`.
+ */
+export const linkPlaceToMerchant = (data, merchantId, placeId) => {
+  checkPlaceId(placeId);
+  const catalog = readCatalog(data);
+  const target = catalog.merchants.find(m => m.id === merchantId);
+  if (!target) fail('Der Händler wurde nicht gefunden.');
+  const currentIds = m => (Array.isArray(m.placeIds) ? m.placeIds : []);
+  for (const merchant of catalog.merchants) {
+    if (merchant.id === merchantId || !currentIds(merchant).includes(placeId)) continue;
+    const rest = currentIds(merchant).filter(id => id !== placeId);
+    if (rest.length) merchant.placeIds = rest; else delete merchant.placeIds;
+  }
+  const own = currentIds(target);
+  if (!own.includes(placeId)) {
+    if (own.length >= MAX_PLACE_IDS) fail('Ein Händler kann höchstens ' + MAX_PLACE_IDS + ' Orte haben.');
+    target.placeIds = [...own, placeId];
+  }
+  return withCatalog(data, catalog);
+};
+
+/** Haendler einer Buchung: zuerst ueber tx.place.id in placeIds, dann ueber den Ortsnamen. */
+export const merchantForTransaction = (data, tx) => {
+  const place = tx && typeof tx === 'object' ? tx.place : null;
+  if (!place || typeof place !== 'object') return null;
+  const merchants = readCatalog(data).merchants;
+  if (isId(place.id)) {
+    const hit = merchants.find(m => Array.isArray(m.placeIds) && m.placeIds.includes(place.id));
+    if (hit) return hit;
+  }
+  return typeof place.name === 'string' ? findMerchant(data, place.name) : null;
 };

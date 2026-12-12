@@ -1,4 +1,4 @@
-import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeByPurpose, summarizeStatistics } from '../core/analytics.mjs';
+import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeByPurpose, summarizeByStoreType, summarizeStatistics } from '../core/analytics.mjs';
 import { isCalendarDay, isCalendarMonth } from '../core/model.mjs';
 import { buildDailyBarChart, buildDonutChart, buildForecastLineChart, buildTrendBarChart } from './charts.mjs';
 
@@ -81,6 +81,7 @@ export function mount(container, ctx) {
     const stats = summarizeStatistics(data, { month: selectedMonth, asOfDate: today, trendMonths: 6 });
     const breakdowns = summarizeAnnotationBreakdowns(data, { month: selectedMonth, asOfDate: today });
     const purposes = summarizeByPurpose(data, { month: selectedMonth, asOfDate: today });
+    const storeTypes = summarizeByStoreType(data, { month: selectedMonth, asOfDate: today });
     const aids = computePlanningAids(data, { asOfDate: today, month: selectedMonth, horizonDays });
 
     const root = el('section', undefined, 'analytics-screen stack');
@@ -273,6 +274,18 @@ export function mount(container, ctx) {
       ));
     }
     root.append(purposePanel);
+
+    const storeTypePanel = el('section', undefined, 'panel stack');
+    storeTypePanel.append(el('h2', 'Nach Geschäftsart'));
+    if (!storeTypes.length) {
+      storeTypePanel.append(el('p', `Keine Ausgaben in ${labelMonth(selectedMonth)}.`, 'muted'));
+    } else {
+      storeTypePanel.append(buildBreakdownTable(
+        ['Geschäftsart', 'Buchungen', 'Betrag'],
+        storeTypes.map(row => [row.name, String(row.count), euro(row.totalCents)]),
+      ));
+    }
+    root.append(storeTypePanel);
 
     const accountsPanel = el('section', undefined, 'panel');
     accountsPanel.append(el('h2', `Kontostände zum ${today}`));

@@ -313,11 +313,15 @@ enum NativeJSON {
         guard merchants.count <= 2000 else { throw bad("zu viele Haendler") }
         var merchantIds = Set<String>()
         for row in merchants {
-            guard Set(row.keys).isSubset(of: ["id", "name", "storeTypeId", "aliases"]) else { throw bad("merchants: unbekanntes Feld") }
+            guard Set(row.keys).isSubset(of: ["id", "name", "storeTypeId", "aliases", "placeIds"]) else { throw bad("merchants: unbekanntes Feld") }
             guard merchantIds.insert(try trimmed(row["id"], max: Int.max, "merchants.id")).inserted else { throw bad("merchants: doppelte id") }
             _ = try trimmed(row["name"], max: 120, "merchants.name")
             try optional(row, "storeTypeId") { _ = try trimmed($0, max: Int.max, "merchants.storeTypeId") }
             try aliasStrings(row)
+            if let value = row["placeIds"] {
+                guard let places = value as? [Any], places.count <= 50 else { throw bad("merchants.placeIds") }
+                for raw in places { _ = try trimmed(raw, max: Int.max, "merchants.placeIds") }
+            }
         }
         let products = try list(root, "products")
         guard products.count <= 20000 else { throw bad("zu viele Produkte") }
