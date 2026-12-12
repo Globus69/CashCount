@@ -23,7 +23,7 @@ Auswertung als reine Funktionen in `desktop/core` mit Tests · **R7** Abnahme (K
 Kurzbericht, offene Fragen).
 
 Stand 11.12.2026 (Branch `receipt-scan`): **R1 bis R6 sind auf dem Mac umgesetzt** — Datenmodell
-`receipts[]`, Bereich „Belege“ mit Prüfbildschirm und Summenprüfung, Buchen je Position,
+`receipts[]`, Bereich „Belege” mit Prüfbildschirm und Summenprüfung, Buchen je Position,
 Rückgang, Dublettenschutz, Lernen der Zuordnungen und Auswertung; dazu die erkannte Buchungsart
 (Eingangsrechnung = Ausgabe, Ausgangsrechnung = Einnahme) und die Kamera-Erfassung:
 Swift-Paket `CashCountKit` (Extractor, Claude-Client, Keychain, Bildaufbereitung, Warteschlange),
@@ -42,6 +42,37 @@ Voraussetzung für R2 und R3: Die native iOS-Hülle (WKWebView + CashCountKit) s
 noch aus (Phase 1). Die Mac-Seite ist bewusst ohne diese Hülle gebaut: Datenmodell,
 Prüfbildschirm, Buchen, Rückgang und Auswertung liegen im Desktop-Kern und lassen sich später über
 die Bridge unverändert verwenden. Details: `docs/receipts/DATENMODELL.md`.
+
+---
+
+### Nächstes Paket: R8 — Native iOS-Hülle, VisionKit-Scan, Beleg-Übertragung (W5)
+
+**Entschieden 12.12.2026** (E9, `docs/receipts/ENTSCHEIDUNGEN.md`) — Auftrag:
+
+Der Beleg wird **auf dem iPhone** aufgenommen und **ohne Umweg über Dateien, Fotos oder die Zwischenablage** in der Mac-App sichtbar. Der Scan-Auslöser liegt in der nativen CashCount-iOS-App, nicht am Mac. Übertragungsweg: **W5** (`docs/receipts/UEBERTRAGUNG.md`), in zwei Stufen — Begründung und Voraussetzungen: `docs/receipts/MACHBARKEIT-W5.md`.
+
+**Stufe 1 — lokal (Multipeer Connectivity):**
+1. „Beleg scannen“-Button in der iOS-App.
+2. `VNDocumentCameraViewController` (VisionKit) öffnet sich — erkennt Kanten, korrigiert Perspektive, beurteilt die Aufnahmequalität; bei Mängeln wird eine neue Aufnahme verlangt.
+3. Bestätigung → `CashCountKit` komprimiert das Bild (JPEG, max. 1600 px) → Multipeer-Sitzung.
+4. Mac-Hülle empfängt → vorhandener `ReceiptService` (Bildaufbereitung, Extractor, Warteschlange) → Prüfbildschirm → Buchen.
+
+**Stufe 2 — Cloud (CloudKit):**
+1. iPhone legt den Beleg als `PendingReceipt` (uuid, JPEG-BLOB, `capturedAt`) in der privaten iCloud-Datenbank ab.
+2. Mac-App abonniert Änderungen (`CKQuerySubscription`), zeigt einen Eingang mit der Anzahl offener Belege.
+3. Bestätigung → Download → `ReceiptService` → Prüfbildschirm → Buchen.
+4. Nach dem Buchen wird der CloudKit-Datensatz gelöscht — kein Langzeitstapel in der Cloud.
+
+**Pakete:**
+- **R8a** iOS-Hülle Grundgerüst: Xcode-Target, WKWebView, App-Delegate, Bundle-ID `de.sws.cashcount.ios`.
+- **R8b** VisionKit-Scan: Button, `VNDocumentCameraViewController`, Qualitätsbeurteilung, Bestätigung, Kompression (1600 px).
+- **R8c** lokale Übertragung: Multipeer-Transport in `CashCountKit`, Empfänger in der Mac-Hülle, Info.plist-Einträge `NSLocalNetworkUsageDescription` und `NSBonjourServices` (`_<typ>._tcp`).
+- **R8d** Cloud-Übertragung: CloudKit-Upload (iPhone), Subscription + Eingang (Mac).
+- **R8e** Abnahme: 3–5 echte Belege end-to-end, Kosten pro Beleg, Kurzbericht.
+
+**Voraussetzungen:** R8a–R8c laufen **ohne bezahltes Konto** — die iOS-App wird per Xcode installiert (auch mit kostenlosem Personal Team, 7-Tage-Profil). R8d braucht ein **bezahltes** Apple-Entwicklerkonto, Developer-ID-Signatur mit eingebettetem Provisioning-Profil, iCloud-Entitlements und Notarisierung — das ist Teil E der Konto-Vorbereitung (`docs/account/IST-ANALYSE.md`).
+
+**Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 
 Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
 
