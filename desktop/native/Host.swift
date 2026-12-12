@@ -235,7 +235,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                                            "model": ReceiptService.shared.modelName]
         case "receipt.queue": return ReceiptService.shared.queueState()
         case "receipt.pairing":
-            // Der Code, mit dem sich das iPhone direkt verbindet.
+            // Der PIN, mit dem sich das iPhone direkt verbindet.
             guard let transfer else { throw NativeError.unavailable }
             return transfer.pairingInfo
         case "exportBackup": throw NativeError.unavailable

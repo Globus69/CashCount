@@ -94,7 +94,7 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
                 self?.transfer.sendAll()
             }
             bar.onConnect = { [weak self] in
-                self?.presentCodeDialog()
+                self?.presentMenu()
             }
             transfer.onStateChange = { [weak self] state in
                 guard let self else { return }
@@ -110,40 +110,61 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
             }
             bar.update(pending: scanner.pendingCount(), state: transferState)
             transfer.start()
+            // Ohne PIN geht nichts raus - dann wird er gleich abgefragt.
+            if transfer.pin.isEmpty {
+                scanBar?.show(message: "PIN eingeben")
+                DispatchQueue.main.async { [weak self] in self?.presentPinDialog() }
+            }
             webView.load(URLRequest(url: entry, cachePolicy: .reloadIgnoringLocalCacheData))
         } catch {
             showFailure(error)
         }
     }
 
-    /// Der Code vom Mac: damit wird der Mac direkt verbunden — ohne Suche im
-    /// Netz. Der Code bleibt gemerkt, nach dem Start muss nichts mehr getan
-    /// werden.
-    private func presentCodeDialog() {
-        let hinweis = "Der Mac zeigt seinen Code im Bereich „Belege“. Code hier\neintragen — oder „Suche im Netz“ wählen."
+    /// Der PIN vom Mac: sechs Ziffern aus dem Bereich „Belege“. Er wird
+    /// einmal eingetragen und bleibt gemerkt — danach verbindet sich das
+    /// iPhone von selbst.
+    private func presentPinDialog() {
+        let hinweis = "Der Mac zeigt seinen PIN im Bereich „Belege“. Hier\neintragen — danach ist die Kopplung dauerhaft."
         let dialog = UIAlertController(title: "Mit dem Mac verbinden",
                                        message: hinweis,
                                        preferredStyle: .alert)
         dialog.addTextField { [weak self] feld in
-            feld.placeholder = "CC-192.168.1.24-54321-A7B2C3"
-            feld.text = self?.transfer.code
-            feld.autocapitalizationType = .allCharacters
+            feld.placeholder = "471823"
+            feld.text = self?.transfer.pin
+            feld.keyboardType = .numberPad
             feld.autocorrectionType = .no
             feld.clearButtonMode = .whileEditing
         }
         dialog.addAction(UIAlertAction(title: "Verbinden", style: .default) { [weak self, weak dialog] _ in
             guard let self, let text = dialog?.textFields?.first?.text else { return }
             do {
-                try self.transfer.setCode(text)
+                try self.transfer.setPin(text)
             } catch {
                 self.scanBar?.show(message: error.localizedDescription)
             }
         })
-        dialog.addAction(UIAlertAction(title: "Suche im Netz", style: .default) { [weak self] _ in
-            self?.transfer.clearCode()
-        })
         dialog.addAction(UIAlertAction(title: "Abbrechen", style: .cancel))
         present(dialog, animated: true)
+    }
+
+    /// Das Menü der Leiste: PIN ändern und die Live-Version öffnen.
+    private func presentMenu() {
+        let blatt = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        blatt.addAction(UIAlertAction(title: "PIN eingeben oder ändern", style: .default) { [weak self] _ in
+            self?.presentPinDialog()
+        })
+        blatt.addAction(UIAlertAction(title: "Live-Version öffnen", style: .default) { _ in
+            // Die veröffentlichte Fassung im Safari — sie ist immer aktuell.
+            guard let url = URL(string: "https://globus69.github.io/CashCount/") else { return }
+            UIApplication.shared.open(url)
+        })
+        blatt.addAction(UIAlertAction(title: "Abbrechen", style: .cancel))
+        if let blatt = blatt.popoverPresentationController {
+            blatt.sourceView = view
+            blatt.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 40, width: 1, height: 1)
+        }
+        present(blatt, animated: true)
     }
 
     /// Nur der eigene Server darf besucht werden - alles andere wird verworfen.

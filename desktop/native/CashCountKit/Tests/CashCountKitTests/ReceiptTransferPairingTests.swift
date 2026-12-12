@@ -2,62 +2,60 @@ import CryptoKit
 import XCTest
 @testable import CashCountKit
 
-/// Die Kopplung von iPhone und Mac über den Code.
+/// Die Kopplung von iPhone und Mac über den PIN.
 ///
-/// Der Code nennt Adresse, Port und Kennwort. Das Kennwort ist das zweite
-/// Paar der Sitzung: ohne dasselbe Kennwort kommt keine Sitzung zustande.
+/// Der PIN hat sechs Ziffern. Er ist das zweite Paar der Sitzung: er wandert
+/// in die Ableitung des Sitzungsschlüssels. Zwei Seiten mit unterschiedlichem
+/// PIN kommen auf verschiedene Schlüssel, die erste Nachricht scheitert — es
+/// entsteht keine Sitzung. Der Mac nimmt also nur Belege von einem Gerät an,
+/// das den PIN kennt.
 final class ReceiptTransferPairingTests: XCTestCase {
 
-    func testCodeLaesstSichLesen() throws {
-        let ziel = ReceiptTransferPairing.Target(host: "192.168.1.24", port: 54321, secret: "A7B2C3")
-        let gelesen = try XCTUnwrap(ReceiptTransferPairing.parse(ziel.code))
-        XCTAssertEqual(gelesen, ziel)
-        XCTAssertEqual(gelesen.code, "CC-192.168.1.24-54321-A7B2C3")
-    }
-
-    func testKleinschreibungUndLeerzeichenSindEgal() throws {
-        let gelesen = try XCTUnwrap(ReceiptTransferPairing.parse("  cc-192.168.1.24-54321-a7b2c3  "))
-        XCTAssertEqual(gelesen.secret, "A7B2C3")
-        XCTAssertEqual(gelesen.host, "192.168.1.24")
-    }
-
-    func testKaputterCodeWirdAbgewiesen() {
-        XCTAssertNil(ReceiptTransferPairing.parse(""))
-        XCTAssertNil(ReceiptTransferPairing.parse("nonsense"))
-        XCTAssertNil(ReceiptTransferPairing.parse("CC-192.168.1.24-54321"))
-        XCTAssertNil(ReceiptTransferPairing.parse("XX-192.168.1.24-54321-A7B2C3"))
-        XCTAssertNil(ReceiptTransferPairing.parse("CC-192.168.1.400-54321-A7B2C3"), "keine gueltige Adresse")
-        XCTAssertNil(ReceiptTransferPairing.parse("CC-192.168.1.24-0-A7B2C3"), "kein gueltiger Port")
-        XCTAssertNil(ReceiptTransferPairing.parse("CC-192.168.1.24-54321-A7B2"), "Kennwort zu kurz")
-        XCTAssertNil(ReceiptTransferPairing.parse("CC-192.168.1.24-54321-A7B2C0"), "Kennwort mit verwechselbaren Zeichen")
-    }
-
-    func testKennwortOhneVerwechselbareZeichen() {
+    func testPinHatSechsZiffern() {
         for _ in 0..<50 {
-            let kennwort = ReceiptTransferPairing.makeSecret()
-            XCTAssertEqual(kennwort.count, ReceiptTransferPairing.secretLength)
-            XCTAssertFalse(kennwort.contains("O"), "O ist zu leicht mit 0 zu verwechseln.")
-            XCTAssertFalse(kennwort.contains("I"), "I ist zu leicht mit 1 zu verwechseln.")
-            XCTAssertFalse(kennwort.contains("L"), "L ist zu leicht mit 1 zu verwechseln.")
-            XCTAssertFalse(kennwort.contains("U"), "U ist zu leicht mit V zu verwechseln.")
+            let pin = ReceiptTransferPairing.makePin()
+            XCTAssertEqual(pin.count, ReceiptTransferPairing.pinLength)
+            XCTAssertTrue(pin.allSatisfy { $0.isNumber }, "Der PIN besteht nur aus Ziffern: \(pin)")
         }
     }
 
-    func testGleichesKennwortGibtDenselbenSchluessel() throws {
+    func testPinLaesstSichNormalisieren() throws {
+        XCTAssertEqual(ReceiptTransferPairing.normalizePin("471823"), "471823")
+        XCTAssertEqual(ReceiptTransferPairing.normalizePin(" 471 823 "), "471823",
+                       "Leerzeichen sind erlaubt — der Nutzer tippt den PIN in-groups.")
+        XCTAssertEqual(ReceiptTransferPairing.normalizePin("471-823"), "471823",
+                       "Bindestriche sind erlaubt.")
+    }
+
+    func testKaputterPinWirdAbgewiesen() {
+        XCTAssertNil(ReceiptTransferPairing.normalizePin(""))
+        XCTAssertNil(ReceiptTransferPairing.normalizePin("47182"), "zu kurz")
+        XCTAssertNil(ReceiptTransferPairing.normalizePin("4718234"), "zu lang")
+        XCTAssertNil(ReceiptTransferPairing.normalizePin("abcdef"), "keine Ziffern")
+        XCTAssertNil(ReceiptTransferPairing.normalizePin("47 18 3"), "nur fünf Ziffern")
+    }
+
+    func testDerPortIstFest() {
+        // Der Mac hört immer an derselben Stelle — der PIN bleibt gültig,
+        // auch wenn die App neu startet.
+        XCTAssertEqual(ReceiptTransferPairing.port, 54321)
+    }
+
+    func testGleichesPinGibtDenselbenSchluessel() throws {
         let geheimnis = try XCTUnwrap(Self.geheimnis())
-        let a = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "A7B2C3")
-        let b = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "A7B2C3")
+        let a = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "471823")
+        let b = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "471823")
         let verschluesselt = try a.seal(Data("beleg".utf8))
         XCTAssertEqual(try b.open(verschluesselt), Data("beleg".utf8))
     }
 
-    func testFalschesKennwortKommtNichtDurch() throws {
+    func testFalscherPinKommtNichtDurch() throws {
         let geheimnis = try XCTUnwrap(Self.geheimnis())
-        let richtig = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "A7B2C3")
-        let falsch = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "X9Y8Z7")
+        let richtig = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "471823")
+        let falsch = ReceiptTransferCipher.sessionKey(sharedSecret: geheimnis, secret: "471824")
         let verschluesselt = try richtig.seal(Data("beleg".utf8))
         XCTAssertThrowsError(try falsch.open(verschluesselt),
-                             "Ein falsches Kennwort darf keine Sitzung aufbauen.")
+                             "Ein falscher PIN darf keine Sitzung aufbauen.")
     }
 
     /// Ein gemeinsames Geheimnis — wie nach dem Schlüsselaustausch.

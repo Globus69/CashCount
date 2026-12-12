@@ -547,7 +547,7 @@ export function mount(container, ctx) {
     if (alive) render();
   }
 
-  // Der Code des Mac: Adresse, Port und Kennwort fuer die direkte Verbindung.
+  // Der PIN des Mac: sechs Ziffern fuer die direkte Verbindung.
   async function loadPairing() {
     try {
       pairing = await ctx.nativeRequest('receipt.pairing', null);
@@ -603,23 +603,23 @@ export function mount(container, ctx) {
     }
     root.append(evaluation);
 
-    // Der Weg zum iPhone ohne Suche im Netz: der Code wird am iPhone
+    // Der Weg zum iPhone ohne Suche im Netz: der PIN wird am iPhone
     // eingetragen, danach verbindet sich das iPhone von selbst.
     const verbindung = el('section', undefined, 'panel stack');
     verbindung.append(el('h3', 'iPhone verbinden'));
-    if (pairing && pairing.code) {
-      verbindung.append(el('p', 'Dieser Code verbindet das iPhone direkt mit diesem Mac — ohne Suche im Netz. Am iPhone die Leiste antippen und den Code eintragen; danach bleibt er gemerkt.', 'muted'));
-      verbindung.append(el('p', pairing.code, 'code'));
-      verbindung.append(button('Code kopieren', async () => {
+    if (pairing && pairing.pin) {
+      verbindung.append(el('p', 'Dieser PIN verbindet das iPhone direkt mit diesem Mac — ohne Suche im Netz. Am iPhone die Leiste antippen und den PIN eintragen; danach bleibt er gemerkt.', 'muted'));
+      verbindung.append(el('p', pairing.pin, 'code'));
+      verbindung.append(button('PIN kopieren', async () => {
         try {
-          await navigator.clipboard.writeText(pairing.code);
-          ctx.notify('Der Code liegt in der Zwischenablage.', 'success');
+          await navigator.clipboard.writeText(pairing.pin);
+          ctx.notify('Der PIN liegt in der Zwischenablage.', 'success');
         } catch {
-          ctx.notify('Der Code konnte nicht kopiert werden — bitte von Hand abtippen.', 'error');
+          ctx.notify('Der PIN konnte nicht kopiert werden — bitte von Hand abtippen.', 'error');
         }
       }));
     } else {
-      verbindung.append(el('p', 'Der Code wird nur in der Mac-App angezeigt.', 'muted'));
+      verbindung.append(el('p', 'Der PIN wird nur in der Mac-App angezeigt.', 'muted'));
     }
     root.append(verbindung);
 

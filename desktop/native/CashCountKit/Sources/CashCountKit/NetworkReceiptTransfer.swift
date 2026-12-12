@@ -37,17 +37,15 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     private let role: Role
     private let peerName: String
-    /// Das Kennwort der Kopplung. Leer, wenn die Gegenstelle ohne Code gefunden
-    /// wird — dann zaehlt nur der Schluesselaustausch.
+    /// Das Kennwort der Kopplung — der sechsstellige PIN des Mac. Leer, wenn
+    /// die Gegenstelle ohne PIN gefunden wird — dann zaehlt nur der
+    /// Schluesselaustausch.
     private let secret: String
     private let queue = DispatchQueue(label: "de.sws.cashcount.transfer")
 
-    /// Das Ziel aus dem Code: Adresse, Port und Kennwort. Wenn es gesetzt ist,
-    /// wird der Mac direkt verbunden — ohne Suche im Netz.
-    private var target: ReceiptTransferPairing.Target?
     /// Der Port, auf dem der Mac hört. Nach dem Start bekannt.
     public private(set) var port: UInt16?
-    /// Der gewünschte Port — fest, damit der Code gültig bleibt.
+    /// Der gewünschte Port — fest, damit die Kopplung wiederauffindbar bleibt.
     private let gewuenschterPort: UInt16?
 
     /// Der Mac: der Listener, über den die Belege ankommen.
@@ -92,39 +90,15 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         super.init()
     }
 
-    /// Merkt das Ziel aus dem Code. Die Verbindung startet mit start() — der
-    /// Mac wird dann nicht gesucht, sondern direkt verbunden.
-    public func setTarget(_ target: ReceiptTransferPairing.Target) {
-        self.target = target
-    }
-
-    /// Verbindet direkt mit dem Ziel aus dem Code. Der Mac wird nicht gesucht —
-    /// die Adresse steht im Code.
-    public func connect(to target: ReceiptTransferPairing.Target) {
-        self.target = target
-        browser?.cancel()
-        browser = nil
-        connection?.cancel()
-        connection = nil
-        verbinden(mit: .hostPort(host: NWEndpoint.Host(target.host),
-                                  port: NWEndpoint.Port(rawValue: target.port)!))
-    }
 
     public func start() {
         switch role {
         case .receiver:
             hoeren()
         case .sender:
-            // Das eigene Schlüsselpaar braucht es für beide Wege — es ist die
-            // Grundlage des Schlüsselaustauschs.
+            // Das eigene Schlüsselpaar braucht es für den Schlüsselaustausch.
             eigenesSchluesselpaar = ReceiptTransferCipher.KeyPair()
-            if let target {
-                state = .searching
-                verbinden(mit: .hostPort(host: NWEndpoint.Host(target.host),
-                                        port: NWEndpoint.Port(rawValue: target.port)!))
-            } else {
-                suchen()
-            }
+            suchen()
         }
     }
 
@@ -166,9 +140,9 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     private func hoeren() {
         do {
-            // Ein fester Port macht den Code bestaendig: der Mac kann ihn
-            // nennen, ohne dass sich etwas aendert. Ist der Port besetzt, wird
-            // ein freier genommen — dann nennt der Mac den neuen.
+            // Ein fester Port macht die Kopplung bestaendig: der Mac hoert
+            // immer an derselben Stelle. Ist der Port besetzt, wird ein freier
+            // genommen.
             let listener: NWListener
             if let gewuenschterPort,
                let port = NWEndpoint.Port(rawValue: gewuenschterPort),
@@ -365,11 +339,11 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             guard let key = sitzungsschluessel,
                   let offen = try? key.open(inhalt),
                   let message = try? ReceiptTransferMessage.decode(offen) else {
-                // Ein falsches Kennwort scheitert hier: beide Seiten kommen
-                // auf verschiedene Schluessel.
+                // Ein falscher PIN scheitert hier: beide Seiten kommen auf
+                // verschiedene Schluessel.
                 verbindungVerloren(fehler: secret.isEmpty
                                    ? nil
-                                   : "Der Code passt nicht zu diesem Mac.")
+                                   : "Der PIN passt nicht zu diesem Mac.")
                 return
             }
             DispatchQueue.main.async { [weak self] in self?.onMessage?(message) }

@@ -12,8 +12,8 @@ final class ScanBarView: UIView {
     var onScan: (() -> Void)?
     /// Wird ausgelöst, wenn der Nutzer die wartenden Belege senden will.
     var onSend: (() -> Void)?
-    /// Wird ausgelöst, wenn der Nutzer die Verbindung zum Mac herstellen will
-    /// (Code eintragen).
+    /// Wird ausgelöst, wenn der Nutzer das Menü öffnen will (PIN eintragen,
+    /// Live-Version öffnen).
     var onConnect: (() -> Void)?
 
     /// Die Höhe der Leiste.
@@ -49,10 +49,11 @@ final class ScanBarView: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in self?.onScan?() }, for: .touchUpInside)
 
-        // Der Weg zum Mac ohne Suche: der Code kommt vom Mac.
+        // Der Weg zum Mac ohne Suche: der PIN kommt vom Mac. Der Knopf öffnet
+        // das Menü mit dem PIN und der Live-Version.
         linkButton.setImage(UIImage(systemName: "link"), for: .normal)
         linkButton.tintColor = .tintColor
-        linkButton.accessibilityLabel = "Verbindung zum Mac (Code)"
+        linkButton.accessibilityLabel = "Verbindung und Live-Version"
         linkButton.translatesAutoresizingMaskIntoConstraints = false
         linkButton.addAction(UIAction { [weak self] _ in self?.onConnect?() }, for: .touchUpInside)
 
