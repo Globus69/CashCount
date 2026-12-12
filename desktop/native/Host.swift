@@ -234,6 +234,10 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "receipt.keyStatus": return ["hasKey": ReceiptService.shared.hasAPIKey(),
                                            "model": ReceiptService.shared.modelName]
         case "receipt.queue": return ReceiptService.shared.queueState()
+        case "receipt.pairing":
+            // Der Code, mit dem sich das iPhone direkt verbindet.
+            guard let transfer else { throw NativeError.unavailable }
+            return transfer.pairingInfo
         case "exportBackup": throw NativeError.unavailable
         case "github": throw NativeError.unavailable
         default: throw NativeError.invalid("Unbekannte Operation")
