@@ -52,6 +52,8 @@ export function mount(container, ctx) {
   let review = null;
   let undoArmed = '';
   let keyState = null;
+  // Der Code, mit dem sich das iPhone direkt mit diesem Mac verbindet.
+  let pairing = null;
 
   const offReceipt = onNativeEvent('receipt', payload => applyExtraction(payload, 'camera'));
   const offReceiptError = onNativeEvent('receiptError', detail => {
@@ -545,6 +547,16 @@ export function mount(container, ctx) {
     if (alive) render();
   }
 
+  // Der Code des Mac: Adresse, Port und Kennwort fuer die direkte Verbindung.
+  async function loadPairing() {
+    try {
+      pairing = await ctx.nativeRequest('receipt.pairing', null);
+    } catch {
+      pairing = null;
+    }
+    if (alive) render();
+  }
+
   function render() {
     if (!alive) return;
     const data = ctx.getData();
@@ -590,11 +602,33 @@ export function mount(container, ctx) {
       evaluation.append(table);
     }
     root.append(evaluation);
+
+    // Der Weg zum iPhone ohne Suche im Netz: der Code wird am iPhone
+    // eingetragen, danach verbindet sich das iPhone von selbst.
+    const verbindung = el('section', undefined, 'panel stack');
+    verbindung.append(el('h3', 'iPhone verbinden'));
+    if (pairing && pairing.code) {
+      verbindung.append(el('p', 'Dieser Code verbindet das iPhone direkt mit diesem Mac — ohne Suche im Netz. Am iPhone die Leiste antippen und den Code eintragen; danach bleibt er gemerkt.', 'muted'));
+      verbindung.append(el('p', pairing.code, 'code'));
+      verbindung.append(button('Code kopieren', async () => {
+        try {
+          await navigator.clipboard.writeText(pairing.code);
+          ctx.notify('Der Code liegt in der Zwischenablage.', 'success');
+        } catch {
+          ctx.notify('Der Code konnte nicht kopiert werden — bitte von Hand abtippen.', 'error');
+        }
+      }));
+    } else {
+      verbindung.append(el('p', 'Der Code wird nur in der Mac-App angezeigt.', 'muted'));
+    }
+    root.append(verbindung);
+
     container.replaceChildren(root);
   }
 
   const unsubscribe = ctx.subscribe(render);
   render();
   loadKeyState();
+  loadPairing();
   return () => { alive = false; unsubscribe?.(); offReceipt?.(); offReceiptError?.(); container.replaceChildren(); };
 }
