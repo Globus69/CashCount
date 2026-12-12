@@ -150,6 +150,53 @@ iPhone steht.
 5. **W6 bleibt offen** — es ist die Alternative ohne Apple-Konto, braucht aber eine eigene
    Entscheidung zu E3.
 
+## Direktes WLAN oder Cloud — der Vergleich in der Praxis (Vorschlag, 12.12.2026)
+
+Der lokale Weg (W5a) ist umgesetzt und läuft. Die Frage ist, ob der **Cloud-Weg (W5b)**
+zusätzlich gebaut wird. Beides im Vergleich, mit den Kosten je Seite:
+
+| | **Direkt im WLAN (W5a, jetzt)** | **Cloud (W5b, CloudKit)** |
+| --- | --- | --- |
+| **Was gebraucht wird** | iPhone + Mac im selben Netz, Mac-App läuft | **bezahltes** Apple-Entwicklerprogramm, iCloud-Container, Deployment |
+| **Kosten** | keine | 99 USD/Jahr + zusätzlicher Aufwand (Entitlements, Datenbank, Push) |
+| **Was mit dem Bild passiert** | es bleibt im lokalen Netz (E3 unberührt) | es verlässt das Gerät (E3-Ausnahme, dokumentiert) |
+| **Tempo** | sofort (Sekunden) | Sekunden, aber über Umwege |
+| **Wenn der Mac aus ist** | der Beleg wartet auf dem iPhone und geht später raus | der Beleg liegt in der Cloud und kommt beim nächsten Start |
+| **Wenn das Netz trennt** | **bricht ab** — Gastnetze, VLANs, AP-Isolation | funktioniert überall |
+| **Bedienung** | PIN einmal eintragen, danach automatisch | derselbe PIN, aber die Kopplung hängt am Konto |
+| **Fehlerquellen** | Netzfreigabe, Bonjour, Firewall | Konto, Container, Entitlements, Deployment, iCloud |
+| **Stand** | fertig, am Gerät erprobt | offen, braucht das Konto |
+
+**Was für den direkten Weg spricht:** Er ist fertig, kostenlos und datensparsam. Der Beleg
+verlässt das Gerät nicht (E3 bleibt). Die Sitzung ist verschlüsselt (X25519 + ChaCha20), der
+PIN bestätigt die Kopplung. Der Mac muss nur laufen — ist er aus, wartet der Beleg auf dem
+iPhone und geht beim nächsten Verbindungsversuch raus.
+
+**Was gegen den direkten Weg spricht:** Er setzt voraus, dass beide Geräte ein Netz erreichen,
+in dem sie miteinander sprechen dürfen. In Gastnetzen, getrennten VLANs oder mit
+AP-Client-Isolation findet der Bonjour-Dienst den Mac nicht; die PIN verbindet nur, wenn der
+ direkte Weg grundsätzlich offen ist. Ohne den Mac am Start ist die Zustellung nicht möglich.
+
+**Was für den Cloud-Weg spricht:** Er ist die Antwort auf genau diese Fälle — er funktioniert
+von jedem Netz aus und liefert auch dann, wenn der Mac gerade nicht läuft. Er ist damit die
+robuste Ergänzung, nicht der Ersatz.
+
+**Was gegen den Cloud-Weg spricht:** Er setzt das bezahlte Konto voraus und ist damit an
+Stufe 2 des Konto-Strangs gebunden. Er braucht einen iCloud-Container, ein Deployment und
+zusätzliche Swift-Arbeit. Der Bildinhalt verlässt das Gerät — das ist eine bewusste Ausnahme
+von E3 und in E9 ausdrücklich so festgehalten. Er schafft neue Fehlerquellen (Entitlements,
+Container, iCloud), die lokal nicht existieren.
+
+**Vorschlag (noch nicht entschieden):** Der direkte Weg bleibt der **Regelweg** — er ist
+fertig, kostenlos und datensparsam. CloudKit wird **nur gebaut, wenn der direkte Weg im
+Alltag nicht trägt** (getrennte Netze, Mac nicht am Start). Die Entscheidung fällt mit dem
+Konto zusammen: Ist das bezahlte Programm aus anderen Gründen ohnehin gekauft (siehe
+`docs/account/KONTO-NACHSTE-SCHRITTE.md`), ist Stufe 2 nur noch Arbeit — aber keine, die
+jetzt etwas brennt.
+
+**Für die App-Erfahrung ist das nichts blockierend:** Scan, PIN und Übertragung laufen heute
+ohne Konto. Das Konto ist ein eigener Schritt.
+
 ## Entschieden
 
 - **E9 (12.12.2026):** W5 ist der nächste Strang (Paket R8 in `ITERATION.md`), in zwei Stufen:
@@ -159,11 +206,19 @@ iPhone steht.
   (das iPhone löscht erst, wenn der Mac bestätigt hat).
 - **E11 (12.12.2026):** Der Transport läuft über das Netz-Framework statt über Multipeer
   Connectivity; die Sitzung ist verschlüsselt.
+- **E13 (12.12.2026):** Die Kopplung läuft über einen **sechsstelligen PIN** statt über den
+  langen Code aus E12. Der Mac zeigt ihn im Bereich „Belege“, das iPhone trägt ihn einmal ein
+  und merkt ihn.
+- **E14 (12.12.2026):** Die iPhone-App zeigt die **PWA aus `src/`** statt der Desktop-Oberfläche;
+  die PWA bekommt den Knopf „Beleg scannen“ (Brücke zur nativen Kamera).
 
 ## Offen
 
 - Der **iCloud-Container-Name** und die Freigabe der beiden Bundle-IDs im Container
   (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.
+- **Die Übertragungsmethode ist noch nicht entschieden.** Der Vorschlag oben: direktes WLAN
+  als Regelweg, CloudKit (W5b) nur, wenn der direkte Weg im Alltag nicht trägt. Die
+  Entscheidung hängt am bezahlten Apple-Konto.
 - **W6** (PWA + GitHub): braucht eine eigene Entscheidung, weil der Bildinhalt in ein
   Git-Repository wandern würde.
 - Für **W4** (iCloud Drive + Shortcut) bleibt die Frage, ob der Bildinhalt in die iCloud darf.

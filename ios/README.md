@@ -1,10 +1,13 @@
-# CashCount — native iOS-Hülle (Paket R8a + R8b + R8c)
+# CashCount — native iOS-Hülle (Paket R8a–R8g)
 
-Die Hülle für das iPhone. Sie hostet die Web-Oberfläche des CashCount-Desktops in
-einer WebView und liefert sie über einen eigenen Server auf 127.0.0.1 aus — so wie
-die Mac-Hülle. Über der Oberfläche liegt eine native Leiste: sie startet den Scan
-mit der Dokumentenkamera von VisionKit (R8b) und schickt die aufgenommenen Belege
-über das lokale Netz an den Mac (R8c).
+Die Hülle für das iPhone. Sie liefert die **PWA aus `src/`** in einer WebView aus —
+also dieselbe Oberfläche, die auch auf GitHub Pages läuft — und stellt sie über
+einen eigenen Server auf 127.0.0.1 bereit. Die **Belegauswertung bleibt am Mac**.
+
+Über der PWA liegt eine native Leiste: sie startet den Scan mit der Dokumentenkamera
+von VisionKit (R8b), zeigt, wie viele Belege auf die Übertragung warten, und öffnet
+das Menü mit dem PIN und der Live-Version (R8f). Die PWA selbst hat ebenfalls einen
+Knopf „Beleg scannen“: er ruft über die Brücke die native Kamera (R8g).
 
 ## Stand
 
@@ -19,10 +22,18 @@ mit der Dokumentenkamera von VisionKit (R8b) und schickt die aufgenommenen Beleg
   (Bonjour) an den Mac — ohne Cloud, ohne Konto, nur im lokalen Netz, verschlüsselt.
   Der Mac legt sie ab, wertet sie aus und zeigt den Prüfbildschirm. Gelöscht wird
   ein Beleg auf dem iPhone erst, wenn der Mac ihn bestätigt hat.
+- **R8f — Kopplung:** Statt des langen Codes ein **sechsstelliger PIN**. Der Mac zeigt ihn
+  im Bereich „Belege“, das iPhone trägt ihn einmal ein und merkt ihn. Der PIN wandert in
+  die Ableitung des Sitzungsschlüssels: ohne den richtigen PIN kommt keine Sitzung zustande.
+- **R8g — PWA in der App:** Die App liefert `src/` statt der Desktop-Oberfläche aus. Der
+  lokale Server hört auf einem **festen Port** (54322) — nur bei gleichem Ursprung findet
+  die WebView ihren IndexedDB-Bestand wieder. Der Webdatenspeicher bleibt bestehen, der
+  Service Worker wird in der App nicht registriert. Die PWA bekommt den Knopf „Beleg
+  scannen“ (Brücke zur nativen Kamera) und zeigt den Übertragungsstand.
 
-Noch offen: die Datenhaltung auf dem iPhone (der Mac kennt die Daten, das iPhone
-noch nicht), ein App-Icon und die Übertragung in die Cloud (CloudKit, braucht ein
-bezahltes Apple-Entwicklerkonto).
+Noch offen: die Datenhaltung des iPhone-Bestands außerhalb von IndexedDB, ein App-Icon
+und die Übertragung in die Cloud (CloudKit, braucht ein bezahltes Apple-Entwicklerkonto —
+siehe `docs/account/KONTO-NACHSTE-SCHRITTE.md`).
 
 ## Bauen
 
@@ -30,6 +41,12 @@ bezahltes Apple-Entwicklerkonto).
     ./scripts/build-ios.sh          # erzeugt das Projekt und baut für den Simulator
     ./scripts/build-ios.sh --run    # zusätzlich: installieren und starten
     ./scripts/build-ios.sh --test   # zusätzlich: die Tests im Simulator ausführen
+
+Für ein echtes iPhone (mit Signatur):
+
+    CASHCOUNT_DEVELOPMENT_TEAM=<Team-ID> ./scripts/build-ios.sh --device <UDID>
+
+Die Team-ID kommt aus der Umgebung und steht nie im Repository.
 
 Voraussetzungen: Xcode (die Command Line Tools genügen für den Simulator-Build) und
 XcodeGen (`brew install xcodegen`).
@@ -85,18 +102,20 @@ ist damit kein Beleg mitlesbar.
 Die Übertragung braucht beide Apps im Vordergrund und dasselbe Netz. Sie läuft
 ohne Konto, ohne Cloud und ohne Internet.
 
-## Der Code: direkt zum Mac, ohne Suche
+## Der PIN: die Kopplung zum Mac
 
-Findet das iPhone den Mac nicht (getrennte Netze, gesperrte Multicasts), gibt es den **Code**.
-Der Mac zeigt ihn im Bereich „Belege“ — etwa `CC-192.168.1.112-54321-PPGHRR`.
+Findet das iPhone den Mac nicht (getrennte Netze, gesperrte Multicasts), hilft der **PIN**:
+Der Mac zeigt ihn im Bereich „Belege“ — sechs Ziffern, etwa `471823`.
 
-1. Auf dem iPhone das Kettensymbol in der Leiste antippen (zwischen Status und „Senden“).
-2. Den Code eintragen und „Verbinden“ wählen. Das iPhone verbindet sich damit direkt.
-3. Der Code bleibt gemerkt — nach dem Start ist nichts mehr einzutippen.
+1. Auf dem iPhone das Kettensymbol in der Leiste antippen (zwischen Status und „Senden“)
+   — es öffnet das Menü mit „PIN eingeben oder ändern“ und „Live-Version öffnen“.
+2. Den PIN eintragen und „Verbinden“ wählen.
+3. Der PIN bleibt gemerkt — nach dem Start ist nichts mehr einzutippen. Ohne PIN geht
+   nichts raus: der Mac nimmt nur Belege von einem Gerät an, das den PIN kennt.
 
-Das Kennwort im Code ist das zweite Paar der Sitzung: ohne das richtige Kennwort kommt keine
-Sitzung zustande, der Mac nimmt dann keinen Beleg an. Mit „Suche im Netz“ wird der Code
-gelöscht und der Mac wieder gesucht.
+Der PIN ist das zweite Paar der Sitzung: er wandert in die Ableitung des
+Sitzungsschlüssels. Stimmt er nicht, schlägt die erste Nachricht fehl („Der PIN passt nicht
+zu diesem Mac.“).
 
 ## Aufbau
 
@@ -106,7 +125,7 @@ gelöscht und der Mac wieder gesucht.
 | `Sources/CashCountiOS/AppDelegate.swift` | Einstieg der App |
 | `Sources/CashCountiOS/SceneDelegate.swift` | Szene und Fenster |
 | `Sources/CashCountiOS/WebHostViewController.swift` | lokaler Server, WebView, native Leiste |
-| `Sources/CashCountiOS/IOSBridge.swift` | die Brücke — derselbe Vertrag wie auf dem Mac |
+| `Sources/CashCountiOS/IOSBridge.swift` | die Brücke — derselbe Vertrag wie auf dem Mac; `receipt.scan` und `receipt.status` |
 | `Sources/CashCountiOS/ReceiptScanner.swift` | der Ablauf: Freigabe, VisionKit, Bestätigung, Aufbereitung |
 | `Sources/CashCountiOS/ScanQuality.swift` | die Beurteilung des Bildes |
 | `Sources/CashCountiOS/PendingReceipts.swift` | die Ablage der aufbereiteten Belege |
