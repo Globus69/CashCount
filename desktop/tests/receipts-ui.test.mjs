@@ -558,3 +558,29 @@ test('Ein falscher Betrag in einer Gruppe ist einzeln aenderbar und fliesst in d
     cleanup();
   } finally { f.close(); }
 });
+
+test('Reihenfolge nach Bon: Kategorie, Zuordnung und Zusammenfassung aendern sie nicht', () => {
+  const positionen = [
+    { id: '1', product: 'Milch', categoryIds: ['a'] }, { id: '2', product: 'Brot', categoryIds: [] },
+    { id: '3', product: 'Butter', categoryIds: ['b'] }, { id: '4', product: 'milch', categoryIds: ['a'] },
+  ];
+  const vorher = groupPositions(positionen).map(g => g.items.map(i => i.id));
+  assert.deepEqual(vorher, [['1', '4'], ['2'], ['3']], 'Gruppe steht beim ersten Auftreten');
+  const geaendert = positionen.map(p => p.id === '3' ? { ...p, categoryIds: ['c'] } : { ...p, categoryIds: ['z'] });
+  assert.deepEqual(groupPositions(geaendert).map(g => g.items.map(i => i.id)), vorher);
+});
+
+test('Kategoriewechsel haelt die Zeile an ihrer Stelle, hebt sie hervor und erhaelt die Scrollposition', async () => {
+  const f = fixture();
+  try {
+    const cleanup = await mitGruppen(f);
+    const namen = () => zeilen(f.container).map(z => z.attributes['aria-label']);
+    const vorher = namen();
+    f.container.scrollTop = 240;
+    await set(f.container, 'Kategorie', 'drug', 'change');
+    assert.deepEqual(namen(), vorher, 'gleiche Reihenfolge');
+    assert.equal(f.container.scrollTop, 240, 'Scrollposition erhalten');
+    assert.equal(zeilen(f.container).filter(z => z.className.includes('just-changed')).length, 1);
+    cleanup();
+  } finally { f.close(); }
+});

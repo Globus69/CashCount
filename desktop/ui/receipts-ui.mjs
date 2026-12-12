@@ -106,7 +106,11 @@ export function mount(container, ctx) {
   const centsOf = position => { try { return parseEuroCents(position.amount); } catch { return 0; } };
   // Gruppen, deren Einzelpositionen der Nutzer aufgeklappt hat (ueberlebt das Neuzeichnen).
   const offeneGruppen = new Set();
+  // Zuletzt geaenderte Gruppe: wird nach dem Neuzeichnen kurz hervorgehoben (statt zu springen).
+  let geaendert = null;
+  const markChanged = ids => { geaendert = ids[0] ?? null; };
   const setGroupCategory = (ids, categoryIds) => {
+    markChanged(ids);
     draft = { ...draft, positions: draft.positions.map(row => ids.includes(row.id) ? { ...row, categoryIds: [...categoryIds] } : row) };
   };
   const setDraft = next => { draft = { ...draft, ...next }; };
@@ -361,7 +365,13 @@ export function mount(container, ctx) {
     const many = items.length > 1;
     const sumCents = items.reduce((sum, item) => sum + centsOf(item), 0);
     const unsicher = items.some(item => item.unsicher && !item.amount.trim());
-    const row = el('section', undefined, 'panel stack rcv-row' + (unsicher ? ' rcv-unsure' : ''));
+    const hervorgehoben = geaendert !== null && ids.includes(geaendert);
+    const row = el('section', undefined, 'panel stack rcv-row' + (unsicher ? ' rcv-unsure' : '') + (hervorgehoben ? ' just-changed' : ''));
+    if (hervorgehoben) {
+      geaendert = null;
+      const timer = setTimeout(() => { row.className = row.className.split(' ').filter(name => name !== 'just-changed').join(' '); }, 1500);
+      timer.unref?.();
+    }
     row.setAttribute('aria-label', 'Position ' + (index + 1) + ': ' + (first.product || 'ohne Namen')
       + (many ? ', ' + items.length + ' gleiche Positionen' : ''));
 
@@ -957,7 +967,13 @@ export function mount(container, ctx) {
     }
     root.append(verbindung);
 
+    // Neuzeichnen darf nicht nach oben springen: Scrollpositionen sichern und wiederherstellen.
+    const scrolls = [];
+    for (let node = container; node; node = node.parentNode) if (node.scrollTop) scrolls.push([node, node.scrollTop]);
+    const seite = globalThis.document?.scrollingElement;
+    if (seite?.scrollTop && !scrolls.some(([node]) => node === seite)) scrolls.push([seite, seite.scrollTop]);
     container.replaceChildren(root);
+    for (const [node, top] of scrolls) node.scrollTop = top;
   }
 
   const unsubscribe = ctx.subscribe(render);

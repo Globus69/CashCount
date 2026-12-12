@@ -134,3 +134,4 @@
 .todo-ideas h3{margin:0 0 4px}
 .todo-ideas ul{margin:0;padding-left:18px}
 .todo-ideas li{margin:2px 0}
+.rcv-row.just-changed{animation:rcv-flash 1.5s ease-out}@keyframes rcv-flash{from{background:rgba(255,214,10,.35)}to{background:transparent}}
