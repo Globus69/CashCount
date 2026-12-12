@@ -39,6 +39,28 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "1B8B1B97D9B1C5D1E9E2CAD1"
+               BuildableName = "CashCountiOSTests.xctest"
+               BlueprintName = "CashCountiOSTests"
+               ReferencedContainer = "container:CashCountiOS.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "9EB9B9B93DF990F4EF7C99C4"
+               BuildableName = "CashCountiOSUITests.xctest"
+               BlueprintName = "CashCountiOSUITests"
+               ReferencedContainer = "container:CashCountiOS.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>
