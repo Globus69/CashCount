@@ -63,3 +63,42 @@ targets:
         PRODUCT_MODULE_NAME: CashCountiOS
         INFOPLIST_FILE: Sources/CashCountiOS/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+    scheme:
+      testTargets:
+        - CashCountiOSTests
+        - CashCountiOSUITests
+  CashCountiOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/CashCountiOSUITests
+    dependencies:
+      - target: CashCountiOS
+    configFiles:
+      Debug: config/Signing.xcconfig
+      Release: config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID_PREFIX).$(APP_SLUG).$(APP_ID_SUFFIX).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CashCountiOS
+  CashCountiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/CashCountiOSTests
+    dependencies:
+      - target: CashCountiOS
+      - package: CashCountKit
+    configFiles:
+      Debug: config/Signing.xcconfig
+      Release: config/Signing.xcconfig
+    settings:
+      base:
+        # Die Kennung wird aus derselben Quelle abgeleitet wie die der App.
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID_PREFIX).$(APP_SLUG).$(APP_ID_SUFFIX).tests
+        GENERATE_INFOPLIST_FILE: YES
+        # Die App heisst CashCount (PRODUCT_NAME), das Target CashCountiOS -
+        # darum steht der Test-Host hier ausdruecklich.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/CashCount.app/CashCount
+        BUNDLE_LOADER: $(TEST_HOST)
