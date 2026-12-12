@@ -16,14 +16,16 @@ final class ScanFlowUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        let taste = app.buttons["Beleg scannen"]
+        // Die PWA traegt ebenfalls einen Knopf „Beleg scannen". Deshalb wird
+        // hier ueber die Kennung der nativen Leiste gesucht.
+        let taste = app.buttons["scanBar.scan"]
         XCTAssertTrue(taste.waitForExistence(timeout: 20), "Die Scan-Leiste muss erscheinen.")
         // Der Knopf zaehlt die wartenden Belege mit („Senden“ oder „2 senden“).
-        let senden = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'senden'")).firstMatch
+        let senden = app.buttons["scanBar.send"]
         XCTAssertTrue(senden.waitForExistence(timeout: 10), "Die Leiste muss den Weg zum Mac zeigen.")
 
         // Die Leiste zeigt den Zustand der Verbindung zum Mac.
-        let zustand = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'Mac' OR label == 'Bereit'")).firstMatch
+        let zustand = app.staticTexts["scanBar.status"]
         XCTAssertTrue(zustand.waitForExistence(timeout: 10),
                       "Die Leiste muss den Zustand der Verbindung zeigen.")
 

@@ -46,6 +46,10 @@ final class ScanBarView: UIView {
         configuration.imagePadding = 6
         configuration.cornerStyle = .medium
         button.configuration = configuration
+        // Eigene Kennungen: in der App gibt es zwei gleichnamige Knöpfe
+        // ("Beleg scannen" in der PWA und in der Leiste). Die Kennung macht
+        // sie fuer die Oberflächentests eindeutig.
+        button.accessibilityIdentifier = "scanBar.scan"
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in self?.onScan?() }, for: .touchUpInside)
 
@@ -54,6 +58,7 @@ final class ScanBarView: UIView {
         linkButton.setImage(UIImage(systemName: "link"), for: .normal)
         linkButton.tintColor = .tintColor
         linkButton.accessibilityLabel = "Verbindung und Live-Version"
+        linkButton.accessibilityIdentifier = "scanBar.menu"
         linkButton.translatesAutoresizingMaskIntoConstraints = false
         linkButton.addAction(UIAction { [weak self] _ in self?.onConnect?() }, for: .touchUpInside)
 
@@ -74,10 +79,12 @@ final class ScanBarView: UIView {
         status.lineBreakMode = .byTruncatingTail
         status.adjustsFontSizeToFitWidth = true
         status.minimumScaleFactor = 0.8
+        status.accessibilityIdentifier = "scanBar.status"
         status.translatesAutoresizingMaskIntoConstraints = false
 
         // Die Leiste ist schmal. Der Sendeknopf darf nie beschneiden werden,
         // die Statuszeile weicht ihm: sie schrumpft und kuerzt ihren Text.
+        sendButton.accessibilityIdentifier = "scanBar.send"
         sendButton.setContentHuggingPriority(.required, for: .horizontal)
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         linkButton.setContentHuggingPriority(.required, for: .horizontal)

@@ -2,17 +2,24 @@ import CashCountKit
 import UIKit
 import WebKit
 
-/// Die iOS-Hülle: sie liefert die Web-Oberfläche aus dem eigenen Bundle aus und
-/// lädt sie in eine WebView.
+/// Die iOS-Hülle: sie liefert die PWA aus dem eigenen Bundle aus und lädt sie
+/// in eine WebView.
 ///
-/// Der Server bindet 127.0.0.1 - wie auf dem Mac. Dadurch hat die Oberfläche
-/// denselben Ursprung wie dort, und der lokale Speicher (IndexedDB) verhält
-/// sich wie erwartet. Die WebView darf ausschließlich diesen Server besuchen.
+/// Ausgeliefert wird der Ordner „src" — die PWA, die auch auf GitHub Pages
+/// läuft. Die App zeigt damit dieselbe Oberfläche wie die Live-Version; die
+/// Auswertung der Belege bleibt am Mac.
 ///
-/// Über der Oberfläche liegt die native Leiste: sie startet den Scan mit der
-/// Dokumentenkamera (R8b) und zeigt, wie viele Belege auf die Übertragung
-/// warten (R8c).
-final class WebHostViewController: UIViewController, WKNavigationDelegate {
+/// Der Server bindet 127.0.0.1 mit einem festen Port. Der feste Port ist
+/// wichtig: nur bei gleichem Ursprung (http://127.0.0.1:54322) findet die
+/// WebView ihren IndexedDB-Bestand wieder — sonst wäre die App nach jedem
+/// Start leer.
+///
+/// Unter der Oberfläche liegt die native Leiste: sie startet den Scan mit der
+/// Dokumentenkamera (R8b), zeigt, wie viele Belege auf die Übertragung warten
+/// (R8c), und öffnet das Menü mit dem PIN und der Live-Version.
+final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBridgeHost {
+    /// Der feste Port des lokalen Servers — er hält den Ursprung stabil.
+    static let webPort: UInt16 = 54322
     private var server: LocalHTTPServer?
     private var webView: WKWebView?
     private var scanBar: ScanBarView?
@@ -23,6 +30,8 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
     /// Der letzte Stand der wartenden Belege — damit ein neuer Beleg
     /// erkannt wird.
     private var letzterStand = 0
+    /// Der laufende Scan-Aufruf aus der Oberflaeche (Antwort steht noch aus).
+    private var scanAufruf: String?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -37,7 +46,13 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
     private func startHosting() {
         do {
             guard let resources = Bundle.main.resourceURL else { throw NativeError.io("App-Ressourcen fehlen") }
-            let server = try LocalHTTPServer(resourceDirectory: resources)
+            // Die PWA liegt im Bundle unter "src".
+            let root = resources.appendingPathComponent("src", isDirectory: true)
+            // Die GitHub-API ist erlaubt: die PWA gleicht ihren Bestand über
+            // das private Repository mit dem Mac ab.
+            let server = try LocalHTTPServer(resourceDirectory: root,
+                                             port: Self.webPort,
+                                             connectSources: ["https://api.github.com"])
             let entry = try server.start()
             self.server = server
 
@@ -48,7 +63,9 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
                                                  forMainFrameOnly: true))
             let configuration = WKWebViewConfiguration()
             configuration.userContentController = controller
-            configuration.websiteDataStore = .nonPersistent()
+            // Der Speicher muss bestehen bleiben: die PWA hält ihren Bestand
+            // im IndexedDB, und der lebt am Ursprung.
+            configuration.websiteDataStore = .default()
             configuration.defaultWebpagePreferences.allowsContentJavaScript = true
             let webView = WKWebView(frame: view.bounds, configuration: configuration)
             webView.navigationDelegate = self
@@ -75,6 +92,19 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
 
             self.webView = webView
             bridge.attach(webView: webView, port: server.port)
+            bridge.host = self
+            scanner.onFinish = { [weak self] aufgenommen in
+                guard let self else { return }
+                // Die PWA wartet auf diese Antwort: erst jetzt ist der
+                // Aufruf aus der Oberflaeche beantwortet.
+                if let callId = self.scanAufruf {
+                    self.scanAufruf = nil
+                    var stand = self.bridgeTransferStatus()
+                    stand["scanned"] = aufgenommen
+                    self.bridge.settle(id: callId, result: stand, error: nil)
+                }
+                if !aufgenommen { return }
+            }
             scanner.onChange = { [weak self] count in
                 guard let self else { return }
                 self.scanBar?.update(pending: count, state: self.transferState)
@@ -119,6 +149,22 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
         } catch {
             showFailure(error)
         }
+    }
+
+    // MARK: - Die Brücke
+
+    /// Die Oberfläche will einen Beleg aufnehmen: die Dokumentenkamera öffnet
+    /// sich. Die Antwort kommt später — der Nutzer fotografiert erst.
+    func bridgeStartScan(callId: String) {
+        scanAufruf = callId
+        scanner.start(from: self)
+    }
+
+    /// Der Stand für die Oberfläche: wartende Belege und die Verbindung zum Mac.
+    func bridgeTransferStatus() -> [String: Any] {
+        ["pending": transfer.pendingCount(),
+         "connected": transferState == .connected,
+         "state": transferState.label]
     }
 
     /// Der PIN vom Mac: sechs Ziffern aus dem Bereich „Belege“. Er wird

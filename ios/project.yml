@@ -35,19 +35,11 @@ targets:
       - path: ../desktop/native/BridgeBootstrap.swift
       - path: ../desktop/native/BridgeValidation.swift
       - path: ../desktop/native/LocalHTTPServer.swift
-      # Die Web-Oberflaeche: index.html, ui/ und core/ liegen danach im
-      # Bundle-Root und werden von dort ausgeliefert (127.0.0.1).
-      - path: ../desktop/index.html
-        buildPhase: resources
-      - path: ../desktop/ui
+      # Die PWA aus src/: index.html, js/, css/ und icons/. Sie landet als
+      # Ordner "src" im Bundle und wird von dort ausgeliefert (127.0.0.1).
+      # Die iPhone-App zeigt also dieselbe Oberflaeche wie die Live-Version.
+      - path: ../src
         type: folder
-        buildPhase: resources
-      - path: ../desktop/core
-        type: folder
-        buildPhase: resources
-      # Die Konto-Konfiguration wird von core/accounts.mjs importiert - ohne
-      # diese Datei startet die Oberflaeche nicht.
-      - path: ../desktop/config.mjs
         buildPhase: resources
     dependencies:
       - package: CashCountKit
