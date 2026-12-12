@@ -89,10 +89,12 @@ const directionOfTransaction = transaction => (
 export async function findDuplicates(rows, options = {}) {
   const {
     transactions = [],
+    transfers = [],
     accountId = null,
     toleranceDays = DUPLICATE_TOLERANCE_DAYS,
   } = options;
   const list = Array.isArray(rows) ? rows : [];
+  const transferList = Array.isArray(transfers) ? transfers : [];
 
   const prints = await Promise.all(list.map(async row => ({
     base: await importFingerprint(row),
@@ -114,10 +116,16 @@ export async function findDuplicates(rows, options = {}) {
     entry.fingerprint = entry.colliding ? `${entry.base}#${occurrence}` : entry.base;
   }
 
+  // Bekannte Fingerprints aus Buchungen und Umbuchungen. Die Anzahl je
+  // Fingerprint dient der Toleranz fuer alte Importe, die nur den Basis-Fingerprint
+  // ohne Suffix #n gespeichert haben.
   const known = new Map();
-  for (const transaction of transactions) {
-    const value = transaction?.import?.fingerprint;
-    if (typeof value === 'string' && value && !known.has(value)) known.set(value, transaction);
+  const knownCounts = new Map();
+  for (const record of [...transactions, ...transferList]) {
+    const value = record?.import?.fingerprint;
+    if (typeof value !== 'string' || !value) continue;
+    if (!known.has(value)) known.set(value, record);
+    knownCounts.set(value, (knownCounts.get(value) ?? 0) + 1);
   }
 
   const results = [];
@@ -130,7 +138,13 @@ export async function findDuplicates(rows, options = {}) {
     let status = 'new';
     let match = null;
 
-    const existing = known.get(fingerprint);
+    let existing = known.get(fingerprint);
+    // Alte Importe haben bei Kollisionen nur den Basis-Fingerprint gespeichert:
+    // die n-te gleiche Zeile gilt als bekannt, wenn der Basis-Fingerprint
+    // mindestens n-mal vorkommt.
+    if (!existing && colliding && occurrence <= (knownCounts.get(prints[index].base) ?? 0)) {
+      existing = known.get(prints[index].base);
+    }
     if (existing) {
       status = 'duplicate';
       match = {
@@ -138,6 +152,7 @@ export async function findDuplicates(rows, options = {}) {
         transactionId: existing.id,
         reason: 'gleicher Fingerprint',
       };
+      if (transferList.includes(existing)) match.transferId = existing.id;
     } else if (accountId !== null && day !== null) {
       const candidate = transactions.find(transaction => (
         transaction
@@ -148,12 +163,28 @@ export async function findDuplicates(rows, options = {}) {
         && dayNumber(transaction.date) !== null
         && Math.abs(dayNumber(transaction.date) - day) <= toleranceDays
       ));
+      const transferCandidate = candidate ? null : transferList.find(transfer => (
+        transfer
+        && typeof transfer.id === 'string'
+        && Math.abs(Number(transfer.amountCents ?? 0)) === amount
+        && (transfer.fromAccountId === accountId || transfer.toAccountId === accountId)
+        && dayNumber(transfer.date) !== null
+        && Math.abs(dayNumber(transfer.date) - day) <= toleranceDays
+      ));
       if (candidate) {
         status = 'possible';
         match = {
           source: 'ledger',
           transactionId: candidate.id,
           reason: 'gleicher Betrag und gleiches Konto, Datum innerhalb der Toleranz',
+        };
+      } else if (transferCandidate) {
+        status = 'possible';
+        match = {
+          source: 'ledger',
+          transactionId: transferCandidate.id,
+          transferId: transferCandidate.id,
+          reason: 'gleicher Betrag, eigene Umbuchung am Konto, Datum innerhalb der Toleranz',
         };
       }
     }

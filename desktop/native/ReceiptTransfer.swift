@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Der Empfänger auf dem Mac: nimmt Belege vom iPhone an.
 ///
@@ -48,15 +49,54 @@ final class MacReceiptTransfer {
         receiver.start()
     }
 
-    /// Der PIN — einmal erzeugt und dann gemerkt.
+    private static let pinService = "de.sws.cashcount.budget.pin"
+    private static let pinAccount = "mac-pairing"
+    private static let alterSchluessel = "cashcount.transfer.pin"
+
+    private static func pinQuery() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: pinService,
+         kSecAttrAccount as String: pinAccount]
+    }
+
+    private static func pinAusKeychain() -> String? {
+        var query = pinQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data, let text = String(data: data, encoding: .utf8) else { return nil }
+        return ReceiptTransferPairing.normalizePin(text)
+    }
+
+    /// Legt den PIN in die Keychain (nur dieses Gerät). Gibt zurück, ob es gelang.
+    private static func pinInKeychainSchreiben(_ pin: String) -> Bool {
+        SecItemDelete(pinQuery() as CFDictionary)
+        var attributes = pinQuery()
+        attributes[kSecValueData as String] = Data(pin.utf8)
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Der PIN — einmal erzeugt und dann in der Keychain gemerkt. Ein früher in den
+    /// UserDefaults abgelegter PIN wird einmalig übernommen (gleicher Wert, die
+    /// bestehende Kopplung bleibt gültig) und erst nach erfolgreichem Schreiben dort
+    /// entfernt. Scheitert die Keychain, bleibt der alte Eintrag stehen.
     private static func gespeicherterPin() -> String {
-        let schluessel = "cashcount.transfer.pin"
-        if let vorhanden = UserDefaults.standard.string(forKey: schluessel),
-           let normal = ReceiptTransferPairing.normalizePin(vorhanden) {
+        if let vorhanden = pinAusKeychain() {
+            UserDefaults.standard.removeObject(forKey: alterSchluessel)
+            return vorhanden
+        }
+        if let alt = UserDefaults.standard.string(forKey: alterSchluessel),
+           let normal = ReceiptTransferPairing.normalizePin(alt) {
+            if pinInKeychainSchreiben(normal) { UserDefaults.standard.removeObject(forKey: alterSchluessel) }
             return normal
         }
         let neu = ReceiptTransferPairing.makePin()
-        UserDefaults.standard.set(neu, forKey: schluessel)
+        if !pinInKeychainSchreiben(neu) {
+            // Ohne Keychain bleibt der PIN über Starts stabil, indem er wie bisher gemerkt wird.
+            UserDefaults.standard.set(neu, forKey: alterSchluessel)
+        }
         return neu
     }
 }

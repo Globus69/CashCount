@@ -328,7 +328,6 @@
     await DB.open();
     await DB.ensureSeed(CONFIG);
     Sync.init(CONFIG, { afterPull: reload, onStatus: (m) => status(m) });
-    if (Sync.isEnabled()) await Sync.syncNow('start');
     await reload();
 
     $('#addGroupBtn').addEventListener('click', () => {
@@ -341,6 +340,8 @@
     $('#addIncomeBtn').addEventListener('click', () =>
       addCategory({ type: 'income', group: null, name: 'Neue Einnahme', icon: '💰', color: '#16a34a' }));
     $('#dbResetBtn').addEventListener('click', resetDatabase);
+    // Sync erst nach dem Rendern und ohne zu warten (kein Blockieren am Netz).
+    if (Sync.isEnabled()) Sync.syncNow('start');
   }
 
   init().catch((e) => { console.error(e); status('Fehler: ' + e.message); });

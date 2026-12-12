@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="CashCount">
@@ -224,6 +224,12 @@
         <p class="muted" id="syncStatus"></p>
       </div>
 
+      <div class="card" id="snapshotCard" hidden>
+        <h2>Automatische Sicherungen</h2>
+        <p class="muted">Vor jedem Überschreiben der Daten (Import, Sync) legt die App selbst eine Sicherung an.</p>
+        <div id="snapshotList" class="catlist"></div>
+      </div>
+
       <div class="card">
         <h2>Daten</h2>
         <div class="datagrid">
@@ -251,10 +257,10 @@
 
   <!-- Bearbeiten-Overlay -->
   <div class="overlay" id="editOverlay" hidden>
-    <div class="sheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Eintrag bearbeiten">
       <h2>Eintrag bearbeiten</h2>
       <div class="amount">
-        <input id="editAmount" class="amount__input" inputmode="decimal" placeholder="0,00">
+        <input id="editAmount" class="amount__input" inputmode="decimal" placeholder="0,00" aria-label="Betrag">
         <span class="amount__cur">€</span>
       </div>
       <div class="typetoggle" id="editType">
@@ -277,7 +283,7 @@
 
   <!-- Kategorie-Overlay -->
   <div class="overlay" id="catOverlay" hidden>
-    <div class="sheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Kategorie bearbeiten">
       <h2 id="catSheetTitle">Kategorie</h2>
       <div class="row">
         <input id="catIcon" class="field field--icon" placeholder="🛒" maxlength="2" aria-label="Emoji">
@@ -306,10 +312,10 @@
 
   <!-- Wiederkehrend-Overlay -->
   <div class="overlay" id="recurOverlay" hidden>
-    <div class="sheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Wiederkehrender Eintrag">
       <h2>Wiederkehrender Eintrag</h2>
       <div class="amount">
-        <input id="recurAmount" class="amount__input" inputmode="decimal" placeholder="0,00">
+        <input id="recurAmount" class="amount__input" inputmode="decimal" placeholder="0,00" aria-label="Betrag">
         <span class="amount__cur">€</span>
       </div>
       <div class="typetoggle" id="recurType">

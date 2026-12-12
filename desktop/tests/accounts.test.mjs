@@ -104,3 +104,14 @@ test('unknown imported account references cannot be silently assigned to new IDs
   before.ledger.settings.defaultAccountId = 'unknown-id';
   assert.throws(() => reconcileAdditionalAccounts(before, config));
 });
+
+test('accountBalanceAt: Zielkonto zaehlt toAmountCents (Mehrwaehrung)', async () => {
+  const { accountBalanceAt } = await import('../core/accounts.mjs');
+  const data = { ledger: {
+    accounts: [{ id: 'a', startBalanceCents: 10000 }, { id: 'b', startBalanceCents: 0 }],
+    transactions: [],
+    transfers: [{ id: 't', date: '2026-01-05', fromAccountId: 'a', toAccountId: 'b', amountCents: 1000, toAmountCents: 900, toCurrency: 'USD' }],
+  } };
+  assert.equal(accountBalanceAt(data, 'a', '2026-01-31'), 9000);
+  assert.equal(accountBalanceAt(data, 'b', '2026-01-31'), 900);
+});

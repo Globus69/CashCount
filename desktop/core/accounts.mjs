@@ -119,7 +119,7 @@ export function accountBalanceAt(data, accountId, date, { beginning = false } = 
   for (const tx of data.ledger.transfers) {
     if (!included(tx)) continue;
     if (tx.fromAccountId === accountId) total -= BigInt(tx.amountCents);
-    if (tx.toAccountId === accountId) total += BigInt(tx.amountCents);
+    if (tx.toAccountId === accountId) total += BigInt(tx.toAmountCents ?? tx.amountCents);
   }
   return safeBigCents(total);
 }

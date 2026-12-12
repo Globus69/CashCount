@@ -1,6 +1,57 @@
 import Foundation
 import Network
 
+/// Begrenzt, wie viele neue Verbindungen in einem Zeitfenster angenommen
+/// werden. Die Uhr ist einsetzbar, damit sich das ohne Netz und ohne Warten
+/// prüfen lässt.
+struct ConnectionRateLimiter {
+    let maxCount: Int
+    let window: TimeInterval
+    private let now: () -> TimeInterval
+    private var stamps: [TimeInterval] = []
+
+    init(maxCount: Int, window: TimeInterval,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.maxCount = maxCount
+        self.window = window
+        self.now = now
+    }
+
+    /// Meldet, ob eine neue Verbindung angenommen werden darf, und zählt sie.
+    mutating func allow() -> Bool {
+        let jetzt = now()
+        stamps.removeAll { jetzt - $0 >= window }
+        guard stamps.count < maxCount else { return false }
+        stamps.append(jetzt)
+        return true
+    }
+}
+
+/// Merkt sich, welche Sitzung welchen Beleg geschickt hat, damit die
+/// Quittung bei genau dieser Sitzung ankommt.
+struct ReceiptAckRouter<Session: AnyObject> {
+    private var sitzungen: [String: Session] = [:]
+
+    var count: Int { sitzungen.count }
+
+    mutating func record(id: String, session: Session) {
+        sitzungen[id] = session
+    }
+
+    /// Die Sitzung zum Beleg (die Zuordnung wird verbraucht). Ohne Zuordnung
+    /// gilt der Ersatz.
+    mutating func route(id: String, fallback: Session?) -> Session? {
+        sitzungen.removeValue(forKey: id) ?? fallback
+    }
+
+    /// Räumt alle Zuordnungen einer verlorenen Sitzung auf.
+    mutating func remove(session: Session) {
+        sitzungen = sitzungen.filter { $0.value !== session }
+    }
+
+    mutating func removeAll() { sitzungen.removeAll() }
+}
+
 /// Die Übertragung über das Netz-Framework: Punkt zu Punkt über WLAN, ohne
 /// Server, ohne Cloud und ohne Apple-Konto.
 ///
@@ -25,13 +76,15 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         case sender
     }
 
-    public private(set) var state: ReceiptTransferState = .idle {
+    /// Der Zustand — nur auf `queue` verändern; von außen thread-sicher lesbar.
+    private var aktuellerZustand: ReceiptTransferState = .idle {
         didSet {
-            guard state != oldValue else { return }
-            let aktuell = state
+            guard aktuellerZustand != oldValue else { return }
+            let aktuell = aktuellerZustand
             DispatchQueue.main.async { [weak self] in self?.onStateChange?(aktuell) }
         }
     }
+    public var state: ReceiptTransferState { aufQueue { aktuellerZustand } }
     public var onStateChange: ((ReceiptTransferState) -> Void)?
     public var onMessage: ((ReceiptTransferMessage) -> Void)?
 
@@ -42,9 +95,12 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
     /// Schluesselaustausch.
     private let secret: String
     private let queue = DispatchQueue(label: "de.sws.cashcount.transfer")
+    /// Erkennt, ob der Code schon auf `queue` läuft (vermeidet Deadlocks).
+    private let queueKey = DispatchSpecificKey<Void>()
 
     /// Der Port, auf dem der Mac hört. Nach dem Start bekannt.
-    public private(set) var port: UInt16?
+    public var port: UInt16? { aufQueue { aktuellerPort } }
+    private var aktuellerPort: UInt16?
     /// Der gewünschte Port — fest, damit die Kopplung wiederauffindbar bleibt.
     private let gewuenschterPort: UInt16?
 
@@ -65,12 +121,22 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     /// Der Mac: die angenommenen Verbindungen, jede mit eigenem Schlüssel.
     private var sitzungen: [ObjectIdentifier: Sitzung] = [:]
-    /// Der Mac: die Sitzung, von der der letzte Beleg kam — sie bekommt die
-    /// Bestätigung.
+    /// Der Mac: die Sitzung, von der der letzte Beleg kam — Ersatz, wenn ein
+    /// Beleg keiner Sitzung zugeordnet ist.
     private var letzteSitzung: Sitzung?
+    /// Der Mac: Beleg-Kennung zu Sitzung, damit die Quittung zurückfindet.
+    private var quittungen = ReceiptAckRouter<Sitzung>()
+    /// Der Mac: höchstens 10 neue Verbindungen pro 60 s.
+    private var verbindungsrate = ConnectionRateLimiter(maxCount: 10, window: 60)
+    /// Der Mac: höchstens so viele Sitzungen gleichzeitig.
+    private static let maxSitzungen = 3
+    /// Der Mac: so lange darf ein Schlüssel-Austausch dauern.
+    private static let austauschFrist: Double = 20
+    /// Das iPhone: zählt hoch, wenn ein Wiederverbindungs-Timer ungültig wird.
+    private var wiederverbindungsToken = 0
 
     /// Eine Verbindung mit ihrem Schlüssel und ihrem Puffer.
-    private final class Sitzung {
+    final class Sitzung {
         let connection: NWConnection
         /// Der Sitzungsschlüssel — nil, solange der Austausch läuft.
         var key: ReceiptTransferCipher.SessionKey?
@@ -88,21 +154,65 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         self.secret = secret
         self.gewuenschterPort = port
         super.init()
+        queue.setSpecific(key: queueKey, value: ())
     }
 
+    /// Führt die Arbeit auf `queue` aus: direkt, wenn schon dort, sonst
+    /// synchron (aufgerufen wird von Main, nie aus einem Handler auf `queue`).
+    private func aufQueue<T>(_ arbeit: () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            return try arbeit()
+        }
+        return try queue.sync(execute: arbeit)
+    }
 
     public func start() {
-        switch role {
-        case .receiver:
-            hoeren()
-        case .sender:
-            // Das eigene Schlüsselpaar braucht es für den Schlüsselaustausch.
-            eigenesSchluesselpaar = ReceiptTransferCipher.KeyPair()
-            suchen()
+        aufQueue {
+            switch role {
+            case .receiver:
+                hoeren()
+            case .sender:
+                // Das eigene Schlüsselpaar braucht es für den Schlüsselaustausch.
+                eigenesSchluesselpaar = ReceiptTransferCipher.KeyPair()
+                suchen()
+            }
+        }
+    }
+
+    /// Das iPhone: sofort neu verbinden, statt auf den Timer zu warten (z. B.
+    /// wenn die App wieder in den Vordergrund kommt). Ist der letzte Mac
+    /// bekannt, wird direkt zu ihm verbunden, sonst die Suche neu gestartet.
+    /// Ohne Wirkung beim Mac, vor `start()` und wenn schon verbunden.
+    public func reconnectNow() {
+        aufQueue {
+            guard role == .sender, eigenesSchluesselpaar != nil,
+                  aktuellerZustand != .connected else { return }
+            // Offene Wiederverbindungs-Timer werden ungültig.
+            wiederverbindungsToken &+= 1
+            connection?.cancel()
+            connection = nil
+            sitzungsschluessel = nil
+            framing = ReceiptTransferFraming()
+            if let endpunkt = letzterEndpunkt {
+                aktuellerZustand = .searching
+                verbinden(mit: endpunkt)
+            } else {
+                browser?.cancel()
+                browser = nil
+                suchen()
+            }
         }
     }
 
     public func stop() {
+        aufQueue { stoppen() }
+    }
+
+    private func stoppen() {
+        wiederverbindungsToken &+= 1
+        letzterEndpunkt = nil
+        eigenesSchluesselpaar = nil
+        quittungen.removeAll()
         listener?.cancel()
         listener = nil
         browser?.cancel()
@@ -113,11 +223,15 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         sitzungen.removeAll()
         letzteSitzung = nil
         sitzungsschluessel = nil
-        state = .idle
+        aktuellerZustand = .idle
     }
 
     public func send(_ message: ReceiptTransferMessage) throws {
         let daten = try message.encoded()
+        try aufQueue { try sendenAufQueue(message, daten: daten) }
+    }
+
+    private func sendenAufQueue(_ message: ReceiptTransferMessage, daten: Data) throws {
         switch role {
         case .sender:
             guard let verbindung = connection, verbindung.state == .ready else {
@@ -128,8 +242,15 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             }
             sendRaw(try key.seal(daten), auf: verbindung)
         case .receiver:
-            // Der Mac antwortet der Sitzung, von der der letzte Beleg kam.
-            guard let sitzung = letzteSitzung, let key = sitzung.key else {
+            // Die Quittung geht an die Sitzung, die den Beleg geschickt hat;
+            // nur ohne Zuordnung an die zuletzt aktive.
+            var ziel: Sitzung?
+            if case .acknowledged(let id) = message {
+                ziel = quittungen.route(id: id, fallback: letzteSitzung)
+            } else {
+                ziel = letzteSitzung
+            }
+            guard let sitzung = ziel, let key = sitzung.key else {
                 throw ReceiptTransferError.noPeer
             }
             sendRaw(try key.seal(daten), in: sitzung)
@@ -160,20 +281,20 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             }
             listener.start(queue: queue)
             self.listener = listener
-            state = .searching
+            aktuellerZustand = .searching
         } catch {
-            state = .failed("Der Mac konnte sich nicht anmelden: \(error.localizedDescription)")
+            aktuellerZustand = .failed("Der Mac konnte sich nicht anmelden: \(error.localizedDescription)")
         }
     }
 
     private func hoerzustand(_ zustand: NWListener.State) {
         switch zustand {
         case .ready:
-            port = listener?.port?.rawValue
+            aktuellerPort = listener?.port?.rawValue
         case .failed(let fehler):
-            state = .failed("Der Mac konnte sich nicht anmelden: \(fehler.localizedDescription)")
+            aktuellerZustand = .failed("Der Mac konnte sich nicht anmelden: \(fehler.localizedDescription)")
         case .cancelled:
-            state = .idle
+            aktuellerZustand = .idle
         default:
             break
         }
@@ -181,6 +302,11 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
 
     /// Nimmt eine Verbindung vom iPhone an.
     private func uebernehmen(_ connection: NWConnection) {
+        // Zu viele neue Verbindungen oder Sitzungen: sofort schließen.
+        guard verbindungsrate.allow(), sitzungen.count < Self.maxSitzungen else {
+            connection.cancel()
+            return
+        }
         let sitzung = Sitzung(connection: connection)
         sitzungen[ObjectIdentifier(connection)] = sitzung
         connection.stateUpdateHandler = { [weak self] zustand in
@@ -188,6 +314,12 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         }
         connection.start(queue: queue)
         receive(in: sitzung)
+        // Ohne gültigen Schlüssel-Austausch binnen der Frist wird geschlossen.
+        queue.asyncAfter(deadline: .now() + Self.austauschFrist) { [weak self] in
+            guard let self, sitzung.key == nil,
+                  self.sitzungen[ObjectIdentifier(connection)] === sitzung else { return }
+            self.verbindungVerloren(sitzung)
+        }
     }
 
     private func empfaengerzustand(_ zustand: NWConnection.State, sitzung: Sitzung) {
@@ -212,13 +344,13 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         }
         browser.start(queue: queue)
         self.browser = browser
-        state = .searching
+        aktuellerZustand = .searching
     }
 
     private func suchzustand(_ zustand: NWBrowser.State) {
         switch zustand {
         case .failed(let fehler):
-            state = .failed("Das iPhone konnte den Mac nicht suchen: \(fehler.localizedDescription)")
+            aktuellerZustand = .failed("Das iPhone konnte den Mac nicht suchen: \(fehler.localizedDescription)")
         default:
             break
         }
@@ -239,14 +371,16 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         letzterEndpunkt = endpunkt
         let verbindung = NWConnection(to: endpunkt, using: Self.parameter())
         verbindung.stateUpdateHandler = { [weak self] zustand in
-            self?.sendenzustand(zustand)
+            self?.sendenzustand(zustand, verbindung: verbindung)
         }
         verbindung.start(queue: queue)
         connection = verbindung
         receive(in: verbindung)
     }
 
-    private func sendenzustand(_ zustand: NWConnection.State) {
+    private func sendenzustand(_ zustand: NWConnection.State, verbindung gemeldet: NWConnection) {
+        // Meldungen einer schon ersetzten oder verworfenen Verbindung zählen nicht.
+        guard connection === gemeldet else { return }
         switch zustand {
         case .ready:
             // Der Austausch beginnt: das iPhone schickt seinen Schlüssel.
@@ -268,19 +402,25 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
         connection = nil
         sitzungsschluessel = nil
         framing = ReceiptTransferFraming()
-        state = fehler.map { .failed($0) } ?? .searching
+        aktuellerZustand = fehler.map { .failed($0) } ?? .searching
         guard letzterEndpunkt != nil else { return }
+        // Genau ein Timer: jeder neue Aufruf macht den alten ungültig.
+        wiederverbindungsToken &+= 1
+        let token = wiederverbindungsToken
         queue.asyncAfter(deadline: .now() + wartezeit) { [weak self] in
-            guard let self, let endpunkt = self.letzterEndpunkt else { return }
+            guard let self, token == self.wiederverbindungsToken,
+                  let endpunkt = self.letzterEndpunkt else { return }
             self.verbinden(mit: endpunkt)
         }
     }
 
     private func verbindungVerloren(_ sitzung: Sitzung) {
-        sitzungen.removeValue(forKey: ObjectIdentifier(sitzung.connection))
-        if letzteSitzung === sitzung { letzteSitzung = nil }
         sitzung.connection.cancel()
-        state = sitzungen.isEmpty ? .searching : .connected
+        // Schon aufgeräumt (z. B. doppelte Meldung oder nach stop): nichts tun.
+        guard sitzungen.removeValue(forKey: ObjectIdentifier(sitzung.connection)) != nil else { return }
+        if letzteSitzung === sitzung { letzteSitzung = nil }
+        quittungen.remove(session: sitzung)
+        aktuellerZustand = sitzungen.isEmpty ? .searching : .connected
     }
 
     // MARK: - Lesen und Schreiben
@@ -308,7 +448,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
     /// Liest weiter, bis die Verbindung endet.
     private func receive(in verbindung: NWConnection) {
         verbindung.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] daten, _, vollstaendig, fehler in
-            guard let self else { return }
+            guard let self, self.connection === verbindung else { return }
             if fehler != nil {
                 self.verbindungVerloren()
                 return
@@ -319,7 +459,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             if vollstaendig {
                 // Der Mac hat geschlossen.
                 self.verbindungVerloren()
-            } else {
+            } else if self.connection === verbindung {
                 self.receive(in: verbindung)
             }
         }
@@ -344,7 +484,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                 let wartendeVerbindung = connection
                 queue.asyncAfter(deadline: .now() + 10) { [weak self] in
                     guard let self, let wartendeVerbindung, self.connection === wartendeVerbindung,
-                          self.state != .connected else { return }
+                          self.aktuellerZustand != .connected else { return }
                     self.verbindungVerloren(fehler: "Der Mac bestätigt die Verbindung nicht. Bitte die Mac-App aktualisieren.",
                                             wartezeit: 15)
                 }
@@ -365,7 +505,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             }
             if message == .ready {
                 // Die Sitzung steht und der PIN stimmt.
-                state = .connected
+                aktuellerZustand = .connected
                 continue
             }
             DispatchQueue.main.async { [weak self] in self?.onMessage?(message) }
@@ -395,7 +535,7 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                     sendRaw(bereit, in: sitzung)
                 }
                 // Erst jetzt ist die Sitzung benutzbar.
-                state = .connected
+                aktuellerZustand = .connected
                 continue
             }
             guard let key = sitzung.key,
@@ -407,6 +547,9 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             // Ein eingehendes `.ready` gibt es nur in die andere Richtung.
             if message == .ready { continue }
             letzteSitzung = sitzung
+            if case .receipt(let payload) = message {
+                quittungen.record(id: payload.id, session: sitzung)
+            }
             DispatchQueue.main.async { [weak self] in self?.onMessage?(message) }
         }
     }

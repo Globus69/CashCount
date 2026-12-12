@@ -4,7 +4,9 @@ const Exporter = (() => {
 
   function csvEscape(s) {
     s = String(s == null ? '' : s);
-    return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    // CSV-Injection: Formel-Anfänge neutralisieren (Excel/Numbers)
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[";\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
   // transactions -> CSV-String (deutsch: Semikolon, Komma-Dezimal, mit BOM für Excel)
@@ -38,10 +40,12 @@ const Exporter = (() => {
   }
 
   function tsStamp() {
-    return new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '-' + p(d.getHours()) + '-' + p(d.getMinutes());
   }
 
   // Versucht Teilen (iOS), sonst klassischer Download.
+  // Rückgabe: 'shared' | 'downloaded' | 'cancelled' | 'failed'.
   async function deliver(filename, content, mime) {
     const blob = new Blob([content], { type: mime });
     const file = new File([blob], filename, { type: mime });
@@ -49,12 +53,14 @@ const Exporter = (() => {
       try { await navigator.share({ files: [file], title: filename }); return 'shared'; }
       catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; /* sonst Fallback */ }
     }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return 'downloaded';
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return 'downloaded';
+    } catch (e) { return 'failed'; }
   }
 
   async function exportCSV(transactions, categories, accounts, defaultAccountId) {

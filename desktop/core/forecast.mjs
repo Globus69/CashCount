@@ -1,6 +1,8 @@
 // Pure, local-date cash-flow planning. Balances supplied here are already booked
 // as of `asOf`; this module never materializes a recurring transaction.
 
+import { isActiveContract } from './recurring-math.mjs';
+
 const MAX = Number.MAX_SAFE_INTEGER;
 
 function cents(value, label) {
@@ -97,7 +99,7 @@ export function expandPlanEvents({ asOf, days = 30, planEntries = [], recurringR
     events.push(eventShape(p, id, due));
   }
   for (const rule of recurringRules) {
-    if (rule.active === false) continue;
+    if (!isActiveContract(rule)) continue;
     const id = nonempty(rule.id, 'recurring id');
     const first = Math.max(start, ordinal(rule.startDate));
     const last = rule.endDate ? Math.min(end, ordinal(rule.endDate)) : end;
@@ -291,8 +293,10 @@ export function forecastDesktop(data, { asOf, days = 30, scenario = null } = {})
     ordinal(t.date);
     if (t.date > asOf) continue;
     const amount = cents(t.amountCents, 'transfer amount');
+    const toAmount = t.toAmountCents == null ? amount : cents(t.toAmountCents, 'transfer toAmount');
     balances.set(t.fromAccountId, add(balances.get(t.fromAccountId), -amount));
-    balances.set(t.toAccountId, add(balances.get(t.toAccountId), amount));
+    // Mehrwaehrung: das Zielkonto traegt den umgerechneten Betrag (wie model.mjs).
+    balances.set(t.toAccountId, add(balances.get(t.toAccountId), toAmount));
     booked.push({ ...t, type: 'transfer' });
   }
   const byId = new Map(booked.map((entry) => [entry.id, entry]));

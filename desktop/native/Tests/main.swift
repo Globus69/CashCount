@@ -683,4 +683,54 @@ rejects("Beleg mit ungueltiger Buchungsart abgewiesen", message: receiptStructur
     receipt["direction"] = "beides"
     try store.save(receiptRoot([receipt]))
 }
+
+// S1: Vorgängerversionen (backups/) und Quarantäne; S2: Temp-Reste. Nur Testordner.
+let genStore = NativeStore(directory: sandbox.appendingPathComponent("generations"))
+try genStore.save(empty)
+check(genStore.generationNames().isEmpty, "erstes save ohne Vorgänger legt keine Generation an")
+try genStore.save(nullable)
+check(genStore.generationNames().count == 1, "save legt eine Vorgängerversion an")
+try genStore.save(empty)
+try genStore.save(nullable)
+check(genStore.generationNames().count == 1, "weitere saves binnen 10 Minuten legen keine neue Generation an")
+let genDirAttrs = try FileManager.default.attributesOfItem(atPath: genStore.backupsURL.path)
+check(((genDirAttrs[.posixPermissions] as? NSNumber)?.intValue ?? -1) == 0o700, "backups-Ordner 0700")
+let genFileAttrs = try FileManager.default.attributesOfItem(atPath: genStore.backupsURL.appendingPathComponent(genStore.generationNames()[0]).path)
+check(((genFileAttrs[.posixPermissions] as? NSNumber)?.intValue ?? -1) == 0o600, "Generation 0600")
+for index in 0..<25 { try genStore.replaceState(index % 2 == 0 ? empty : nullable) }
+check(genStore.generationNames().count == NativeStore.maximumGenerations, "Generationen auf 20 begrenzt")
+check(genStore.generationNames() == genStore.generationNames().sorted(), "Generationen nach Zeit sortiert")
+check(FileManager.default.fileExists(atPath: genStore.directory.appendingPathComponent("before-import.json").path), "before-import.json bleibt zusätzlich")
+
+let corruptStore = NativeStore(directory: sandbox.appendingPathComponent("corrupt"))
+try corruptStore.save(empty)
+try Data("{ kaputt".utf8).write(to: corruptStore.stateURL)
+try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: corruptStore.stateURL.path)
+rejects("kaputte Datei liefert klaren Fehler", message: "beschädigt") { _ = try corruptStore.load() }
+let corruptFiles = try FileManager.default.contentsOfDirectory(atPath: corruptStore.directory.path).filter { $0.hasPrefix("corrupt-") }
+check(corruptFiles.count == 1, "genau eine corrupt-Datei")
+let corruptBytes = try Data(contentsOf: corruptStore.directory.appendingPathComponent(corruptFiles[0]))
+check(corruptBytes == Data("{ kaputt".utf8), "kaputte Datei nach corrupt-* verschoben, nicht gelöscht")
+check(try corruptStore.load() == nil, "nach Quarantäne ist der Bestand leer")
+try corruptStore.replaceState(nullable)
+check(try corruptStore.load() != nil, "replaceState funktioniert nach Quarantäne")
+// replaceState scheitert auch an einer (noch nicht geladenen) kaputten Datei nicht.
+try Data("nicht json".utf8).write(to: corruptStore.stateURL)
+try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: corruptStore.stateURL.path)
+try corruptStore.replaceState(empty)
+check(try corruptStore.load() != nil, "replaceState ersetzt eine kaputte Datei ohne vorheriges load")
+
+let tmpDir = sandbox.appendingPathComponent("tmpclean")
+try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+let oldTmp = tmpDir.appendingPathComponent(".\(UUID().uuidString).tmp")
+let freshTmp = tmpDir.appendingPathComponent(".\(UUID().uuidString).tmp")
+let foreignTmp = tmpDir.appendingPathComponent(".fremd.tmp")
+for file in [oldTmp, freshTmp, foreignTmp] { try Data("x".utf8).write(to: file) }
+try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: oldTmp.path)
+try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-7200)], ofItemAtPath: foreignTmp.path)
+NativeStore.removeOrphanedTemporaries(in: tmpDir)
+check(!FileManager.default.fileExists(atPath: oldTmp.path), "alte verwaiste Temp-Datei entfernt")
+check(FileManager.default.fileExists(atPath: freshTmp.path), "frische Temp-Datei bleibt")
+check(FileManager.default.fileExists(atPath: foreignTmp.path), "fremdes Muster bleibt")
+
 print("Alle nativen Headless-Tests bestanden")

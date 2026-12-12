@@ -55,7 +55,8 @@ export function fundingBalance({ accounts, transactions = [], transfers = [], se
     if (!known.has(transfer.fromAccountId) || !known.has(transfer.toAccountId)) throw new RangeError('unknown transfer account');
     if (asOfDate && transfer.date > asOfDate) continue;
     if (selected.has(transfer.fromAccountId)) balanceCents = add(balanceCents, -transfer.amountCents, 'funding balance');
-    if (selected.has(transfer.toAccountId)) balanceCents = add(balanceCents, transfer.amountCents, 'funding balance');
+    // Mehrwaehrung: das Zielkonto traegt den umgerechneten Betrag (wie model.mjs).
+    if (selected.has(transfer.toAccountId)) balanceCents = add(balanceCents, transfer.toAmountCents == null ? transfer.amountCents : cents(transfer.toAmountCents, 'transfer toAmountCents', true), 'funding balance');
   }
   return balanceCents;
 }
@@ -110,18 +111,25 @@ function evaluateEnvelopes({ accounts, transactions = [], transfers = [], select
     assignedByPurpose.set(allocation.purposeId, add(assignedByPurpose.get(allocation.purposeId) || 0, allocation.amountCents, 'purpose allocation'));
   }
   const spentByEnvelope = new Map();
+  const warnings = [];
   for (const [transactionId, envelopeId] of assignedExpense) {
     const tx = txById.get(transactionId);
     if (asOfDate && tx.date > asOfDate) continue;
     // Spending outside the selected funding accounts cannot consume this pool.
     const accountId = tx.accountId || defaultAccountId;
-    if (!selectedAccountIds.includes(accountId)) throw new RangeError('assigned expense is outside selected accounts');
+    if (!selectedAccountIds.includes(accountId)) {
+      warnings.push({ code: 'expense-outside-funding', transactionId, envelopeId, accountId });
+      continue;
+    }
     let net = tx.amountCents;
     if (refunded.has(transactionId)) for (const link of refundAssignments) {
       if (link.expenseTransactionId !== transactionId) continue;
       const income = txById.get(link.incomeTransactionId);
       if (!asOfDate || income.date <= asOfDate) {
-        if (!selectedAccountIds.includes(income.accountId || defaultAccountId)) throw new RangeError('refund income is outside selected accounts');
+        if (!selectedAccountIds.includes(income.accountId || defaultAccountId)) {
+          warnings.push({ code: 'refund-outside-funding', transactionId: income.id, expenseTransactionId: transactionId, envelopeId });
+          continue;
+        }
         net -= link.amountCents;
       }
     }
@@ -148,7 +156,7 @@ function evaluateEnvelopes({ accounts, transactions = [], transfers = [], select
     unassignedCents, deficitCents, fundingShortfallCents: Math.max(0, -unassignedCents),
     covered: balanceCents >= 0 && unassignedCents >= 0,
     // Control equality: actual cash = free cash + all positive reserves.
-    controlCents: add(unassignedCents, reservedCents, 'control balance'), envelopes: envelopeResults };
+    controlCents: add(unassignedCents, reservedCents, 'control balance'), envelopes: envelopeResults, warnings };
 }
 
 /** Evaluate the v1 desktop contract. `otherReservations` are funded claims from

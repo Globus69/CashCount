@@ -17,7 +17,7 @@ import WebKit
 /// Unter der Oberfläche liegt die native Leiste: sie startet den Scan mit der
 /// Dokumentenkamera (R8b), zeigt, wie viele Belege auf die Übertragung warten
 /// (R8c), und öffnet das Menü mit dem PIN und der Live-Version.
-final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBridgeHost {
+final class WebHostViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, IOSBridgeHost {
     /// Der feste Port des lokalen Servers — er hält den Ursprung stabil.
     static let webPort: UInt16 = 54322
     private var server: LocalHTTPServer?
@@ -29,11 +29,18 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
     private var transferState: ReceiptTransferState = .idle
     /// Der laufende Scan-Aufruf aus der Oberflaeche (Antwort steht noch aus).
     private var scanAufruf: String?
+    /// Zielorte laufender Downloads (Export als Blob-Download).
+    private var downloadZiele: [ObjectIdentifier: URL] = [:]
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         startHosting()
+        // Zurück im Vordergrund: Verbindung zum Mac bei Bedarf neu aufbauen.
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.transfer.reconnectIfNeeded()
+        }
     }
 
     deinit {
@@ -66,6 +73,7 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
             configuration.defaultWebpagePreferences.allowsContentJavaScript = true
             let webView = WKWebView(frame: view.bounds, configuration: configuration)
             webView.navigationDelegate = self
+            webView.uiDelegate = self
             webView.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(webView)
 
@@ -226,13 +234,128 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
     /// Nur der eigene Server darf besucht werden - alles andere wird verworfen.
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // Der Export (Blob-Download der PWA) vom eigenen Ursprung wird geladen.
+        if navigationAction.shouldPerformDownload, eigenerBlob(navigationAction.request.url) {
+            decisionHandler(.download)
+            return
+        }
         decisionHandler(local(navigationAction.request.url) && navigationAction.targetFrame?.isMainFrame == true
                        ? .allow : .cancel)
     }
 
+    /// Eine blob:-Adresse, die aus dem eigenen Ursprung stammt.
+    private func eigenerBlob(_ url: URL?) -> Bool {
+        guard let url, let server else { return false }
+        return url.absoluteString.hasPrefix("blob:http://127.0.0.1:\(server.port)/")
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if eigenerBlob(navigationResponse.response.url) {
+            decisionHandler(.download)
+            return
+        }
         decisionHandler(local(navigationResponse.response.url) ? .allow : .cancel)
+    }
+
+    // MARK: - Downloads (Export) und Teilen-Sheet
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        // Eigener Unterordner im temporären Verzeichnis; der Name wird auf den
+        // letzten Pfadteil reduziert.
+        let ordner = FileManager.default.temporaryDirectory
+            .appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        let name = (suggestedFilename as NSString).lastPathComponent
+        do {
+            try FileManager.default.createDirectory(at: ordner, withIntermediateDirectories: true)
+            let ziel = ordner.appendingPathComponent(name.isEmpty ? "export" : name)
+            downloadZiele[ObjectIdentifier(download)] = ziel
+            completionHandler(ziel)
+        } catch {
+            completionHandler(nil)
+        }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let ziel = downloadZiele.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let blatt = UIActivityViewController(activityItems: [ziel], applicationActivities: nil)
+        blatt.completionWithItemsHandler = { _, _, _, _ in
+            try? FileManager.default.removeItem(at: ziel.deletingLastPathComponent())
+        }
+        if let pop = blatt.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        (presentedViewController ?? self).present(blatt, animated: true)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let ziel = downloadZiele.removeValue(forKey: ObjectIdentifier(download)) {
+            try? FileManager.default.removeItem(at: ziel.deletingLastPathComponent())
+        }
+        scanBar?.show(message: "Export fehlgeschlagen.")
+    }
+
+    // MARK: - JavaScript-Dialoge (WKUIDelegate)
+
+    /// Der Dialog, über den alert/confirm/prompt der PWA laufen. Der
+    /// completionHandler wird genau einmal gerufen — auch wenn nichts
+    /// präsentiert werden kann.
+    private func zeigeDialog(titel: String?, text: String, eingabe: String?, abbrechen: Bool,
+                             fertig: @escaping (Bool, String?) -> Void) {
+        var erledigt = false
+        let einmal: (Bool, String?) -> Void = { ok, wert in
+            guard !erledigt else { return }
+            erledigt = true
+            fertig(ok, wert)
+        }
+        // Kann nichts präsentiert werden (z. B. läuft schon ein anderer Dialog),
+        // zählt das als Abbrechen.
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else {
+            einmal(false, nil)
+            return
+        }
+        let dialog = UIAlertController(title: titel, message: text, preferredStyle: .alert)
+        if let eingabe {
+            dialog.addTextField { $0.text = eingabe }
+        }
+        if abbrechen {
+            dialog.addAction(UIAlertAction(title: "Abbrechen", style: .cancel) { _ in einmal(false, nil) })
+        }
+        dialog.addAction(UIAlertAction(title: "OK", style: .default) { [weak dialog] _ in
+            einmal(true, dialog?.textFields?.first?.text)
+        })
+        present(dialog, animated: true) {
+            // Falls das System den Dialog nicht anzeigt, bleibt kein Aufruf offen.
+            if dialog.presentingViewController == nil { einmal(false, nil) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        zeigeDialog(titel: nil, text: message, eingabe: nil, abbrechen: false) { _, _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        zeigeDialog(titel: nil, text: message, eingabe: nil, abbrechen: true) { ok, _ in completionHandler(ok) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        zeigeDialog(titel: nil, text: prompt, eingabe: defaultText ?? "", abbrechen: true) { ok, wert in
+            completionHandler(ok ? (wert ?? "") : nil)
+        }
     }
 
     private func local(_ url: URL?) -> Bool {

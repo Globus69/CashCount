@@ -1,6 +1,8 @@
 # CashCount
 
-Kleines, lokales **Kassenbuch** als **PWA** fürs iPhone. Schnelle Eingabe von Ausgaben & Einnahmen, komplett **offline**, Daten bleiben auf dem Gerät und werden bei eingerichtetem Sync zusätzlich im eigenen privaten GitHub-Repository gespeichert. Kein App Store, kein Entwickler-Account.
+Lokales **Kassenbuch** in drei Teilen: **PWA** fürs iPhone (`src/`), **Mac-App „CashCount Budget“** (`desktop/`) und **iOS-App** (`ios/`), die die PWA zeigt und Kassenbelege scannt und verschlüsselt an den Mac schickt. Komplett **offline**-fähig, Daten bleiben auf den Geräten und werden bei eingerichtetem Sync zusätzlich im eigenen privaten GitHub-Repository gespeichert. Kein eigenes Backend.
+
+Stand und offene Punkte: [docs/ANALYSE-2026-12-12.md](docs/ANALYSE-2026-12-12.md).
 
 **🔗 Live: https://globus69.github.io/CashCount/**
 > In **Safari** öffnen → Teilen → **„Zum Home-Bildschirm"**. Danach läuft die App offline, Daten liegen lokal.

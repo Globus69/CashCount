@@ -345,3 +345,29 @@ test('analytics UI renders annotation breakdowns with merchants, locations, cost
   assert.match(view.textContent, /Keine Ausgaben in diesem Monat vorhanden\./);
   cleanupAll();
 });
+
+test('computePlanningAids: quarterly/halfyearly/daily-Monatsaequivalent, beendete Regeln zaehlen nicht', () => {
+  const data = sampleData();
+  const base = { type: 'expense', accountId: data.ledger.accounts[0].id, categoryId: data.ledger.categories[0].id, startDate: '2026-01-01' };
+  data.ledger.recurring = [
+    { ...base, id: 'q', amountCents: 3000, interval: 'quarterly' },
+    { ...base, id: 'h', amountCents: 6000, interval: 'halfyearly' },
+    { ...base, id: 'x', amountCents: 99999, interval: 'monthly', status: 'ended' },
+    { ...base, id: 'p', amountCents: 99999, interval: 'monthly', status: 'paused' },
+  ];
+  const aids = computePlanningAids(data, { asOfDate: '2026-03-10', month: '2026-03', horizonDays: 30 });
+  assert.equal(aids.recurringCommitments.monthlyRecurringExpenseCents, 2000);
+  assert.deepEqual(aids.recurringCommitments.activeRules.map(r => r.id).sort(), ['h', 'q']);
+});
+
+test('isActiveContract und monthlyEquivalentCents', async () => {
+  const { isActiveContract, monthlyEquivalentCents } = await import('../core/recurring-math.mjs');
+  assert.equal(isActiveContract({ active: true, status: 'ended' }), false);
+  assert.equal(isActiveContract({ status: 'paused' }), false);
+  assert.equal(isActiveContract({ active: false }), false);
+  assert.equal(isActiveContract({ status: 'active' }), true);
+  assert.equal(isActiveContract({}), true);
+  assert.equal(monthlyEquivalentCents({ amountCents: 1200, interval: 'yearly' }), 100);
+  assert.equal(monthlyEquivalentCents({ amountCents: 100, interval: 'daily' }), 3042);
+  assert.equal(monthlyEquivalentCents({ amountCents: 500, interval: 'unbekannt' }), 500);
+});

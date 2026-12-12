@@ -146,6 +146,7 @@ export function mount(container, ctx) {
         totals.appendChild(list);
         if (!result.covered) totals.appendChild(el('p', `Achtung: Reservierungen übersteigen vorhandenes Geld um ${euro(result.fundingShortfallCents)}.`, 'form-error'));
         if (result.deficitCents) totals.appendChild(el('p', `Umschläge mit negativem Rest: ${euro(result.deficitCents)}. Neue Ausgaben oder Transfers werden dadurch nicht gebucht.`, 'form-error'));
+        if (result.warnings?.length) totals.appendChild(el('p', `Hinweis: ${result.warnings.length === 1 ? '1 Buchung' : result.warnings.length + ' Buchungen'} in Umschlag-Kategorien stammen von Konten außerhalb der gewählten Konten und werden hier nicht mitgerechnet.`, 'muted'));
         if (result.overdraftViolations?.length) totals.appendChild(el('p', `Defizit bei: ${result.overdraftViolations.map((id) => data.envelopes.buckets.find((b) => b.id === id)?.name ?? id).join(', ')}.`, 'form-error'));
         root.appendChild(totals);
       } catch (cause) { root.appendChild(el('p', `Auswertung nicht möglich: ${cause.message}`, 'form-error')); }

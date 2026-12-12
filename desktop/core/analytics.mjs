@@ -4,6 +4,7 @@ import { refundAdjustments } from './refunds.mjs';
 import { summarizeDesktopGoals } from './goals.mjs';
 import { forecastDesktop } from './forecast.mjs';
 import { annotationForTransaction } from './expenses.mjs';
+import { isActiveContract, monthlyEquivalentCents } from './recurring-math.mjs';
 
 const previousMonth = month => {
   if (!isCalendarMonth(month)) throw new RangeError(`Ungültiger Monat: ${month}`);
@@ -61,7 +62,7 @@ const accountBalancesAsOf = (ledger, asOfDate) => {
   for (const tr of ledger.transfers) {
     if (tr.date > asOfDate) continue;
     balances.set(tr.fromAccountId, addCents(balances.get(tr.fromAccountId) ?? 0, -tr.amountCents));
-    balances.set(tr.toAccountId, addCents(balances.get(tr.toAccountId) ?? 0, tr.amountCents));
+    balances.set(tr.toAccountId, addCents(balances.get(tr.toAccountId) ?? 0, tr.toAmountCents ?? tr.amountCents));
   }
   const accounts = ledger.accounts.map(acc => ({
     id: acc.id,
@@ -386,12 +387,7 @@ export function summarizeStatistics(data, { month, asOfDate, trendMonths = 6 } =
   };
 }
 
-const monthlyEstimateForRule = rule => {
-  if (rule.interval === 'daily') return rule.amountCents * 30;
-  if (rule.interval === 'weekly') return Math.round((rule.amountCents * 52) / 12);
-  if (rule.interval === 'yearly') return Math.round(rule.amountCents / 12);
-  return rule.amountCents;
-};
+const monthlyEstimateForRule = rule => monthlyEquivalentCents(rule);
 
 /** Computes historical averages, recurring commitments, goal burden, and liquidity checks as planning aids. */
 export function computePlanningAids(data, { asOfDate, month, horizonDays = 90 } = {}) {
@@ -457,7 +453,7 @@ export function computePlanningAids(data, { asOfDate, month, horizonDays = 90 } 
   let monthlyRecurringIncomeCents = 0;
   const activeRules = [];
   for (const rule of ledger.recurring) {
-    if (rule.active === false) continue;
+    if (!isActiveContract(rule)) continue;
     const est = monthlyEstimateForRule(rule);
     if (rule.type === 'income') monthlyRecurringIncomeCents = addCents(monthlyRecurringIncomeCents, est);
     else monthlyRecurringExpenseCents = addCents(monthlyRecurringExpenseCents, est);

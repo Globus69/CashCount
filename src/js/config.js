@@ -99,7 +99,7 @@ const CONFIG = {
   // --- Wiederkehrende Einträge -------------------------------------------
   recurring: {
     // Welche Intervalle sollen auswählbar sein? Entferne, was du nicht brauchst.
-    enabledIntervals: ["daily", "weekly", "monthly"],
+    enabledIntervals: ["daily", "weekly", "monthly", "quarterly", "halfyearly"],
   },
 
   // --- Bedienung / UI -----------------------------------------------------

@@ -360,12 +360,20 @@ export function mountApp(root = document) {
     await refreshPendingState();
     if (!syncInProgress) applySyncState(statusBaseMessage);
   }
+  // Erfolgs- und Infomeldungen verschwinden nach einiger Zeit von selbst;
+  // Fehler bleiben stehen, bis die naechste Meldung kommt.
+  let noticeTimer = null;
   function notify(message, kind = 'info') {
+    if (noticeTimer !== null) { clearTimeout(noticeTimer); noticeTimer = null; }
     notice.textContent = String(message);
     notice.dataset.kind = kind;
     notice.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     notice.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
     notice.hidden = false;
+    if (kind !== 'error' && typeof setTimeout === 'function') {
+      noticeTimer = setTimeout(() => { noticeTimer = null; notice.hidden = true; }, 8000);
+      noticeTimer?.unref?.();
+    }
   }
   function node(tag, content, className) {
     const element = root.createElement(tag);

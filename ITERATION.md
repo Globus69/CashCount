@@ -144,7 +144,14 @@ Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
 
 ## Status
 
-Stand **2026-06-11**: Iterationen 0–9 vollständig umgesetzt und live unter
+Stand **2026-12-12**: Produktionsreife-Runde abgeschlossen (Analyse und Fixplan:
+[docs/ANALYSE-2026-12-12.md](docs/ANALYSE-2026-12-12.md)). Belegkette iPhone → Mac
+repariert und im Gerätetest bestätigt (Commit 955ec12); Datensicherheit, Import,
+Planung, Speicher und Transport gehärtet. Lokal: PWA Service-Worker v18, nicht live
+(Live-Stand v15, Deployment nur auf ausdrückliche Freigabe). Offen: Gerätetest der
+Härtungsrunde, Apple-Entwicklerkonto (7-Tage-Profil bis 19.12.2026), Push.
+
+Älterer Stand **2026-06-11**: Iterationen 0–9 vollständig umgesetzt und live unter
 https://globus69.github.io/CashCount/ (Service-Worker v12). Geräte-Sync über das
 private Repo `Globus69/cashcount-daten` ist eingerichtet und läuft.
 

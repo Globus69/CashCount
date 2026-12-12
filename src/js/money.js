@@ -12,17 +12,34 @@ const Money = {
     return withSymbol ? `${str} €` : str;
   },
 
-  // Nutzereingabe ("12,34", "12.34", "1.234,56", "12") -> Cent (Integer) oder null
+  // Nutzereingabe ("12", "12,3", "12,34", "1.234,56", "1.500", "12.34", "-5") -> Cent (Integer) oder null.
+  // Kein Float: String wird in Euro- und Cent-Teil zerlegt. Abgelehnt: Exponenten, Hex,
+  // mehrere Kommas, mehr als 2 Nachkommastellen, leere Eingabe.
   parse(input) {
     if (input == null) return null;
-    let s = String(input).trim().replace(/\s|€/g, '');
-    // Deutsches Format: wenn ein Komma vorkommt, sind Punkte Tausendertrenner.
-    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    let s = String(input).replace(/[\s€]/g, '').replace(/\u2212/g, '-');
+    let neg = false;
+    if (s.startsWith('-')) { neg = true; s = s.slice(1); }
     if (s === '') return null;
-    const euros = Number(s);
-    if (!Number.isFinite(euros)) return null;
-    const cents = Math.round(euros * 100);
-    return Number.isSafeInteger(cents) ? cents : null;
+    const THOUSANDS = /^\d{1,3}(\.\d{3})+$/;
+    let intPart, fracPart = '';
+    if (s.includes(',')) {
+      const parts = s.split(',');
+      if (parts.length !== 2) return null;
+      intPart = parts[0]; fracPart = parts[1];
+      if (!/^\d+$/.test(intPart) && !THOUSANDS.test(intPart)) return null;
+      if (!/^\d{1,2}$/.test(fracPart)) return null;
+      intPart = intPart.replace(/\./g, '');
+    } else if (THOUSANDS.test(s)) {
+      intPart = s.replace(/\./g, '');
+    } else {
+      const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(s);
+      if (!m) return null;
+      intPart = m[1]; fracPart = m[2] || '';
+    }
+    const cents = Number(intPart) * 100 + Number(fracPart.padEnd(2, '0'));
+    if (!Number.isSafeInteger(cents)) return null;
+    return neg ? -cents : cents;
   },
 };
 

@@ -169,8 +169,19 @@ export async function undoImport(data, batchId) {
   // Vertraege des Imports: die Planung verweist auf sie und waere sonst ungueltig.
   if (recurring.length) {
     const recurringIds = new Set(recurring.map(rule => rule.id));
-    root.plans.events = root.plans.events.map(event => (
-      event.recurringId && recurringIds.has(event.recurringId) ? { ...event, recurringId: null } : event
+    // occurrenceDate verlangt einen Vertrag (Validator): mit loesen, auch an den Links.
+    const detached = new Set();
+    root.plans.events = root.plans.events.map(event => {
+      if (!(event.recurringId && recurringIds.has(event.recurringId))) return event;
+      detached.add(event.id);
+      // Der Validator kennt occurrenceDate nur als Datum oder fehlend - nicht null.
+      const { occurrenceDate: _occurrence, ...rest } = event;
+      return { ...rest, recurringId: null };
+    });
+    root.plans.links = root.plans.links.map(link => (
+      detached.has(link.eventId) && link.occurrenceDate != null
+        ? (({ occurrenceDate: _occurrence, ...rest }) => rest)(link)
+        : link
     ));
     root.ledger.recurring = root.ledger.recurring.filter(rule => createdBy(rule) !== batch);
   }
@@ -188,8 +199,10 @@ export async function undoImport(data, batchId) {
       ...root.goals.map(goal => goal.categoryId),
       ...root.plans.events.map(event => event.categoryId),
     ]);
+    // Kategorien mit Unterkategorien bleiben stehen.
+    const parents = new Set(root.ledger.categories.map(category => category.parentId).filter(Boolean));
     root.ledger.categories = root.ledger.categories.filter(category => !(
-      categoryIds.has(category.id) && !used.has(category.id)
+      categoryIds.has(category.id) && !used.has(category.id) && !parents.has(category.id)
     ));
   }
 

@@ -48,6 +48,7 @@ export async function buildImportPlan(options = {}) {
     rows = [],
     rules = [],
     transactions = [],
+    transfers = [],
     annotations = [],
     accounts = [],
     categories = [],
@@ -70,9 +71,9 @@ export async function buildImportPlan(options = {}) {
   const counterAccounts = accounts.map(account => account?.id).filter(Boolean);
   const marks = classifyRows(list, { rules, counterAccounts });
   const assignments = applyRules(list, { rules, transactions, annotations, accountId, counterAccounts });
-  const duplicates = await findDuplicates(list, { transactions, accountId });
+  const duplicates = await findDuplicates(list, { transactions, transfers, accountId });
   // Bereits gebuchte Gebueren duerfen im zweiten Durchlauf nicht erneut entstehen.
-  const knownFingerprints = new Set(transactions
+  const knownFingerprints = new Set([...transactions, ...(Array.isArray(transfers) ? transfers : [])]
     .map(transaction => transaction?.import?.fingerprint)
     .filter(value => typeof value === 'string' && value));
   const skipped = new Set(Array.isArray(skipRows) ? skipRows : []);
@@ -113,9 +114,22 @@ export async function buildImportPlan(options = {}) {
     const adapterAmount = Number(row?.bookingAmountCents ?? 0);
     const amount = adapterAmount > 0 ? adapterAmount : Math.abs(Number(row?.amountCents ?? 0));
     const note = noteOf(row);
-    const fingerprint = await importFingerprint(row);
+    // Der Fingerprint aus der Duplikaterkennung (bei Kollisionen mit Suffix #n).
+    const fingerprint = duplicate?.fingerprint ?? await importFingerprint(row);
     const provenance = importProvenance(row, { batchId: batch, fingerprint, importedAt });
     let booked = false;
+
+    // Betrag 0 oder widerspruechliches Vorzeichen: nie still buchen. (row.bookable
+    // des Adapters gilt nur fuer dessen eigene Routen, nicht fuer Umbuchungen/Regeln.)
+    const bookedClass = mark.class === 'own' || mark.class === 'outgoing' || mark.class === 'incoming';
+    if (bookedClass) {
+      if (!(amount > 0)) { skippedRows.push({ index, reason: 'Betrag 0 - nicht gebucht' }); continue; }
+      const signed = Number(row?.amountCents ?? 0);
+      if (!(adapterAmount > 0) && ((mark.class === 'outgoing' && signed > 0) || (mark.class === 'incoming' && signed < 0))) {
+        skippedRows.push({ index, reason: 'Vorzeichen unklar - nicht gebucht' });
+        continue;
+      }
+    }
 
     if (mark.class === 'own') {
       const counter = assignment.counterAccountId;

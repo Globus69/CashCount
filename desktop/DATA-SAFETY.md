@@ -19,3 +19,11 @@ Gespeichert wird der vollständige, durch `normalizeDesktopData()` geprüfte Roo
 ## Prüfung
 
 `node --test desktop/tests/persistence.test.mjs` verwendet nur künstliche Daten und einen Memory-Adapter. Es prüft Rundlauf aller Stores und IDs, fehlerhaften Import ohne Teilwiederherstellung, Transaktionsabbruch, alte Versionen und Referenzen, Geheimfeldausschluss sowie Sync-Version und Revisionskonflikt. Ein Browser-IndexedDB-Lauf und eine echte Zwei-Geräte-Synchronisation sind noch Integrationsaufgaben für die spätere Desktop-Oberfläche.
+
+## Mac-Host: Vorgängerversionen und Quarantäne
+
+Der native Speicher (`desktop/native/Storage.swift`, Datei `desktop-state.json` im Datenordner) schützt vor Verlust durch eigene Fehler und beschädigte Dateien:
+
+- **Vorgängerversionen:** Vor jedem `save()` und `replaceState()` wird der bisherige, gültige Bestand nach `backups/state-<UTC-Zeitstempel>.json` kopiert (Ordner 0700, Dateien 0600). Bei `save()` höchstens alle 10 Minuten eine neue Generation, bei `replaceState()` (Import) immer. Es bleiben höchstens 20 Generationen; die ältesten werden gelöscht, und zwar nur in `backups/` und nur Dateien nach diesem Namensmuster. Ein Fehler beim Anlegen einer Generation verhindert das Speichern nicht. Zusätzlich bleibt `before-import.json` beim Import bestehen.
+- **Quarantäne:** Lässt sich `desktop-state.json` beim Laden nicht lesen oder prüfen, wird sie nach `corrupt-<Zeit>.json` verschoben (nie gelöscht). Die Oberfläche zeigt eine Meldung mit Hinweis auf `backups/`; danach ist der Bestand leer, und Import (`replaceState`) und Speichern funktionieren wieder. Auch `replaceState` stellt eine kaputte Datei selbst unter Quarantäne, statt daran zu scheitern. Eine Generation lässt sich von Hand zurückkopieren (als `desktop-state.json`, Rechte 0600), wenn die App nicht läuft.
+- **Atomares Schreiben:** Temp-Datei, `F_FULLFSYNC` (Fallback `fsync`), `rename`. Ein Fehler beim Verzeichnis-Sync nach dem `rename` wird nicht als Speicherfehler gemeldet, weil die Datei dann bereits ersetzt ist. Beim Start werden verwaiste `.<UUID>.tmp`-Dateien im Datenordner und in `backups/` entfernt, wenn sie älter als 1 Stunde sind.

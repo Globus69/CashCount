@@ -3,7 +3,8 @@
 
 const DB = (() => {
   const DB_NAME = 'cashcount';
-  const DB_VERSION = 2; // v2: accounts + transfers, Kategorie-Hierarchie
+  const DB_VERSION = 3; // v2: accounts + transfers, Kategorie-Hierarchie; v3: snapshots
+  const MAX_SNAPSHOTS = 10;
   let _db = null;
 
   function uuid() {
@@ -34,6 +35,9 @@ const DB = (() => {
         }
         if (!db.objectStoreNames.contains('recurring'))
           db.createObjectStore('recurring', { keyPath: 'id' });
+        // v3: automatische Schnappschüsse (rührt keine bestehenden Daten an)
+        if (!db.objectStoreNames.contains('snapshots'))
+          db.createObjectStore('snapshots', { keyPath: 'id' });
       };
       req.onsuccess = () => {
         _db = req.result;
@@ -271,10 +275,63 @@ const DB = (() => {
     return store(name, 'readwrite').then((s) => reqP(s.clear()));
   }
 
+  // --- Schnappschüsse (Sicherung vor destruktivem Überschreiben) ---
+  function countsOf(d) {
+    const n = (k) => (Array.isArray(d && d[k]) ? d[k].length : 0);
+    return { transactions: n('transactions'), transfers: n('transfers'),
+      categories: n('categories'), recurring: n('recurring'), accounts: n('accounts') };
+  }
+  // Speichert den aktuellen Bestand; leerer Bestand wird nicht gesichert (-> null).
+  async function saveSnapshot(reason) {
+    const data = await exportAll();
+    const counts = countsOf(data);
+    if (!counts.transactions && !counts.transfers && !counts.recurring) return null;
+    const snap = { id: uuid(), createdAt: new Date().toISOString(),
+      reason: String(reason || ''), counts, data };
+    await store('snapshots', 'readwrite').then((s) => reqP(s.put(snap)));
+    const all = await store('snapshots', 'readonly').then((s) => reqP(s.getAll()));
+    all.sort((a, b) => (b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : 0));
+    for (const old of all.slice(MAX_SNAPSHOTS))
+      await store('snapshots', 'readwrite').then((s) => reqP(s.delete(old.id)));
+    return { id: snap.id, createdAt: snap.createdAt, reason: snap.reason, counts };
+  }
+  // Neueste zuerst, ohne die (großen) Daten.
+  async function listSnapshots() {
+    const all = await store('snapshots', 'readonly').then((s) => reqP(s.getAll()));
+    return all.map((x) => ({ id: x.id, createdAt: x.createdAt, reason: x.reason, counts: x.counts }))
+      .sort((a, b) => (b.createdAt < a.createdAt ? -1 : b.createdAt > a.createdAt ? 1 : 0));
+  }
+  async function restoreSnapshot(id, config) {
+    const snap = await store('snapshots', 'readonly').then((s) => reqP(s.get(id)));
+    if (!snap || !snap.data) throw new Error('Schnappschuss nicht gefunden');
+    await importAll(snap.data, config, { reason: 'vor Wiederherstellung' });
+  }
+
+  // Prüft Buchungen/Umbuchungen/Regeln; wirft bei dem ersten ungültigen Datensatz.
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function validateRecords(data) {
+    const bad = (what, i, why) => new Error('Import abgelehnt: ' + what + ' Nr. ' + (i + 1) + ' ist ungültig (' + why + '). Es wurde nichts verändert.');
+    const check = (key, what, opts) => {
+      const list = data[key];
+      if (list === undefined && !opts.required) return;
+      if (!Array.isArray(list)) return;
+      list.forEach((r, i) => {
+        if (!r || typeof r !== 'object') throw bad(what, i, 'kein Datensatz');
+        if (typeof r.id !== 'string' || !r.id) throw bad(what, i, 'ID fehlt');
+        if (!Number.isSafeInteger(r.amountCents) || r.amountCents <= 0) throw bad(what, i, 'Betrag');
+        if (opts.date && (typeof r.date !== 'string' || !DATE_RE.test(r.date))) throw bad(what, i, 'Datum');
+        if (opts.type && !['expense', 'income'].includes(r.type)) throw bad(what, i, 'Typ');
+      });
+    };
+    check('transactions', 'Buchung', { required: true, date: true, type: true });
+    check('transfers', 'Umbuchung', { date: true });
+    check('recurring', 'Regel', { type: true });
+  }
+
   // Ersetzt ALLE Daten durch die aus dem Backup (vorher leeren).
   // Danach ensureSeed(config): migriert alte v1-Backups (ohne accounts/Hierarchie)
   // und stellt sicher, dass Konten + defaultAccountId existieren.
-  async function importAll(data, config) {
+  async function importAll(data, config, opts) {
     if (!data || !Array.isArray(data.transactions) || !Array.isArray(data.categories))
       throw new Error('Ungültiges Backup-Format');
     const v2 = data.meta && data.meta.app === 'CashCount' && data.meta.version === 2;
@@ -296,6 +353,9 @@ const DB = (() => {
         }
       }
     }
+    validateRecords(data);
+    // Vor dem Überschreiben den bisherigen Bestand sichern (leer -> übersprungen).
+    await saveSnapshot((opts && opts.reason) || 'vor Import');
     // Alle Stores gemeinsam ersetzen: Fehler lassen den vorherigen Stand intakt.
     const db = await open();
     const names = ['settings','accounts','categories','transactions','transfers','recurring'];
@@ -335,6 +395,7 @@ const DB = (() => {
     listTransfers, putTransfer, deleteTransfer,
     listRecurring, putRecurring, deleteRecurring,
     exportAll, importAll,
+    saveSnapshot, listSnapshots, restoreSnapshot,
   };
 })();
 

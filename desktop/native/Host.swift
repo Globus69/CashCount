@@ -12,12 +12,18 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var window: NSWindow?
     private var webView: WKWebView?
     private var transfer: MacReceiptTransfer?
+    private var entryURL: URL?
+    /// Zeitpunkte der letzten Abstürze des Webprozesses (für die Neustart-Grenze).
+    private var webProcessCrashes: [Date] = []
+    /// Größtes Belegbild, das angenommen wird (vorab geprüft, nie erst nach dem Lesen).
+    static let maximumReceiptBytes = 30 * 1024 * 1024
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             guard let resources = Bundle.main.resourceURL else { throw NativeError.io("App-Ressourcen fehlen") }
             let server = try LocalHTTPServer(resourceDirectory: resources.appendingPathComponent("Desktop"))
             let entry = try server.start()
+            self.entryURL = entry
             self.server = server
             let controller = WKUserContentController()
             controller.add(self, name: "cashCountBridge")
@@ -47,6 +53,15 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             NSApp.activate(ignoringOtherApps: true)
             startReceiptTransfer()
         } catch {
+            // Kein stilles Beenden: der Nutzer erfährt, warum die App nicht startet.
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "CashCount Budget konnte nicht starten"
+            alert.informativeText = ((error as? NativeError)?.message ?? error.localizedDescription)
+                + "\n\nDie gespeicherten Daten wurden nicht verändert."
+            alert.addButton(withTitle: "Beenden")
+            alert.runModal()
             NSApp.terminate(nil)
         }
     }
@@ -57,7 +72,26 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { NSApp.terminate(nil) }
+
+    /// Stürzt der Webprozess ab, wird die Seite neu geladen (die Daten liegen in der Datei,
+    /// nicht in der Seite). Höchstens 3 Mal in 60 Sekunden; danach Meldung und Beenden,
+    /// damit keine Absturzschleife entsteht.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        let now = Date()
+        webProcessCrashes = webProcessCrashes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        guard webProcessCrashes.count <= 3, let entryURL else {
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Die Ansicht stürzt wiederholt ab"
+            alert.informativeText = "CashCount Budget wird beendet. Gespeicherte Daten sind nicht betroffen; beim nächsten Start wird neu geladen."
+            alert.addButton(withTitle: "Beenden")
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        webView.load(URLRequest(url: entryURL, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
 
     private func local(_ url: URL?) -> Bool {
         guard let url, let server else { return false }
@@ -119,9 +153,13 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         guard webView != nil, let server else { return }
         let frame = message.frameInfo
         let url = frame.request.url
-        guard BridgeValidation.validFrame(isMainFrame: frame.isMainFrame, scheme: url?.scheme,
-                                          host: url?.host, port: url?.port, expectedPort: server.port) else { return }
         let id = (message.body as? [String: Any])?["id"] as? String
+        guard BridgeValidation.validFrame(isMainFrame: frame.isMainFrame, scheme: url?.scheme,
+                                          host: url?.host, port: url?.port, expectedPort: server.port) else {
+            // Abgelehnter Frame: mit lesbarer Call-ID eine Fehlerantwort, sonst ignorieren.
+            if let id { settle(id, result: nil, error: .invalid("Aufruf abgelehnt")) }
+            return
+        }
         do {
             let call = try BridgeValidation.parse(message.body, expectedNonce: nonce)
             if call.operation == "importBackup" {
@@ -163,9 +201,11 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 github.perform(action: payload["action"] as! String, payload: payload) { [weak self] outcome in
                     DispatchQueue.main.async {
                         guard let self else { return }
+                        // Das konfigurierte Repository folgt dem Zustand des Transports: schlägt
+                        // configure/verify fehl, setzt der Transport es zurück - der Host zieht nach.
+                        self.syncConfiguredRepo()
                         switch outcome {
                         case .success(let value):
-                            if payload["action"] as? String == "configure" { self.configuredRepo = value["repo"] as? String }
                             self.settle(call.id, result: value, error: nil)
                         case .failure(let failure as GitHubTransportError):
                             self.settle(call.id, result: nil, error: .transport(failure.code, failure.message))
@@ -185,9 +225,30 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
     }
 
+    /// Übernimmt das Repository aus dem Transport (`getConfig` antwortet synchron).
+    /// Nicht konfiguriert, unvollständig oder zurückgesetzt ergibt `nil`.
+    private func syncConfiguredRepo() {
+        var repo: String?
+        github.perform(action: "getConfig", payload: [:]) { outcome in
+            if case .success(let value) = outcome, value["configured"] as? Bool == true {
+                repo = value["repo"] as? String
+            }
+        }
+        configuredRepo = repo
+    }
+
     private func perform(_ call: BridgeCall) throws -> Any {
         switch call.operation {
-        case "loadState": return try store.load() ?? NSNull()
+        case "loadState":
+            do { return try store.load() ?? NSNull() }
+            catch let error as NativeError {
+                // Beschädigter Bestand: zusätzlich zur Fehlerkarte der Oberfläche eine Meldung,
+                // damit der Hinweis auf backups/ nicht mit dem Neustart verschwindet.
+                if error.message.hasPrefix(NativeStore.corruptPrefix) {
+                    presentMessage(title: "Datenbestand beschädigt", text: error.message)
+                }
+                throw error
+            }
         case "saveState":
             let data = (call.payload as! [String: Any])["data"] as! [String: Any]
             try store.save(data)
@@ -352,15 +413,15 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     @objc private func takeReceiptFromPasteboard() {
-        guard let image = NSImage(pasteboard: NSPasteboard.general),
-              let tiff = image.tiffRepresentation,
-              let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else {
+        // Die Rohdaten (PNG/TIFF) gehen unverändert an den Bildprozessor (ImageIO liest
+        // beides); die Umwandlung über NSImage entfällt, damit der Main-Thread frei bleibt.
+        let board = NSPasteboard.general
+        guard let raw = board.data(forType: .png) ?? board.data(forType: .tiff) else {
             presentMessage(title: "Kein Bild gefunden",
                            text: "Nimm mit dem iPhone ein Foto auf oder wähle eine Bilddatei. Das Bild liegt dann in der Zwischenablage.")
             return
         }
-        handleReceiptImage(png, name: "iphone")
+        handlePasteboardImage(raw)
     }
 
     @objc private func pickReceiptImage() {
@@ -375,12 +436,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             guard response == .OK, let url = panel.url else { return }
-            do {
-                let data = try Data(contentsOf: url)
-                self.handleReceiptImage(data, name: "beleg")
-            } catch {
-                self.presentMessage(title: "Belegbild nicht lesbar", text: error.localizedDescription)
-            }
+            self.importReceiptFile(url, name: "beleg") { self.finishReceiptImport($0) }
         }
     }
 
@@ -444,16 +500,51 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     private func handleDroppedImage(_ url: URL) {
-        do {
-            let data = try Data(contentsOf: url)
-            handleReceiptImage(data, name: "beleg")
-        } catch {
-            presentMessage(title: "Belegbild nicht lesbar", text: error.localizedDescription)
-        }
+        importReceiptFile(url, name: "beleg") { [weak self] in self?.finishReceiptImport($0) }
     }
 
     private func handlePasteboardImage(_ data: Data) {
-        handleReceiptImage(data, name: "iphone")
+        importReceiptData(data, name: "iphone") { [weak self] in self?.finishReceiptImport($0) }
+    }
+
+    /// Prüft die Größe VOR dem Lesen (Attribute, nicht Inhalt), liest die Datei und
+    /// bereitet das Bild im Hintergrund auf; `done` läuft auf dem Main-Thread.
+    /// PDF bleibt erlaubt: der Bildprozessor (CashCountKit) rendert die erste Seite.
+    private func importReceiptFile(_ url: URL, name: String, done: @escaping (Result<String, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result<String, Error> {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= BudgetHost.maximumReceiptBytes else {
+                    throw ReceiptServiceError.invalid("Die Datei ist größer als 30 MB.")
+                }
+                let data = try Data(contentsOf: url)
+                return try ReceiptService.shared.store(data, suggestedName: name)
+            }
+            DispatchQueue.main.async { done(result) }
+        }
+    }
+
+    /// Wie `importReceiptFile`, für Daten aus der Zwischenablage.
+    private func importReceiptData(_ data: Data, name: String, done: @escaping (Result<String, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result<String, Error> {
+                guard data.count <= BudgetHost.maximumReceiptBytes else {
+                    throw ReceiptServiceError.invalid("Das Bild ist größer als 30 MB.")
+                }
+                return try ReceiptService.shared.store(data, suggestedName: name)
+            }
+            DispatchQueue.main.async { done(result) }
+        }
+    }
+
+    private func finishReceiptImport(_ result: Result<String, Error>) {
+        switch result {
+        case .success(let stored): extractAndDeliver(stored)
+        case .failure(let error as ReceiptExtractionError):
+            presentMessage(title: "Belegbild nicht verarbeitet", text: error.localizedDescription)
+        case .failure(let error):
+            presentMessage(title: "Belegbild nicht lesbar", text: error.localizedDescription)
+        }
     }
 
     /// Legt das Bild lokal ab, wertet es aus und schickt das Ergebnis an den Pruefbildschirm.
@@ -479,22 +570,6 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         }
         self.transfer = transfer
         transfer.start()
-    }
-
-    private func handleReceiptImage(_ data: Data, name: String) {
-        do {
-            let stored = try storeReceiptImage(data, name: name)
-            extractAndDeliver(stored)
-        } catch let error as ReceiptExtractionError {
-            presentMessage(title: "Belegbild nicht verarbeitet", text: error.localizedDescription)
-        } catch {
-            presentMessage(title: "Belegbild nicht gespeichert", text: error.localizedDescription)
-        }
-    }
-
-    /// Legt das Bild lokal ab und gibt den Dateinamen zurueck.
-    private func storeReceiptImage(_ data: Data, name: String) throws -> String {
-        try ReceiptService.shared.store(data, suggestedName: name)
     }
 
     /// Wertet den abgelegten Beleg aus und zeigt den Pruefbildschirm.
@@ -572,25 +647,29 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                     self.settle(callId, result: nil, error: .cancelled)
                     return
                 }
-                do {
-                    let data = try Data(contentsOf: url)
-                    let stored = try ReceiptService.shared.store(data, suggestedName: "beleg")
-                    Task { [weak self] in
-                        do {
-                            let extraction = try await ReceiptService.shared.extract(named: stored)
-                            DispatchQueue.main.async { self?.settle(callId, result: extraction, error: nil) }
-                        } catch let error as ReceiptExtractionError {
-                            let failure = NativeError.receipt(error.localizedDescription + " (" + error.queueReason + ")")
-                            DispatchQueue.main.async { self?.settle(callId, result: nil, error: failure) }
-                        } catch {
-                            let failure = NativeError.receipt("Die Belegauswertung ist fehlgeschlagen.")
-                            DispatchQueue.main.async { self?.settle(callId, result: nil, error: failure) }
+                self.importReceiptFile(url, name: "beleg") { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case .failure(let error as ReceiptExtractionError):
+                        self.settle(callId, result: nil, error: .receipt(error.localizedDescription))
+                    case .failure(let error as ReceiptServiceError):
+                        self.settle(callId, result: nil, error: .receipt(error.localizedDescription))
+                    case .failure:
+                        self.settle(callId, result: nil, error: .io("Das Belegbild liess sich nicht lesen"))
+                    case .success(let stored):
+                        Task { [weak self] in
+                            do {
+                                let extraction = try await ReceiptService.shared.extract(named: stored)
+                                DispatchQueue.main.async { self?.settle(callId, result: extraction, error: nil) }
+                            } catch let error as ReceiptExtractionError {
+                                let failure = NativeError.receipt(error.localizedDescription + " (" + error.queueReason + ")")
+                                DispatchQueue.main.async { self?.settle(callId, result: nil, error: failure) }
+                            } catch {
+                                let failure = NativeError.receipt("Die Belegauswertung ist fehlgeschlagen.")
+                                DispatchQueue.main.async { self?.settle(callId, result: nil, error: failure) }
+                            }
                         }
                     }
-                } catch let error as ReceiptExtractionError {
-                    self.settle(callId, result: nil, error: .receipt(error.localizedDescription))
-                } catch {
-                    self.settle(callId, result: nil, error: .io("Das Belegbild liess sich nicht lesen"))
                 }
             }
             if let window = self.window {

@@ -38,7 +38,7 @@ body { display: flex; flex-direction: column; min-height: 100dvh; }
 .balance__sub { font-size: 11px; color: rgba(255,255,255,.6); }
 .balance__right { display: flex; align-items: center; gap: 10px; }
 .syncbtn {
-  width: 34px; height: 34px; border-radius: 50%;
+  width: 44px; height: 44px; border-radius: 50%;
   border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12);
   color: #fff; font-size: 17px; line-height: 1;
 }
@@ -70,7 +70,7 @@ main {
 .amount__cur { font-size: 26px; color: var(--muted); padding-left: 8px; }
 .amount--sm .amount__input { font-size: 32px; }
 .amount__clear {
-  flex: 0 0 auto; margin-left: 8px; width: 40px; height: 40px;
+  flex: 0 0 auto; margin-left: 8px; width: 44px; height: 44px;
   border-radius: 50%; border: 1px solid #243152; background: var(--surface2);
   color: var(--muted); font-size: 16px;
 }
@@ -299,7 +299,7 @@ input[type="date"].field { color-scheme: dark; }
 .card h2 { margin: 0 0 12px; font-size: 17px; }
 .card__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .card__head h2 { margin: 0; }
-.btn--sm { min-height: 38px; padding: 0 12px; font-size: 14px; }
+.btn--sm { min-height: 44px; min-width: 44px; padding: 0 12px; font-size: 14px; }
 
 .catlist { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .catitem {
@@ -332,7 +332,7 @@ select.field { -webkit-appearance: none; appearance: none; }
 
 /* Farb-Swatches */
 .swatches { display: flex; flex-wrap: wrap; gap: 10px; }
-.swatch { width: 36px; height: 36px; border-radius: 50%; border: 2px solid transparent; }
+.swatch { width: 44px; height: 44px; border-radius: 50%; border: 2px solid transparent; }
 .swatch.is-active { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg) inset; }
 
 /* Filterleiste (Verlauf) */

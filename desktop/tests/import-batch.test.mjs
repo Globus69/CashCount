@@ -153,3 +153,30 @@ test('Der Fingerabdruck einer Buchung aendert sich mit ihrem Inhalt', async () =
   assert.notEqual(hash, await importRecordHash({ ...record, note: 'Tee' }));
   assert.equal(hash, await importRecordHash({ ...record, place: { id: 'p-1', name: 'Ort' } }), 'fremde Felder zaehlen nicht');
 });
+
+
+test('C5: Der Rueckgang loest auch occurrenceDate von Planereignissen', async () => {
+  const { data } = await importieren(leer());
+  const bestand = structuredClone(data);
+  bestand.ledger.recurring.push({
+    id: 'rec-1', name: 'Abo', amountCents: 490, type: 'expense', accountId: 'konto-revolut',
+    categoryId: 'cat-essen', interval: 'monthly', startDate: '2026-01-08', createdFrom: 'batch-1',
+  });
+  bestand.plans.events.push({
+    id: 'event-1', date: '2026-01-08', type: 'expense', amountCents: 490, accountId: 'konto-revolut',
+    categoryId: 'cat-essen', recurringId: 'rec-1', occurrenceDate: '2026-01-08',
+  });
+  // Ohne Link auf eine Importbuchung (mit Link sperrt der Rueckgang: IMPORT_IN_USE).
+  const result = await undoImport(bestand, 'batch-1');
+  const event = result.data.plans.events.find(e => e.id === 'event-1');
+  assert.equal(event.recurringId ?? null, null);
+  assert.equal(event.occurrenceDate ?? null, null);
+});
+
+test('C5: Eine Kategorie mit Unterkategorie bleibt beim Rueckgang erhalten', async () => {
+  const { data } = await importieren(leer());
+  const bestand = structuredClone(data);
+  bestand.ledger.categories.push({ id: 'cat-kind', name: 'Kind', type: 'expense', parentId: 'cat-bankgebuehren' });
+  const result = await undoImport(bestand, 'batch-1');
+  assert.ok(result.data.ledger.categories.some(c => c.id === 'cat-bankgebuehren'));
+});

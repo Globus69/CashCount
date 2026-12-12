@@ -531,6 +531,14 @@ final class NativeStore {
     var configURL: URL { directory.appendingPathComponent("account-config.json") }
     var syncURL: URL { directory.appendingPathComponent("sync-state.json") }
     var syncJournalURL: URL { directory.appendingPathComponent("sync-journal.json") }
+    /// Vorgängerversionen des Bestands (`state-<UTC-Zeit>.json`, Ordner 0700, Dateien 0600).
+    var backupsURL: URL { directory.appendingPathComponent("backups", isDirectory: true) }
+    private var didCleanTemporaries = false
+
+    /// Höchstzahl der Vorgängerversionen und Mindestabstand bei gewöhnlichem `save()`.
+    static let corruptPrefix = "Der gespeicherte Bestand ist beschädigt"
+    static let maximumGenerations = 20
+    static let generationInterval: TimeInterval = 600
 
     init(directory: URL? = nil) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -552,11 +560,113 @@ final class NativeStore {
         } else {
             guard mkdir(path, 0o700) == 0 else { throw NativeError.io("Datenverzeichnis konnte nicht erstellt werden") }
         }
+        if !didCleanTemporaries {
+            didCleanTemporaries = true
+            Self.removeOrphanedTemporaries(in: directory)
+            Self.removeOrphanedTemporaries(in: backupsURL)
+        }
     }
 
+    /// Entfernt verwaiste Temp-Dateien einer abgebrochenen atomaren Schreibung. Nur das
+    /// eigene Muster (`.<UUID>.tmp`), nur reguläre eigene Dateien, nur wenn älter als
+    /// `maximumAge` (Standard 1 h). Fehler werden bewusst ignoriert: Aufräumen darf nie
+    /// das Laden verhindern.
+    static func removeOrphanedTemporaries(in folder: URL, maximumAge: TimeInterval = 3600, now: Date = Date()) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where name.hasPrefix(".") && name.hasSuffix(".tmp") {
+            let middle = String(name.dropFirst().dropLast(4))
+            guard UUID(uuidString: middle) != nil else { continue }
+            let path = folder.appendingPathComponent(name).path
+            var metadata = stat()
+            guard lstat(path, &metadata) == 0, (metadata.st_mode & S_IFMT) == S_IFREG,
+                  metadata.st_uid == getuid() else { continue }
+            let modified = Date(timeIntervalSince1970: TimeInterval(metadata.st_mtimespec.tv_sec))
+            if now.timeIntervalSince(modified) > maximumAge { unlink(path) }
+        }
+    }
+
+    /// Lädt den Bestand. Lässt sich `desktop-state.json` nicht lesen oder prüfen, wird sie
+    /// NICHT gelöscht, sondern nach `corrupt-<Zeit>.json` verschoben (Quarantäne) und ein
+    /// klarer Fehler geliefert. Danach ist der Bestand „leer“: `replaceState` (Import) und
+    /// `save` funktionieren wieder, und die letzten guten Stände liegen in `backups/`.
     func load() throws -> [String: Any]? {
         guard let bytes = try read(stateURL) else { return nil }
-        return try NativeJSON.parse(bytes)
+        do {
+            return try NativeJSON.parse(bytes)
+        } catch {
+            let detail = (error as? NativeError)?.message ?? "Datei ist kein gültiges JSON"
+            let moved = try quarantineState()
+            throw NativeError.invalid("\(Self.corruptPrefix) (\(detail)). Die Datei wurde nach „\(moved)“ verschoben, nicht gelöscht. Frühere Stände liegen im Ordner „backups“ im Datenverzeichnis. Nach einem Neustart beginnt die App mit leerem Bestand.")
+        }
+    }
+
+    /// Verschiebt eine unlesbare `desktop-state.json` nach `corrupt-<Zeit>.json` (0600 bleibt).
+    @discardableResult
+    private func quarantineState() throws -> String {
+        let name = "corrupt-\(Self.timestamp()).json"
+        let target = directory.appendingPathComponent(name)
+        guard rename(stateURL.path, target.path) == 0 else {
+            throw NativeError.io("Beschädigter Bestand konnte nicht gesichert werden")
+        }
+        return name
+    }
+
+    /// UTC-Zeitstempel, nach Name sortierbar: `yyyyMMdd-HHmmss-SSS`.
+    private static func timestamp(_ date: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        return formatter.string(from: date)
+    }
+
+    private static let generationPattern = "^state-[0-9]{8}-[0-9]{6}-[0-9]{3}\\.json$"
+
+    /// Die vorhandenen Generationen, älteste zuerst (nur Namen nach dem eigenen Muster).
+    func generationNames() -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: backupsURL.path)) ?? []
+        return names.filter { $0.range(of: Self.generationPattern, options: .regularExpression) != nil }.sorted()
+    }
+
+    private func prepareBackupsDirectory() throws {
+        var metadata = stat()
+        if lstat(backupsURL.path, &metadata) == 0 {
+            guard (metadata.st_mode & S_IFMT) == S_IFDIR, metadata.st_uid == getuid(),
+                  chmod(backupsURL.path, 0o700) == 0 else { throw NativeError.io("Ungültiger Sicherungsordner") }
+        } else {
+            guard mkdir(backupsURL.path, 0o700) == 0 else { throw NativeError.io("Sicherungsordner konnte nicht erstellt werden") }
+        }
+    }
+
+    /// Kopiert den bisherigen, gültigen Bestand als Vorgängerversion nach `backups/`.
+    /// `force == false` (gewöhnliches `save`): höchstens alle `generationInterval` Sekunden.
+    /// Danach werden nur Generationen in diesem Ordner über `maximumGenerations` hinaus
+    /// gelöscht (die ältesten). Best effort: ein Fehler hier darf das Speichern nicht
+    /// verhindern; `before-import.json` bleibt beim Import der harte Schutz.
+    private func snapshotGeneration(force: Bool) {
+        do {
+            guard let current = try read(stateURL) else { return }
+            try prepareBackupsDirectory()
+            if !force, let newest = generationNames().last {
+                let attributes = try? FileManager.default.attributesOfItem(atPath: backupsURL.appendingPathComponent(newest).path)
+                if let modified = attributes?[.modificationDate] as? Date,
+                   Date().timeIntervalSince(modified) < Self.generationInterval { return }
+            }
+            // Ein unlesbarer Bestand ist keine Vorgängerversion (er würde gute Stände verdrängen).
+            guard (try? NativeJSON.parse(current)) != nil else { return }
+            var name = "state-\(Self.timestamp()).json"
+            while FileManager.default.fileExists(atPath: backupsURL.appendingPathComponent(name).path) {
+                usleep(2000)
+                name = "state-\(Self.timestamp()).json"
+            }
+            try Self.atomicWrite(current, to: backupsURL.appendingPathComponent(name))
+            let all = generationNames()
+            for old in all.dropLast(Self.maximumGenerations) {
+                unlink(backupsURL.appendingPathComponent(old).path)
+            }
+        } catch {
+            // bewusst ignoriert, siehe oben
+        }
     }
 
     private func read(_ url: URL) throws -> Data? {
@@ -580,6 +690,7 @@ final class NativeStore {
     func save(_ root: [String: Any]) throws {
         let bytes = try NativeJSON.encode(root)
         try prepareDirectory()
+        snapshotGeneration(force: false)
         try Self.atomicWrite(bytes, to: stateURL)
     }
 
@@ -587,8 +698,13 @@ final class NativeStore {
         // Validate the replacement before touching either persistent file.
         let replacement = try NativeJSON.encode(root)
         if let current = try read(stateURL) {
-            _ = try NativeJSON.parse(current)
-            try Self.atomicWrite(current, to: directory.appendingPathComponent("before-import.json"))
+            if (try? NativeJSON.parse(current)) == nil {
+                // Beschädigter Bestand: in Quarantäne, der Import darf nicht daran scheitern.
+                try quarantineState()
+            } else {
+                snapshotGeneration(force: true)
+                try Self.atomicWrite(current, to: directory.appendingPathComponent("before-import.json"))
+            }
         }
         try Self.atomicWrite(replacement, to: stateURL)
     }
@@ -1024,16 +1140,23 @@ final class NativeStore {
                 offset += written
             }
         }
-        guard fsync(descriptor) == 0 else { throw NativeError.io("Synchronisieren fehlgeschlagen") }
+        // F_FULLFSYNC zwingt die Daten bis auf den Datenträger (fsync allein darf im
+        // Laufwerkscache bleiben); Fallback fsync, wo F_FULLFSYNC nicht unterstützt wird.
+        if fcntl(descriptor, F_FULLFSYNC) != 0 {
+            guard fsync(descriptor) == 0 else { throw NativeError.io("Synchronisieren fehlgeschlagen") }
+        }
         var metadata = stat()
         if lstat(destination.path, &metadata) == 0 && ((metadata.st_mode & S_IFMT) != S_IFREG || metadata.st_uid != getuid()) {
             throw NativeError.io("Zieldatei ist keine reguläre Datei")
         }
         guard rename(temporary.path, destination.path) == 0 else { throw NativeError.io("Atomarer Ersatz fehlgeschlagen") }
         shouldRemove = false
+        // Die Datei ist ab hier ersetzt: ein Fehler beim Verzeichnis-Sync ist kein
+        // Speicherfehler und wird nicht gemeldet (sonst sähe der Nutzer „Fehler“ bei gespeicherten Daten).
         let dirDescriptor = open(folder.path, O_RDONLY | O_DIRECTORY)
-        guard dirDescriptor >= 0 else { throw NativeError.io("Verzeichnis konnte nicht synchronisiert werden") }
-        defer { close(dirDescriptor) }
-        guard fsync(dirDescriptor) == 0 else { throw NativeError.io("Verzeichnis-Sync fehlgeschlagen") }
+        if dirDescriptor >= 0 {
+            _ = fsync(dirDescriptor)
+            close(dirDescriptor)
+        }
     }
 }

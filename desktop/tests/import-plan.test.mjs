@@ -163,3 +163,53 @@ test('Der Waehrungstausch wird nicht gebucht, aber in der Vorschau benannt', asy
   const ambiguous = reasons.filter(reason => reason === 'Waehrungstausch - nicht gebucht');
   assert.equal(ambiguous.length, 3, 'die mehrdeutigen Zeilen bleiben ohne Umrechnungsangabe');
 });
+
+
+// --- Regressionen aus der Analyse (C1, C2, C3) -----------------------------
+
+const kaffee = over => ({
+  state: 'completed', date: '2026-02-03', startedAtTime: '2026-02-03 08:15:00', typeRaw: 'CARD_PAYMENT',
+  product: 'Current', currency: 'EUR', amountCents: -450, description: 'Beispielkaffee', route: 'expense',
+  ...over,
+});
+const synth = (syntheticRows, over = {}) => plan({ rows: syntheticRows, ...over });
+
+test('C1: Ein Re-Import bucht auch Umbuchungen nicht doppelt', async () => {
+  const erste = await plan();
+  const transaktionen = erste.bookings.filter(b => b.kind === 'transaction').map(b => b.record);
+  const umbuchungen = erste.bookings.filter(b => b.kind === 'transfer').map(b => b.record);
+  assert.ok(umbuchungen.length > 0);
+  const zweite = await plan({ transactions: transaktionen, transfers: umbuchungen });
+  assert.equal(zweite.bookings.filter(b => b.kind === 'transfer').length, 0, 'keine zweite Umbuchung');
+  assert.equal(zweite.bookings.length, 0, 'der Re-Import bucht nichts');
+});
+
+test('C2: Zwei gleiche Zeilen, zweimal importiert, werden nicht verdoppelt', async () => {
+  const zeilen = [kaffee(), kaffee()];
+  const erste = await synth(zeilen);
+  assert.equal(erste.bookings.length, 2);
+  const [a, b] = erste.bookings.map(x => x.record.import.fingerprint);
+  assert.notEqual(a, b, 'Kollisionen tragen das Suffix #n');
+  const zweite = await synth(zeilen, { transactions: erste.bookings.map(x => x.record) });
+  assert.equal(zweite.bookings.length, 0);
+});
+
+test('C2: Alte Importe mit Basis-Fingerprint werden weiter erkannt', async () => {
+  const einzel = await synth([kaffee()]);
+  const alt = einzel.bookings[0].record; // gespeichert mit Basis-Fingerprint
+  const result = await synth([kaffee(), kaffee()], { transactions: [alt] });
+  assert.equal(result.bookings.length, 1, 'nur die zweite Zeile ist neu');
+  assert.equal(result.stats.duplicates, 1);
+});
+
+test('C3: Eine Zeile mit Betrag 0 ohne Gebuehr wird nicht gebucht', async () => {
+  const result = await synth([kaffee({ amountCents: 0 })]);
+  assert.equal(result.bookings.length, 0);
+  assert.equal(result.skippedRows.length, 1);
+});
+
+test('C3: Ein Vorzeichenkonflikt wird als unklar ausgewiesen', async () => {
+  const result = await synth([kaffee({ amountCents: 450 })]);
+  assert.equal(result.bookings.length, 0);
+  assert.match(result.skippedRows[0].reason, /unklar/);
+});

@@ -18,8 +18,11 @@
   }
   const todayISO = () => fmtISO(new Date());
 
-  const INTERVAL_LABELS = { daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich' };
+  const INTERVAL_LABELS = {
+    daily: 'täglich', weekly: 'wöchentlich', monthly: 'monatlich',
+    quarterly: 'vierteljährlich', halfyearly: 'halbjährlich' };
   // getDay(): 0=So … 6=Sa. Anzeige Mo–So.
+  const isMonthAnchored = (iv) => iv === 'monthly' || iv === 'quarterly' || iv === 'halfyearly';
   const WEEKDAYS = [
     { v: 1, l: 'Montag' }, { v: 2, l: 'Dienstag' }, { v: 3, l: 'Mittwoch' },
     { v: 4, l: 'Donnerstag' }, { v: 5, l: 'Freitag' }, { v: 6, l: 'Samstag' }, { v: 0, l: 'Sonntag' },
@@ -45,6 +48,7 @@
   let capturePlaceMatch = null;
   let placeRequest = null;
   let captureSaving = false;
+  let lastSeenDay = todayISO();
   const placeEnabled = () => localStorage.getItem('cc-place-enabled') === '1';
   const touchCapture = () => { captureSelectionRevision++; captureDraftTouched = true; };
 
@@ -96,11 +100,18 @@
   function escapeHtml(s) {
     return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
+  let toastTimer = null;
+  // Faengt Fehler eines async-Handlers ab und meldet sie als Toast.
+  const safe = (fn) => async (...args) => {
+    try { return await fn(...args); }
+    catch (e) { console.error(e); toast('Fehler: ' + (e && e.message ? e.message : e)); }
+  };
   function toast(msg) {
     const t = $('#toast');
     if (!t) return;
     t.textContent = msg; t.hidden = false;
-    setTimeout(() => { t.hidden = true; }, 1500);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 1500);
   }
   function dateLabel(iso) {
     const today = todayISO();
@@ -197,9 +208,32 @@
   }
 
   // ---------- Wiederkehrende Einträge erzeugen ----------
+  // Deterministische, UUID-foermige ID je Regel+Datum: zwei Geraete oder ein
+  // abgebrochener Lauf erzeugen so nie zwei Buchungen fuer denselben Termin.
+  function recurTxId(ruleId, date) {
+    const src = ruleId + '|' + date;
+    const hex = [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b].map((seed) => {
+      let h = seed >>> 0;
+      for (let i = 0; i < src.length; i++) {
+        h = Math.imul(h ^ src.charCodeAt(i), 16777619) >>> 0;
+        h = (h ^ (h >>> 13)) >>> 0;
+      }
+      h = Math.imul(h ^ (h >>> 16), 2246822519) >>> 0;
+      return h.toString(16).padStart(8, '0');
+    }).join('');
+    return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-4' + hex.slice(13, 16)
+      + '-8' + hex.slice(17, 20) + '-' + hex.slice(20, 32);
+  }
   async function generateDueRecurring() {
     const rules = await DB.listRecurring();
     const today = todayISO();
+    const existingTx = await DB.listTransactions();
+    const have = new Set();
+    existingTx.forEach((t) => {
+      have.add(t.id);
+      if (t.recurringId) have.add(t.recurringId + '|' + t.date);
+      if (t.recurringKey) have.add(t.recurringKey);
+    });
     let created = 0;
     for (const r of rules) {
       if (!r.active) continue;
@@ -212,12 +246,19 @@
       for (let d = from; d <= end; d = nextDay(d)) {
         if (d < r.startDate) continue;
         if (isDue(r, d)) {
+          const key = r.id + '|' + d;
+          const id = recurTxId(r.id, d);
+          if (have.has(key) || have.has(id)) continue;
           await DB.putTransaction({
-            id: DB.uuid(), date: d, amountCents: r.amountCents, type: r.type,
+            id, recurringKey: key, date: d, amountCents: r.amountCents, type: r.type,
             categoryId: r.categoryId, accountId: r.accountId || defaultAccountId(),
             note: r.note, recurringId: r.id, createdAt: new Date().toISOString(),
           });
+          have.add(key); have.add(id);
           created++;
+          // Fortschritt sofort sichern: bei Abbruch wird nichts doppelt gebucht.
+          r.lastRun = d;
+          await DB.putRecurring(r);
         }
       }
       r.lastRun = today;
@@ -233,7 +274,7 @@
       chip.type = 'button';
       chip.className = 'chip' + (c.id === selectedId ? ' is-active' : '');
       chip.style.setProperty('--chip', c.color);
-      chip.innerHTML = `<span class="chip__icon">${c.icon || ''}</span>${escapeHtml(c.name)}`;
+      chip.innerHTML = `<span class="chip__icon">${escapeHtml(c.icon || '')}</span>${escapeHtml(c.name)}`;
       chip.addEventListener('click', () => onPick(c.id));
       container.appendChild(chip);
     });
@@ -269,7 +310,7 @@
           + (selectedHere ? ' has-sel' : '')
           + (expanded ? ' is-open' : '');
         btn.style.setProperty('--chip', l1.color);
-        btn.innerHTML = `<span class="chip__icon">${l1.icon || ''}</span>`
+        btn.innerHTML = `<span class="chip__icon">${escapeHtml(l1.icon || '')}</span>`
           + `<span class="catl1__name">${escapeHtml(l1.name)}</span>`
           + (hasKids ? `<span class="catl1__caret">${expanded ? '▾' : '▸'}</span>` : '');
         btn.addEventListener('click', () => hasKids ? onToggleParent(l1.id) : onSelectLeaf(l1.id));
@@ -283,7 +324,7 @@
             kb.type = 'button';
             kb.className = 'catl2btn' + (k.id === selectedId ? ' is-active' : '');
             kb.style.setProperty('--chip', k.color);
-            kb.innerHTML = `<span class="chip__icon">${k.icon || ''}</span>${escapeHtml(k.name)}`;
+            kb.innerHTML = `<span class="chip__icon">${escapeHtml(k.icon || '')}</span>${escapeHtml(k.name)}`;
             kb.addEventListener('click', () => onSelectLeaf(k.id));
             sub.appendChild(kb);
           });
@@ -352,7 +393,9 @@
     });
   }
   function addQuick(cents) {
-    const cur = Money.parse($('#amountInput').value) || 0;
+    const raw = $('#amountInput').value;
+    const cur = raw.trim() === '' ? 0 : Money.parse(raw);
+    if (cur == null) { toast('Betrag ungültig – bitte erst korrigieren'); return; }
     $('#amountInput').value = Money.format(cur + cents, { withSymbol: false });
   }
 
@@ -432,7 +475,7 @@
       row.type = 'button';
       row.className = 'entry';
       row.innerHTML =
-        `<span class="entry__icon" style="--chip:${cat?.color || '#64748b'}">${cat?.icon || '🏷️'}${t.recurringId ? '<span class="entry__rec">↻</span>' : ''}</span>` +
+        `<span class="entry__icon" style="--chip:${cat?.color || '#64748b'}">${escapeHtml(cat?.icon || '🏷️')}${t.recurringId ? '<span class="entry__rec">↻</span>' : ''}</span>` +
         `<span class="entry__main"><span class="entry__cat">${cat ? escapeHtml(cat.name) : 'Unbekannt'}</span>` +
         `<span class="entry__note">${sub}</span></span>` +
         `<span class="entry__amount ${t.type === 'income' ? 'pos' : 'neg'}">${t.type === 'income' ? '+' : '−'}${Money.format(t.amountCents, { withSymbol: false })} €</span>`;
@@ -556,7 +599,7 @@
       const r = document.createElement('div');
       r.className = 'statcat';
       r.innerHTML =
-        `<span class="entry__icon" style="--chip:${cat ? cat.color : '#64748b'}">${cat ? cat.icon : '❓'}</span>` +
+        `<span class="entry__icon" style="--chip:${cat ? cat.color : '#64748b'}">${escapeHtml(cat ? (cat.icon || '') : '❓')}</span>` +
         `<span class="statcat__name">${cat ? escapeHtml(cat.name) : 'Unbekannt'}</span>` +
         `<span class="statcat__bar"><span style="width:${pct}%;background:${cat ? cat.color : '#64748b'}"></span></span>` +
         `<span class="statcat__val">${Money.format(cents)}</span>`;
@@ -621,7 +664,7 @@
         item.type = 'button';
         item.className = 'catitem' + (c.archived ? ' is-archived' : '') + (c.parentId ? ' is-child' : '');
         item.innerHTML =
-          `<span class="entry__icon" style="--chip:${c.color}">${c.icon || ''}</span>` +
+          `<span class="entry__icon" style="--chip:${c.color}">${escapeHtml(c.icon || '')}</span>` +
           `<span>${escapeHtml(c.name)}</span>` +
           `<span class="muted">${c.archived ? 'archiviert' : escapeHtml(where)}</span>`;
         item.addEventListener('click', () => openCatEdit(c));
@@ -638,13 +681,13 @@
       const acc = accountById(r.accountId);
       let when = INTERVAL_LABELS[r.interval] || r.interval;
       if (r.interval === 'weekly') when += ', ' + (WEEKDAYS.find((w) => w.v === r.anchorDay) || {}).l;
-      if (r.interval === 'monthly') when += ', Tag ' + r.anchorDay;
+      if (isMonthAnchored(r.interval)) when += ', Tag ' + r.anchorDay;
       if (acc) when += ' · ' + acc.name;
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'catitem' + (r.active ? '' : ' is-archived');
       item.innerHTML =
-        `<span class="entry__icon" style="--chip:${cat ? cat.color : '#64748b'}">${cat ? cat.icon : '↻'}</span>` +
+        `<span class="entry__icon" style="--chip:${cat ? cat.color : '#64748b'}">${escapeHtml(cat ? (cat.icon || '') : '↻')}</span>` +
         `<span><span>${escapeHtml((cat ? cat.name : '?'))}</span><br><span class="muted">${escapeHtml(when)}</span></span>` +
         `<span class="entry__amount ${r.type === 'income' ? 'pos' : 'neg'}">${r.type === 'income' ? '+' : '−'}${Money.format(r.amountCents, { withSymbol: false })} €</span>`;
       item.addEventListener('click', () => openRecurEdit(r));
@@ -656,6 +699,41 @@
     renderCategoryList();
     renderRecurringList();
     renderSyncCard();
+    void renderSnapshots();
+  }
+
+  // ---------- Automatische Sicherungen (Schnappschüsse aus db.js) ----------
+  async function renderSnapshots() {
+    const card = $('#snapshotCard');
+    if (!card) return;
+    if (typeof DB.listSnapshots !== 'function') { card.hidden = true; return; }
+    let snaps = [];
+    try { snaps = await DB.listSnapshots(); }
+    catch (e) { console.error(e); card.hidden = true; return; }
+    card.hidden = false;
+    const wrap = $('#snapshotList');
+    wrap.innerHTML = '';
+    if (!snaps.length) { wrap.innerHTML = '<p class="muted">Noch keine automatischen Sicherungen.</p>'; return; }
+    snaps.forEach((sn) => {
+      const n = sn.counts && sn.counts.transactions != null ? sn.counts.transactions : '?';
+      const item = document.createElement('div');
+      item.className = 'catitem';
+      item.innerHTML = `<span><span>${escapeHtml(new Date(sn.createdAt).toLocaleString('de-DE'))}</span>`
+        + `<br><span class="muted">${escapeHtml(sn.reason || '')} · ${escapeHtml(String(n))} Buchungen</span></span>`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn--sm';
+      btn.textContent = 'Wiederherstellen';
+      btn.addEventListener('click', safe(async () => {
+        if (!window.confirm(`Sicherung vom ${new Date(sn.createdAt).toLocaleString('de-DE')} wiederherstellen? Alle aktuellen Daten werden ersetzt (vorher wird automatisch eine neue Sicherung angelegt).`)) return;
+        await DB.restoreSnapshot(sn.id);
+        await loadStateAndRender();
+        Sync.markDirty();
+        toast('Sicherung wiederhergestellt ✓');
+      }));
+      item.appendChild(btn);
+      wrap.appendChild(item);
+    });
   }
 
   // ---------- Konten-Ansicht ----------
@@ -715,7 +793,8 @@
       del.type = 'button';
       del.className = 'btn btn--sm danger';
       del.textContent = '✕';
-      del.addEventListener('click', () => deleteTransfer(tr.id));
+      del.setAttribute('aria-label', 'Umbuchung löschen');
+      del.addEventListener('click', safe(() => deleteTransfer(tr.id)));
       item.appendChild(del);
       wrap.appendChild(item);
     });
@@ -737,7 +816,7 @@
       btn.type = 'button';
       btn.className = 'btn btn--sm';
       btn.textContent = 'Sichern';
-      btn.addEventListener('click', () => saveStartBalance(a.id, input.value));
+      btn.addEventListener('click', safe(() => saveStartBalance(a.id, input.value)));
       row.appendChild(input);
       row.appendChild(btn);
       wrap.appendChild(row);
@@ -875,6 +954,7 @@
     toast('Umgebucht ✓');
   }
   async function deleteTransfer(id) {
+    if (!window.confirm('Diese Umbuchung wirklich löschen?')) return;
     await DB.deleteTransfer(id);
     state.transfers = state.transfers.filter((x) => x.id !== id);
     Sync.markDirty();
@@ -884,7 +964,7 @@
 
   // ---------- Eintrag bearbeiten ----------
   function openEdit(t) {
-    state.edit = { id: t.id, type: t.type, categoryId: t.categoryId, expandedParentId: null, accountId: txAccountId(t) };
+    state.edit = { id: t.id, type: t.type, categoryId: t.categoryId, expandedParentId: null, accountId: txAccountId(t), origCategoryId: t.categoryId, origType: t.type };
     $('#editAmount').value = Money.format(t.amountCents, { withSymbol: false });
     $('#editDate').value = t.date;
     $('#editNote').value = t.note || '';
@@ -895,10 +975,25 @@
   function renderEditOverlay() {
     $$('#editType .typebtn').forEach((b) =>
       b.classList.toggle('is-active', b.dataset.type === state.edit.type));
-    syncCategory(state.edit, state.edit.type);
-    renderPicker($('#editChips'), state.edit.type, state.edit.categoryId, state.edit.expandedParentId,
+    // Archivierte/gelöschte Original-Kategorie nicht still ersetzen: behalten
+    // und als eigene Option anbieten.
+    const e = state.edit;
+    const stale = !!e.origCategoryId && e.type === e.origType && !isValidLeaf(e.origCategoryId, e.type);
+    if (!(stale && e.categoryId === e.origCategoryId)) syncCategory(e, e.type);
+    renderPicker($('#editChips'), e.type, e.categoryId, e.expandedParentId,
       (id) => { state.edit.categoryId = id; renderEditOverlay(); },
       (pid) => { state.edit.expandedParentId = state.edit.expandedParentId === pid ? null : pid; renderEditOverlay(); });
+    if (stale) {
+      const oc = categoryById(e.origCategoryId);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (e.categoryId === e.origCategoryId ? ' is-active' : '');
+      b.style.setProperty('--chip', oc ? oc.color : '#64748b');
+      b.innerHTML = `<span class="chip__icon">${escapeHtml(oc ? (oc.icon || '') : '❓')}</span>`
+        + escapeHtml(oc ? oc.name : 'Unbekannte Kategorie') + (oc && !oc.archived ? ' (nicht mehr wählbar)' : ' (archiviert)');
+      b.addEventListener('click', () => { state.edit.categoryId = state.edit.origCategoryId; renderEditOverlay(); });
+      $('#editChips').appendChild(b);
+    }
   }
   const closeEdit = () => { $('#editOverlay').hidden = true; state.edit.id = null; };
 
@@ -918,6 +1013,7 @@
   }
   async function deleteEdit() {
     const id = state.edit.id; if (!id) return;
+    if (!window.confirm('Diesen Eintrag wirklich löschen?')) return;
     await DB.deleteTransaction(id);
     state.transactions = state.transactions.filter((x) => x.id !== id);
     Sync.markDirty();
@@ -934,6 +1030,7 @@
       s.type = 'button';
       s.className = 'swatch' + (col === state.cat.color ? ' is-active' : '');
       s.style.background = col;
+      s.setAttribute('aria-label', 'Farbe ' + col);
       s.addEventListener('click', () => { state.cat.color = col; renderSwatches(); });
       wrap.appendChild(s);
     });
@@ -998,6 +1095,7 @@
       group = parent ? parent.group : ($('#catGroup').value || null);
     }
     const cat = {
+      ...(existing || {}),
       id: state.cat.id || DB.uuid(),
       name, icon: $('#catIcon').value.trim(), color: state.cat.color,
       type, group, parentId,
@@ -1019,6 +1117,8 @@
   }
   async function deleteCat() {
     const id = state.cat.id; if (!id) return;
+    const sub = childrenOf(id).length;
+    if (!window.confirm('Kategorie wirklich löschen?' + (sub ? ` Die ${sub} Unterkategorie(n) und wiederkehrende Regeln darauf werden mitgelöscht.` : ' Wiederkehrende Regeln darauf werden mitgelöscht.'))) return;
     // Untergeordnete Kategorien und die darauf zeigenden wiederkehrenden
     // Regeln werden mitgelöscht (DB.deleteCategoryTree): eine Regel ohne
     // Kategorie macht das gemeinsame Ledger ungültig und blockiert damit den
@@ -1034,6 +1134,15 @@
   }
 
   // ---------- Wiederkehrend-CRUD ----------
+  // Stellt sicher, dass das Intervall im Auswahlfeld existiert (auch wenn es
+  // in config.js nicht aktiviert ist), damit beim Speichern nichts verloren geht.
+  function ensureIntervalOption(iv) {
+    const sel = $('#recurInterval');
+    if (!iv || Array.from(sel.options).some((o) => o.value === iv)) return;
+    const o = document.createElement('option');
+    o.value = iv; o.textContent = INTERVAL_LABELS[iv] || iv;
+    sel.appendChild(o);
+  }
   function buildIntervalSelect() {
     const sel = $('#recurInterval');
     sel.innerHTML = '';
@@ -1053,7 +1162,7 @@
   function updateRecurAnchorUI() {
     const iv = $('#recurInterval').value;
     $('#recurWeekdayRow').hidden = iv !== 'weekly';
-    $('#recurDayRow').hidden = iv !== 'monthly';
+    $('#recurDayRow').hidden = !isMonthAnchored(iv);
   }
   function openRecurEdit(rule) {
     const isNew = !rule;
@@ -1065,9 +1174,10 @@
     $('#recurAmount').value = isNew ? '' : Money.format(rule.amountCents, { withSymbol: false });
     $('#recurNote').value = isNew ? '' : (rule.note || '');
     fillAccountSelect($('#recurAccount'), state.recur.accountId);
+    if (!isNew) ensureIntervalOption(rule.interval);
     $('#recurInterval').value = isNew ? (CONFIG.recurring.enabledIntervals || ['monthly'])[0] : rule.interval;
     $('#recurWeekday').value = String(isNew ? 1 : (rule.interval === 'weekly' ? rule.anchorDay : 1));
-    $('#recurDay').value = isNew ? '1' : (rule.interval === 'monthly' ? rule.anchorDay : '1');
+    $('#recurDay').value = isNew ? '1' : (isMonthAnchored(rule.interval) ? rule.anchorDay : '1');
     $('#recurStart').value = isNew ? todayISO() : rule.startDate;
     $('#recurEnd').value = isNew ? '' : (rule.endDate || '');
     $('#recurActive').checked = isNew ? true : !!rule.active;
@@ -1090,12 +1200,15 @@
     const cents = Money.parse($('#recurAmount').value);
     if (!cents || cents <= 0) { toast('Bitte gültigen Betrag'); return; }
     if (!state.recur.categoryId) { toast('Bitte Kategorie wählen'); return; }
-    const iv = $('#recurInterval').value;
-    let anchor = 1;
-    if (iv === 'weekly') anchor = parseInt($('#recurWeekday').value, 10);
-    if (iv === 'monthly') anchor = Math.min(31, Math.max(1, parseInt($('#recurDay').value, 10) || 1));
     const existing = state.recur.id ? state.recurring.find((r) => r.id === state.recur.id) : null;
+    // Unbekanntes Intervall nie zu '' machen: das bestehende behalten.
+    const iv = $('#recurInterval').value || (existing && existing.interval) || 'monthly';
+    let anchor = existing && existing.anchorDay ? existing.anchorDay : 1;
+    if (iv === 'daily') anchor = 1;
+    if (iv === 'weekly') anchor = parseInt($('#recurWeekday').value, 10);
+    if (isMonthAnchored(iv)) anchor = Math.min(31, Math.max(1, parseInt($('#recurDay').value, 10) || 1));
     const rule = {
+      ...(existing || {}),
       id: state.recur.id || DB.uuid(),
       amountCents: cents, type: state.recur.type, categoryId: state.recur.categoryId,
       accountId: $('#recurAccount').value || defaultAccountId(),
@@ -1117,6 +1230,7 @@
   }
   async function deleteRecur() {
     const id = state.recur.id; if (!id) return;
+    if (!window.confirm('Diese wiederkehrende Regel wirklich löschen? Bereits erzeugte Buchungen bleiben erhalten.')) return;
     await DB.deleteRecurring(id);
     Sync.markDirty();
     closeRecur();
@@ -1125,7 +1239,8 @@
     toast('Regel gelöscht');
   }
   async function refreshAfterRecurringChange() {
-    await generateDueRecurring();
+    const created = await generateDueRecurring();
+    if (created > 0) Sync.markDirty();
     state.recurring = await DB.listRecurring();
     state.transactions = await DB.listTransactions();
     refreshBalances(); renderHistory(); renderMore();
@@ -1221,7 +1336,7 @@
       touchCapture(); state.capture.type = b.dataset.type; renderCapture();
       if(state.capture.type==='expense' && placeEnabled())void locateCapture({explicit:true});
     });
-    $('#captureForm').addEventListener('submit', saveCapture);
+    $('#captureForm').addEventListener('submit', (e) => { saveCapture(e).catch((err) => { console.error(err); toast('Fehler: ' + err.message); }); });
     for (const id of ['amountInput','noteInput','dateInput','placeName']) $('#'+id).addEventListener('input',touchCapture);
     $('#noteInput').addEventListener('input', () => { $('#noteInput').classList.remove('field--suggested-note'); $('#placeNoteHint').hidden = true; });
     $('#placeEnabled').checked = placeEnabled();
@@ -1232,10 +1347,23 @@
     });
     $('#locatePlaceBtn').addEventListener('click', () => {void locateCapture({explicit:true});});
     document.addEventListener('visibilitychange', () => { if(!document.hidden && !$('.view[data-view="capture"]').hidden && placeEnabled())void locateCapture(); });
+    // Tageswechsel bei App im Hintergrund: Datum nachziehen, Faelliges buchen.
+    document.addEventListener('visibilitychange', safe(async () => {
+      if (document.hidden) return;
+      const today = todayISO();
+      if (today === lastSeenDay) return;
+      const old = lastSeenDay;
+      lastSeenDay = today;
+      const di = $('#dateInput');
+      if (di && (!di.value || di.value === old)) di.value = today;
+      await refreshAfterRecurringChange();
+      renderCapture();
+      if (!$('.view[data-view="stats"]').hidden) renderStatistics();
+    }));
     $('#clearAmountBtn').addEventListener('click', () => { $('#amountInput').value = ''; });
 
     // Konten / Transfer
-    $('#transferSaveBtn').addEventListener('click', saveTransfer);
+    $('#transferSaveBtn').addEventListener('click', safe(saveTransfer));
 
     // Statistik: Monats-Navigation
     $('#statsPrev').addEventListener('click', () => {
@@ -1250,8 +1378,8 @@
       const b = e.target.closest('.typebtn'); if (!b) return;
       state.edit.type = b.dataset.type; renderEditOverlay();
     });
-    $('#editSave').addEventListener('click', saveEdit);
-    $('#editDelete').addEventListener('click', deleteEdit);
+    $('#editSave').addEventListener('click', safe(saveEdit));
+    $('#editDelete').addEventListener('click', safe(deleteEdit));
     $('#editCancel').addEventListener('click', closeEdit);
     $('#editOverlay').addEventListener('click', (e) => { if (e.target.id === 'editOverlay') closeEdit(); });
 
@@ -1259,8 +1387,8 @@
     $('#addCatBtn').addEventListener('click', () => openCatEdit(null));
     $('#catType').addEventListener('change', updateCatRowsVisibility);
     $('#catParent').addEventListener('change', updateCatRowsVisibility);
-    $('#catSave').addEventListener('click', saveCat);
-    $('#catDelete').addEventListener('click', deleteCat);
+    $('#catSave').addEventListener('click', safe(saveCat));
+    $('#catDelete').addEventListener('click', safe(deleteCat));
     $('#catCancel').addEventListener('click', closeCat);
     $('#catOverlay').addEventListener('click', (e) => { if (e.target.id === 'catOverlay') closeCat(); });
 
@@ -1271,8 +1399,8 @@
       state.recur.type = b.dataset.type; renderRecurOverlay();
     });
     $('#recurInterval').addEventListener('change', updateRecurAnchorUI);
-    $('#recurSave').addEventListener('click', saveRecur);
-    $('#recurDelete').addEventListener('click', deleteRecur);
+    $('#recurSave').addEventListener('click', safe(saveRecur));
+    $('#recurDelete').addEventListener('click', safe(deleteRecur));
     $('#recurCancel').addEventListener('click', closeRecur);
     $('#recurOverlay').addEventListener('click', (e) => { if (e.target.id === 'recurOverlay') closeRecur(); });
 
@@ -1287,11 +1415,11 @@
     $('#syncBtn').addEventListener('click', () => Sync.syncNow('manual'));
 
     // Daten: Export / Import
-    $('#exportCsvBtn').addEventListener('click', exportCsv);
-    $('#backupBtn').addEventListener('click', exportBackup);
+    $('#exportCsvBtn').addEventListener('click', safe(exportCsv));
+    $('#backupBtn').addEventListener('click', safe(exportBackup));
     $('#importBtn').addEventListener('click', () => $('#importFile').click());
     $('#importFile').addEventListener('change', (e) => {
-      importBackup(e.target.files[0]); e.target.value = '';
+      safe(importBackup)(e.target.files[0]); e.target.value = '';
     });
   }
 
@@ -1360,19 +1488,17 @@
     await DB.open();
     await DB.ensureSeed(CONFIG);
 
-    // Sync ZUERST: Cloud-Stand holen, bevor fällige Regeln erzeugt werden —
-    // sonst erzeugen zwei Geräte dieselben wiederkehrenden Buchungen doppelt.
+    // Doppelte Wiederkehr-Buchungen verhindern die deterministischen IDs in
+    // generateDueRecurring; Sync startet daher erst NACH dem ersten Rendern.
     Sync.init(CONFIG, { afterPull: loadStateAndRender, onStatus: updateSyncUI });
-    if (Sync.isEnabled()) {
-      await Sync.syncNow('start');
-      Sync.startTimer();
-    }
 
     state.settings = await DB.getSettings();
     state.accounts = await DB.listAccounts();
     state.categories = await DB.listCategories();
     state.transfers = await DB.listTransfers();
-    const created = await generateDueRecurring();
+    let created = 0;
+    try { created = await generateDueRecurring(); }
+    catch (e) { console.error(e); toast('Wiederkehrende Buchungen: ' + e.message); }
     state.transactions = await DB.listTransactions();
     state.recurring = await DB.listRecurring();
     if (created > 0) Sync.markDirty();
@@ -1390,6 +1516,13 @@
     renderCapture();
     renderHistory();
     showView(CONFIG.ui.defaultView || 'capture');
+
+    // Sync zuletzt und ohne await: ein hängendes Netz blockiert die UI nicht.
+    if (Sync.isEnabled()) {
+      Promise.resolve().then(() => Sync.syncNow('start'))
+        .catch((e) => { console.error('Sync-Start:', e); toast('Sync fehlgeschlagen: ' + (e && e.message ? e.message : e)); });
+      Sync.startTimer();
+    }
   }
 
   init().catch((e) => console.error('Init-Fehler:', e));

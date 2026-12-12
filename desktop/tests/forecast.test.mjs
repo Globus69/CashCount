@@ -150,3 +150,8 @@ test('invalid cent amount and overflow fail instead of rounding', () => {
   assert.throws(() => forecast({ asOf: '2024-01-01', accounts, planEntries: [{ id: 'x', type: 'income', date: '2024-01-01', amountCents: 1.5, accountId: 'cash' }] }), /safe integer/);
   assert.throws(() => forecast({ asOf: '2024-01-01', accounts: [{ id: 'a', balanceCents: Number.MAX_SAFE_INTEGER }], planEntries: [{ id: 'x', type: 'income', date: '2024-01-01', amountCents: 1, accountId: 'a' }] }), /safe integer/);
 });
+
+test('Prognose ignoriert Regeln mit status ended', () => {
+  const rule = { id: 'r', type: 'expense', amountCents: 100, accountId: 'a', interval: 'daily', startDate: '2024-01-01', status: 'ended' };
+  assert.deepEqual(expandPlanEvents({ asOf: '2024-01-01', days: 5, recurringRules: [rule] }), []);
+});

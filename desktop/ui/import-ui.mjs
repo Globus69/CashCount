@@ -107,6 +107,7 @@ export function mount(container, ctx) {
         rows: parsed.rows,
         rules,
         transactions: current.ledger.transactions,
+        transfers: current.ledger.transfers,
         annotations: current.annotations,
         accounts: current.ledger.accounts,
         categories: current.ledger.categories,
@@ -123,6 +124,8 @@ export function mount(container, ctx) {
       const next = applyImportPlan(current, plan);
       await ctx.updateData(next, { reason: 'import', createBackup: true, allowReplace: true });
       ctx.notify(`Import gebucht: ${plan.stats.bookings} Buchungen.`, 'success');
+      const unclear = (plan.skippedRows ?? []).filter(entry => /unklar|Betrag 0|nicht buchbar/.test(entry.reason)).length;
+      if (unclear) ctx.notify(`${unclear} Zeilen mit unklarem Betrag oder Vorzeichen wurden nicht gebucht.`, 'info');
       // Datei und Zuordnung bleiben stehen: Muster ohne Kategorie lassen sich
       // danach zuweisen und in einem zweiten Schritt buchen. Bereits gebuchte
       // Zeilen ueberspringt die Duplikaterkennung.

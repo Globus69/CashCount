@@ -137,3 +137,20 @@ test('unsafe cents, duplicate categories, and duplicate allocation IDs fail', ()
     { id: 'same', month: '2026-03', bucketId: 'rent', amountCents: 100 });
   assert.throws(() => summarizeEnvelopes(d), /duplicate allocation ID/);
 });
+
+test('Umschlag-Ausgabe von Nicht-Funding-Konto wirft nicht, sondern meldet eine Warnung', () => {
+  const d = fixture();
+  d.envelopes.settings.fundingAccountIds = ['cash'];
+  d.ledger.transactions.push({ id: 'x1', date: '2026-03-02', type: 'expense', accountId: 'bank', categoryId: 'groceries', amountCents: 700 });
+  const r = summarizeEnvelopes(d, { asOfDate: '2026-03-31' });
+  assert.equal(r.envelopes.find(e => e.id === 'food').spentCents, 0);
+  assert.equal(r.warnings.length, 1);
+  assert.equal(r.warnings[0].transactionId, 'x1');
+});
+
+test('fundingBalance: Zielkonto zaehlt toAmountCents', () => {
+  const d = fixture();
+  d.ledger.transfers.push({ id: 'tr', date: '2026-03-01', amountCents: 2000, toAmountCents: 1800, fromAccountId: 'debt', toAccountId: 'cash' });
+  const b = fundingBalance({ accounts: d.ledger.accounts, transfers: d.ledger.transfers, selectedAccountIds: ['cash'] });
+  assert.equal(b, 11800);
+});

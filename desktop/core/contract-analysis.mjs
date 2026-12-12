@@ -1,3 +1,4 @@
+import { isActiveContract, monthlyEquivalentCents } from './recurring-math.mjs';
 import { matchesPattern, normalizeDescription, transactionText } from './import-rules.mjs';
 import { detectRecurringPatterns, KIND_LABELS, patternsWithoutContract } from './recurring-detection.mjs';
 
@@ -61,7 +62,7 @@ export function contractOccurrences(contract) {
 export function contractMonthlyCents(contract) {
   const occurrences = contractOccurrences(contract);
   if (!occurrences) return 0;
-  return Math.round((amountOf(contract) * occurrences) / 12);
+  return monthlyEquivalentCents({ amountCents: amountOf(contract), interval: contract.interval });
 }
 
 /** Die Jahresrate eines Vertrags. */
@@ -137,7 +138,6 @@ export function bookingsOf(contract, transactions) {
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
-const isActiveContract = contract => contract && contract.active !== false && (contract.status ?? 'active') !== 'ended';
 
 /**
  * Die Fixkosten: Monats- und Jahresrate je Art und insgesamt.

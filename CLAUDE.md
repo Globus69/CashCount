@@ -6,7 +6,13 @@ Projekt-Anweisungen für die Arbeit an dieser Codebasis.
 Schicke immer so viele deiner besten Agenten los wie für die Iteration die Umsetzung notwendig und sinnvoll sind
 
 ## Was ist das?
-**CashCount** ist ein kleines, lokales Kassenbuch als **PWA** für das iPhone. Schnelle Eingabe von Ausgaben/Einnahmen, komplett offline, Daten ausschließlich lokal auf dem Gerät (IndexedDB). Kein App Store, kein Entwickler-Account, kein Backend.
+**CashCount** ist ein lokales Kassenbuch aus drei Teilen, ohne eigenes Backend:
+
+1. **PWA** (`src/`) für das iPhone: schnelle Eingabe, offline, IndexedDB. Läuft in Safari *und* eingebettet in der iOS-App.
+2. **Mac-App „CashCount Budget"** (`desktop/`): Budgets, Ziele, Umschläge, Verträge, Revolut-Import, Belegprüfung. JS-Kern `desktop/core`, Oberfläche `desktop/ui`, Swift-Hülle `desktop/native` (WKWebView, Speicher, Bridge).
+3. **iOS-App** (`ios/`): zeigt die PWA, scannt Belege (VisionKit) und schickt sie verschlüsselt über das lokale Netz an den Mac (`desktop/native/CashCountKit`, PIN-Kopplung). Der Mac wertet sie mit der Claude-API aus.
+
+Datenabgleich iPhone ↔ Mac über ein privates GitHub-Repo (`cashcount-data.json` + `cashcount-budget-desktop.json`). Analyse und Fixplan: [docs/ANALYSE-2026-12-12.md](docs/ANALYSE-2026-12-12.md).
 
 Vollständiges Konzept: [docs/KONZEPT.md](docs/KONZEPT.md). Fortschritt/Roadmap: [ITERATION.md](ITERATION.md).
 
@@ -39,7 +45,17 @@ CashCount/
     │   ├── sync.js     # optionaler Geräte-Sync über privates GitHub-Repo
     │   └── money.js    # Geld-Formatierung/Parsing (Cent <-> Anzeige)
     └── icons/          # App-Icons (PWA)
+desktop/                # Mac-App: core/ (Logik), ui/ (Oberfläche), native/ (Swift, CashCountKit),
+                        # tests/ (node --test), scripts/ (build-mac.sh, verify-release.sh), release/, review/
+ios/                    # iOS-App: Sources/CashCountiOS, project.yml (XcodeGen), scripts/build-ios.sh
+scripts/                # dashboard-update.sh (Mac-App bauen + nach build/ installieren)
 ```
+
+## Prüfen vor jedem Commit
+- `cd desktop && npm test` (alle Node-Tests, inkl. PWA-Laufzeit und Sync gegen den Mac-Kern)
+- `cd desktop/native/CashCountKit && swift test` und `desktop/native/test-headless.sh`
+- `cd desktop && ./scripts/verify-release.sh` muss `STATUS=PASS` melden. Bei Änderungen an `src/` vorher `desktop/release/mobile-sources.json` nachziehen.
+- Brücke Swift ↔ JS: Rümpfe von `callAsyncJavaScript` sind immer Aufruf-Ausdrücke (`fn(name, detail)`), native Ereignisse kommen auf `window` (Test: `desktop/tests/native-bridge-chain.test.mjs`).
 
 ## Konventionen
 - **Geld:** intern `amountCents` (Integer). Anzeige/Parsing nur über `js/money.js`.
