@@ -68,6 +68,7 @@ Der Beleg wird **auf dem iPhone** aufgenommen und **ohne Umweg über Dateien, Fo
 - **R8b** VisionKit-Scan: Button, `VNDocumentCameraViewController`, Qualitätsbeurteilung, Bestätigung, Kompression (1600 px).
 - **R8c** lokale Übertragung: Transport über das Netz-Framework in `CashCountKit` (verschlüsselte Sitzung), Empfänger in der Mac-Hülle, Info.plist-Einträge `NSLocalNetworkUsageDescription` und `NSBonjourServices` (`_<typ>._tcp`).
 - **R8d** Cloud-Übertragung: CloudKit-Upload (iPhone), Subscription + Eingang (Mac).
+  **Seit E15 (12.12.2026) ist das der Hauptweg** — das lokale Netz (R8c) bleibt der Notweg.
 - **R8e** Abnahme: 3–5 echte Belege end-to-end, Kosten pro Beleg, Kurzbericht.
 
 **Voraussetzungen:** R8a–R8c laufen **ohne bezahltes Konto** — die iOS-App wird per Xcode installiert (auch mit kostenlosem Personal Team, 7-Tage-Profil). R8d braucht ein **bezahltes** Apple-Entwicklerkonto, Developer-ID-Signatur mit eingebettetem Provisioning-Profil, iCloud-Entitlements und Notarisierung — das ist Teil E der Konto-Vorbereitung (`docs/account/IST-ANALYSE.md`).
@@ -113,10 +114,17 @@ Service Worker registriert. Die PWA bekommt den Knopf „Beleg scannen“ — er
 Brücke die native Kamera; in der Live-Version im Browser bleibt er verborgen. Die
 Belegauswertung bleibt am Mac.
 
-**Noch offen:** Die Übertragungsmethode (direktes WLAN oder Cloud) ist **nicht entschieden** —
-der Vorschlag und die Vor-/Nachteile stehen in `docs/receipts/UEBERTRAGUNG.md`. Das bezahlte
-Apple-Entwicklerkonto ist ein **eigener** nächster Schritt:
-`docs/account/KONTO-NACHSTE-SCHRITTE.md`.
+**Entschieden (E15, 12.12.2026):** Der **Cloud-Weg ist der Hauptweg**, das lokale Netz der
+**Notweg** — der Cloud-Weg liefert auch dann, wenn der Mac gerade nicht läuft. Damit wird das
+**bezahlte Apple-Entwicklerkonto zur Voraussetzung des Hauptwegs** (Team-ID, iCloud-Container,
+Deployment); es ist ein **eigener** nächster Schritt:
+`docs/account/KONTO-NACHSTE-SCHRITTE.md`. E3 gilt für den Cloud-Weg als ausdrückliche Ausnahme:
+private Datenbank, Löschung nach dem Buchen.
+
+**Der account-unabhängige Teil von R8d steht:** das Modell des wartenden Belegs, die Schnittstelle
+zur Cloud und die Regeln („Beleg → Quittung“) liegen im `CashCountKit`
+(`CloudReceiptStore.swift`, 6 Tests). Offen sind Container, Entitlement, Subscription und der
+Eingang am Mac — das braucht die Team-ID.
 
 **Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 

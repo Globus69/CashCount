@@ -128,7 +128,7 @@ Das öffnet auf dem iPhone **direkt die Kamera** — keine Dateien-App, keine Fo
 | W3 Webseite im LAN | keiner | iPhone → Mac (LAN) | gleiches WLAN, Token | mittel | ohne App möglich |
 | W4 iCloud + Shortcut | keiner bedient | iPhone → iCloud → Mac | iCloud Drive, Shortcuts | klein | ohne App möglich |
 | **W5a Hülle + Netz-Framework** | keiner | iPhone → Mac (direkt, lokal) | die iOS-Hülle | hoch (Hülle), gering (Transfer) | **umgesetzt (E9/E10/E11)** |
-| **W5b Hülle + CloudKit** | keiner | iPhone → private iCloud-Datenbank → Mac | die iOS-Hülle + **bezahltes** Konto | hoch | **entschieden (E9, Stufe 2)** |
+| **W5b Hülle + CloudKit** | keiner | iPhone → private iCloud-Datenbank → Mac | die iOS-Hülle + **bezahltes** Konto | hoch | **Hauptweg (E15)** — offen |
 | W6 PWA + GitHub | keiner | iPhone → GitHub → Mac | Sync eingerichtet, E3-Entscheidung | klein | Alternative, offen |
 
 **Ist es möglich?** Ja — auf allen Wegen, und die Zielsetzung „ohne Umweg über Dateien, Fotos oder
@@ -140,10 +140,11 @@ iPhone steht.
 
 ## Empfehlung
 
-1. **W5a zuerst** (E9, Stufe 1): die native iOS-Hülle mit VisionKit-Scan und lokaler Übertragung
-   über das Netz-Framework. Das ist der Zielablauf, und er braucht kein Apple-Konto.
-2. **W5b danach** (E9, Stufe 2): CloudKit, sobald Teil E der Konto-Vorbereitung steht
-   (bezahltes Konto, Developer-ID-Signatur, Container, Profil, Notarisierung).
+1. **W5b zuerst** (E15): CloudKit als Hauptweg — er liefert auch dann, wenn der Mac gerade
+   nicht läuft oder das Netz den direkten Weg nicht zulässt. Voraussetzung: das bezahlte
+   Apple-Entwicklerprogramm (Team-ID, Container, Deployment).
+2. **W5a bleibt** (E9, Stufe 1): die lokale Übertragung über das Netz-Framework ist fertig und
+   bleibt der Notweg — ohne Konto, ohne Internet, Bild bleibt im lokalen Netz.
 3. **W1/W2 unabhängig davon**: der direkte Mac-Weg, wenn das iPhone neben dem Mac liegt —
    kleinster Aufwand, sofort machbar, unabhängig von der Hülle.
 4. **W3/W4 als Ergänzung**, wenn der Sync nicht eingerichtet ist oder iCloud bevorzugt wird.
@@ -187,15 +188,18 @@ zusätzliche Swift-Arbeit. Der Bildinhalt verlässt das Gerät — das ist eine 
 von E3 und in E9 ausdrücklich so festgehalten. Er schafft neue Fehlerquellen (Entitlements,
 Container, iCloud), die lokal nicht existieren.
 
-**Vorschlag (noch nicht entschieden):** Der direkte Weg bleibt der **Regelweg** — er ist
-fertig, kostenlos und datensparsam. CloudKit wird **nur gebaut, wenn der direkte Weg im
-Alltag nicht trägt** (getrennte Netze, Mac nicht am Start). Die Entscheidung fällt mit dem
-Konto zusammen: Ist das bezahlte Programm aus anderen Gründen ohnehin gekauft (siehe
-`docs/account/KONTO-NACHSTE-SCHRITTE.md`), ist Stufe 2 nur noch Arbeit — aber keine, die
-jetzt etwas brennt.
+**Entschieden (12.12.2026, E15):** Der **Cloud-Weg wird der Hauptweg**, das direkte Netz der
+**Notweg**. Der Grund ist die Zustellung: Der Cloud-Weg funktioniert von jedem Netz aus und
+liefert auch dann, wenn der Mac gerade nicht läuft. Der lokale Weg bleibt erhalten, weil er
+ohne Konto und ohne Internet auskommt.
 
-**Für die App-Erfahrung ist das nichts blockierend:** Scan, PIN und Übertragung laufen heute
-ohne Konto. Das Konto ist ein eigener Schritt.
+**Was das kostet:** Das bezahlte Apple-Entwicklerprogramm wird Voraussetzung (iCloud-Container,
+Entitlement, Deployment) — siehe `docs/account/KONTO-NACHSTE-SCHRITTE.md`. Und E3 wird für den
+Cloud-Weg ausdrücklich ausgenommen: der Bildinhalt verlässt das Gerät, bleibt aber in einer
+privaten Datenbank und wird nach dem Buchen gelöscht.
+
+**Für die App-Erfahrung ist das nichts blockierend:** Scan, PIN und Übertragung im lokalen Netz
+laufen heute ohne Konto. Der Hauptweg braucht das Konto — das ist ein eigener Schritt.
 
 ## Entschieden
 
@@ -211,14 +215,17 @@ ohne Konto. Das Konto ist ein eigener Schritt.
   und merkt ihn.
 - **E14 (12.12.2026):** Die iPhone-App zeigt die **PWA aus `src/`** statt der Desktop-Oberfläche;
   die PWA bekommt den Knopf „Beleg scannen“ (Brücke zur nativen Kamera).
+- **E15 (12.12.2026):** Der **Cloud-Weg ist der Hauptweg**, das lokale Netz der Notweg.
+  Das bezahlte Konto wird damit Voraussetzung; E3 gilt für den Cloud-Weg als
+  ausdrückliche Ausnahme (private Datenbank, Löschung nach dem Buchen).
 
 ## Offen
 
 - Der **iCloud-Container-Name** und die Freigabe der beiden Bundle-IDs im Container
   (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.
-- **Die Übertragungsmethode ist noch nicht entschieden.** Der Vorschlag oben: direktes WLAN
-  als Regelweg, CloudKit (W5b) nur, wenn der direkte Weg im Alltag nicht trägt. Die
-  Entscheidung hängt am bezahlten Apple-Konto.
+- **Die Cloud-Implementierung (W5b)** ist noch offen: Container, Entitlement, Subscription
+  und der Eingang am Mac. Das Modell und die Regeln liegen schon im `CashCountKit`
+  (`CloudReceiptStore.swift`, 6 Tests).
 - **W6** (PWA + GitHub): braucht eine eigene Entscheidung, weil der Bildinhalt in ein
   Git-Repository wandern würde.
 - Für **W4** (iCloud Drive + Shortcut) bleibt die Frage, ob der Bildinhalt in die iCloud darf.

@@ -287,6 +287,32 @@ Kamera und keinen Mac. Der Knopf verspricht nichts, was die Live-Version nicht l
 **Der Mac bleibt die einzige Stelle, an der ausgewertet wird.** Die App liefert Bild und
 Bestand; die Auswertung (Claude-API, Prüfbildschirm, Buchen) läuft am Mac.
 
+## E15 — Der Hauptweg führt über die Cloud; das lokale Netz ist der Notweg
+
+**Entschieden (12.12.2026):** Die Belege gehen **über die private iCloud-Datenbank** zum Mac.
+Das lokale Netz (Netz-Framework) bleibt als **Notweg** bestehen: es braucht kein Konto und kein
+Internet und trägt, wenn die Cloud gerade nicht erreichbar ist.
+
+**Folgen:**
+
+- **Das bezahlte Apple-Entwicklerprogramm wird Voraussetzung** des Hauptwegs: iCloud-Entitlement,
+  Container (`iCloud.de.sws.cashcount`), Schema bereitstellen. Es ist damit kein Nebenweg mehr,
+  sondern die Bedingung — Schritte: `docs/account/KONTO-NACHSTE-SCHRITTE.md`.
+- **E3 wird für den Cloud-Weg ausdrücklich ausgenommen:** der Bildinhalt verlässt das Gerät. Er
+  bleibt in einer **privaten** Datenbank (nur die eigene Apple-ID), wird nach dem Buchen gelöscht
+  und wandert nicht ins Ledger, nicht in den Geräte-Sync und nicht in den Export. Der lokale Weg
+  bleibt der Weg, auf dem das Bild das Gerät nicht verlässt.
+- **Die Cloud ist eine Warteschlange, kein Bestand.** Was dort liegt, ist ein Beleg, der auf den
+  Mac wartet. Nach dem Buchen wird der Datensatz gelöscht.
+- **Die Regel bleibt dieselbe:** Ein Cloud-Datensatz wird erst gelöscht, wenn der Mac den Beleg
+  lokal abgelegt hat. Schlägt die Ablage fehl, bleibt der Beleg in der Cloud — nichts geht
+  verloren.
+- **Der lokale Weg wird nicht abgebaut.** Er braucht kein Konto, läuft ohne Internet und bleibt
+  der Notweg.
+
+**Nach dem Upload bleibt die Kopie auf dem iPhone,** bis die Cloud den Beleg angenommen hat —
+wie im lokalen Weg.
+
 ## Offen
 
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den
@@ -299,8 +325,10 @@ Bestand; die Auswertung (Claude-API, Prüfbildschirm, Buchen) läuft am Mac.
 - Der **Erwerb des bezahlten Apple-Entwicklerprogramms** — Voraussetzung für Stufe 2 (CloudKit)
   und für Teil E (Developer ID, Notarisierung). Stand 12.12.2026: noch nicht aktiv, die Team-ID
   ist leer. R8a–R8g (Hülle, VisionKit, lokale Übertragung, PWA in der App) laufen ohne Konto.
-  **Eigener nächster Schritt, im Detail: `docs/account/KONTO-NACHSTE-SCHRITTE.md`.**
+  **Eigener nächster Schritt, im Detail: `docs/account/KONTO-NACHSTE-SCHRITTE.md`.** Mit E15
+  (Cloud als Hauptweg) wird das Konto zur Voraussetzung des Hauptwegs.
 - Die **Freigabe des lokalen Netzes** auf einem echten Gerät: das System fragt sie beim ersten
   Verbindungsversuch. Im Simulator lässt sie sich nicht setzen.
-- Der iCloud-Container-Name und die Freigabe der beiden Bundle-IDs im Container
-  (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.
+- Der iCloud-Container (`iCloud.de.sws.cashcount`) und die Freigabe der beiden Bundle-IDs im
+  Container (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E
+  und damit am Konto.
