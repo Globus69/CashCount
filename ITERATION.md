@@ -127,7 +127,9 @@ ist ein **echter Fehler** aufgefallen: Der Bereich „Belege“ ist nur eingeble
 ein Beleg, der inzwischen ankommt, hatte keinen Empfänger und war danach nicht mehr zu sehen (die
 Warteschlange wird bei Erfolg geleert). Behoben: Die nativen Ereignisse werden zwischengespeichert,
 wenn niemand zuhört, und beim Öffnen des Bereichs nachgeholt; ist schon ein Beleg im Entwurf, wartet
-der nächste. 6 neue Tests. Einzelheiten: `docs/receipts/PROBELAUF-IPHONE.md`.
+der nächste. 6 neue Tests. Dazu fiel auf, dass die Zahl der wartenden Belege am PWA-Knopf nach der
+Quittung des Mac veraltet blieb (der iPhone-Container war leer — die Kopie war gelöscht). Die iOS-Hülle
+meldet die Zahl jetzt an die Oberfläche. Einzelheiten: `docs/receipts/PROBELAUF-IPHONE.md`.
 
 **Der account-unabhängige Teil von R8d steht:** das Modell des wartenden Belegs, die Schnittstelle
 zur Cloud und die Regeln („Beleg → Quittung“) liegen im `CashCountKit`
@@ -198,11 +200,3 @@ Diese Datei neu strukturiert (alles Bisherige erledigt) · Neue Seite
 **`kategorien.html`** (für Desktop gedacht, Link in „Mehr"): Kategorien und
 Unterkategorien grafisch bearbeiten — umbenennen, Icon/Farbe ändern, Reihenfolge
 per Drag & Drop oder Pfeilen, Ebene wechseln (Ebene 1 ↔ 2), Spalte/Elternknoten
-verschieben, neu anlegen, archivieren, löschen · **Datenbank-Reset**-Button mit
-doppeltem Warnhinweis · schreibt direkt in die Datenbank und stößt den Geräte-Sync an.
-
-### Iteration 9 (2026-06-11) — Picker-Bugfixes & Savebar
-**Kategorie-Wechsel-Bug** behoben: `syncCategory` erzwang den aufgeklappten
-Elternknoten bei jedem Render — bei offener Kategorie ließ sich keine andere
-öffnen und erneutes Tippen klappte nicht ein; Auf-/Zuklappen steuert jetzt
-allein der User · **Einklappen per erneutem Tipp** funktioniert (auch mit

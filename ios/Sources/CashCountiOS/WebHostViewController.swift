@@ -137,6 +137,10 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
             transfer.onPendingChange = { [weak self] count in
                 guard let self else { return }
                 self.scanBar?.update(pending: count, state: self.transferState)
+                // Die Oberflaeche zeigt die Zahl am Scan-Knopf. Ohne diese
+                // Meldung bliebe eine veraltete Zahl stehen, wenn der Mac den
+                // Beleg bestaetigt und das iPhone seine Kopie loescht.
+                self.meldeBestaende()
             }
             bar.update(pending: scanner.pendingCount(), state: transferState)
             transfer.start()
@@ -158,6 +162,14 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
     func bridgeStartScan(callId: String) {
         scanAufruf = callId
         scanner.start(from: self)
+    }
+
+    /// Die Zahl der wartenden Belege an die Oberflaeche melden.
+    private func meldeBestaende() {
+        let stand = bridgeTransferStatus()
+        webView?.callAsyncJavaScript("window.cashCountNativeEvents.emit",
+                                    arguments: ["name": "receiptPending", "detail": stand],
+                                    in: nil, in: .page) { _ in }
     }
 
     /// Der Stand für die Oberfläche: wartende Belege und die Verbindung zum Mac.
