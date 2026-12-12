@@ -2,35 +2,6 @@ import Foundation
 import Darwin
 import CryptoKit
 
-enum NativeError: Error {
-    case invalid(String)
-    case io(String)
-    case cancelled
-    case unavailable
-    case transport(String, String)
-    case receipt(String)
-
-    var code: String {
-        switch self {
-        case .invalid: return "INVALID_DATA"
-        case .io: return "STORAGE_ERROR"
-        case .cancelled: return "USER_CANCELLED"
-        case .unavailable: return "GITHUB_UNAVAILABLE"
-        case .transport(let code, _): return code
-        case .receipt: return "RECEIPT_ERROR"
-        }
-    }
-    var message: String {
-        switch self {
-        case .invalid(let value), .io(let value): return value
-        case .cancelled: return "Dateiauswahl abgebrochen"
-        case .unavailable: return "GitHub-Synchronisierung ist noch nicht verfügbar"
-        case .transport(_, let message): return message
-        case .receipt(let value): return value
-        }
-    }
-}
-
 enum NativeJSON {
     static let maximumBytes = 32 * 1024 * 1024
     private static let safeInteger = 9_007_199_254_740_991 as Int64

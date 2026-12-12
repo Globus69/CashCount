@@ -9,6 +9,7 @@ cat > "$build_root/.gitignore" <<'IGNORE'
 IGNORE
 xcrun swiftc -swift-version 5 -module-cache-path "$build_root/ModuleCache" \
   "$project_root/desktop/native/Storage.swift" \
+  "$project_root/desktop/native/NativeError.swift" \
   "$project_root/desktop/native/BridgeValidation.swift" \
   "$project_root/desktop/native/LocalHTTPServer.swift" \
   "$project_root/desktop/native/Tests/main.swift" \
@@ -21,6 +22,7 @@ xcrun swiftc -swift-version 5 -module-cache-path "$build_root/ModuleCache" \
 "$build_root/github-transport-tests"
 xcrun swiftc -swift-version 5 -module-cache-path "$build_root/ModuleCache" \
   "$project_root/desktop/native/Storage.swift" \
+  "$project_root/desktop/native/NativeError.swift" \
   "$project_root/desktop/native/BridgeValidation.swift" \
   "$project_root/desktop/native/Tests/JournalStorage/main.swift" \
   -o "$build_root/journal-tests"
