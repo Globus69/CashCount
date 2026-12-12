@@ -11,7 +11,7 @@ Zugehörig: `docs/receipts/UEBERTRAGUNG.md` (Wege W1–W6), `docs/receipts/ENTSC
 | Stufe | Übertragung | Nötig | Reife heute |
 | --- | --- | --- | --- |
 | 1 | **lokal** über Multipeer Connectivity | die iOS-Hülle, lokale Netz-Freigabe | **baubar** — auch ohne bezahltes Konto |
-| 2 | **Cloud** über CloudKit | **bezahltes** Apple-Entwicklerkonto, Developer-ID-Signatur, CloudKit-Container | **blockiert** bis Teil E des Konto-Strangs |
+| 2 | **Cloud** über CloudKit | **bezahltes** Apple-Entwicklerkonto, Developer-ID-Signatur, CloudKit-Container | **blockiert** — das bezahlte Programm ist noch nicht aktiv |
 
 Der Unterschied ist nicht die Technik, sondern die **Kontoart**: CloudKit ist an ein bezahltes
 Apple-Entwicklerkonto geknüpft — auf **beiden** Seiten. Multipeer Connectivity braucht weder Konto
@@ -20,6 +20,12 @@ Hülle und die Signatur sind die schweren.
 
 Die Zielsetzung „ohne Umweg über Dateien, Fotos oder Zwischenablage“ wird von **beiden** Stufen
 vollständig erfüllt — auch von Stufe 1.
+
+**Stand 12.12.2026:** Das bezahlte Apple-Entwicklerprogramm ist **noch nicht aktiv** (die
+Team-ID in `_shared/config/Signing.local.xcconfig` ist leer). Stufe 2 (CloudKit) ist damit bis zum
+Abschluss von Teil E blockiert; **der nächste Schritt ist Stufe 1** — Hülle, VisionKit-Scan und
+lokale Übertragung. Die Hülle ist ohnehin der Löwenanteil und wird für Stufe 2 unverändert
+weiterverwendet; nichts wird umsonst gebaut.
 
 ## 1. Was W5 technisch verlangt
 
