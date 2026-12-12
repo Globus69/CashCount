@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { mount } from '../ui/receipts-ui.mjs';
+import { emitNativeEvent, takeNativeEvents } from '../ui/native-events.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { TestNode, button, descendants, field, find, makeDocument, settle } from './acceptance/test-dom.mjs';
 
@@ -59,6 +60,36 @@ test('Der Bereich zeigt den PIN, mit dem sich das iPhone verbindet', async () =>
                  'Der PIN des Mac muss im Bereich stehen.');
     cleanup();
   } finally { f.close(); }
+});
+
+test('Ein Beleg, der ankam, als der Bereich nicht offen war, wird beim Oeffnen gezeigt', async () => {
+  const f = fixture();
+  try {
+    // Der Beleg trifft ein, waehrend der Nutzer woanders ist.
+    emitNativeEvent('receipt', { store: 'Lidl', totalCents: 158,
+                                positions: [{ product: 'Milch', amountCents: 129 }] });
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.equal(field(f.container, 'Laden').value, 'Lidl', 'Der Beleg darf nicht verloren gehen.');
+    assert.equal(field(f.container, 'Produkt').value, 'Milch', 'Die Positionen muessen im Entwurf stehen.');
+    cleanup();
+  } finally { f.close(); takeNativeEvents('receipt'); takeNativeEvents('receiptError'); }
+});
+
+test('Ein zweiter Beleg wartet, bis der erste gebucht ist', async () => {
+  const f = fixture();
+  try {
+    emitNativeEvent('receipt', { store: 'Lidl', totalCents: 158,
+                                positions: [{ product: 'Milch', amountCents: 129 }] });
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    emitNativeEvent('receipt', { store: 'Aldi', totalCents: 250,
+                                positions: [{ product: 'Brot', amountCents: 250 }] });
+    await settle();
+    assert.match(f.container.textContent, /1 Beleg wartet/, 'Der zweite Beleg muss warten.');
+    assert.equal(field(f.container, 'Laden').value, 'Lidl', 'Der zweite Beleg ueberschreibt den ersten nicht.');
+    cleanup();
+  } finally { f.close(); takeNativeEvents('receipt'); takeNativeEvents('receiptError'); }
 });
 
 test('Der Bereich zeigt den leeren Belegbestand', async () => {

@@ -121,6 +121,14 @@ Deployment); es ist ein **eigener** nächster Schritt:
 `docs/account/KONTO-NACHSTE-SCHRITTE.md`. E3 gilt für den Cloud-Weg als ausdrückliche Ausnahme:
 private Datenbank, Löschung nach dem Buchen.
 
+**Probelauf mit dem echten iPhone (12.12.2026, 16:48–16:52):** Drei Belege aus dem iPhone sind am Mac
+angekommen (226/270/203 KB) und ausgewertet worden — die API antwortete dreimal mit HTTP 200. Dabei
+ist ein **echter Fehler** aufgefallen: Der Bereich „Belege“ ist nur eingeblendet, wenn er geöffnet ist;
+ein Beleg, der inzwischen ankommt, hatte keinen Empfänger und war danach nicht mehr zu sehen (die
+Warteschlange wird bei Erfolg geleert). Behoben: Die nativen Ereignisse werden zwischengespeichert,
+wenn niemand zuhört, und beim Öffnen des Bereichs nachgeholt; ist schon ein Beleg im Entwurf, wartet
+der nächste. 6 neue Tests. Einzelheiten: `docs/receipts/PROBELAUF-IPHONE.md`.
+
 **Der account-unabhängige Teil von R8d steht:** das Modell des wartenden Belegs, die Schnittstelle
 zur Cloud und die Regeln („Beleg → Quittung“) liegen im `CashCountKit`
 (`CloudReceiptStore.swift`, 6 Tests). Offen sind Container, Entitlement, Subscription und der
@@ -198,10 +206,3 @@ doppeltem Warnhinweis · schreibt direkt in die Datenbank und stößt den Gerät
 Elternknoten bei jedem Render — bei offener Kategorie ließ sich keine andere
 öffnen und erneutes Tippen klappte nicht ein; Auf-/Zuklappen steuert jetzt
 allein der User · **Einklappen per erneutem Tipp** funktioniert (auch mit
-gewählter Unterkategorie; Auswahl bleibt markiert) · **Speichern-Button** als
-opake Sticky-Leiste in voller Breite mit weichem Übergang — dahinter scheint
-beim Scrollen nichts mehr durch · Härtung: fehlende Konten werden beim Start
-einzeln ergänzt (robust gegen unterbrochenes Erst-Seeding; erlaubt neue Konten
-via config.js) · Service-Worker v12.
-
-
