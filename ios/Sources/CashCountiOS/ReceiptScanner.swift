@@ -157,13 +157,9 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
         let group = String(UUID().uuidString.prefix(8))
         do {
             for (index, image) in images.enumerated() {
-                guard let cgImage = image.cgImage else { continue }
-                if case .unusable(let reason) = ScanQuality.evaluate(image: cgImage) {
-                    presenter.dismiss(animated: true) { [weak self] in
-                        self?.presentFailure(.failed(reason), retry: true)
-                    }
-                    return
-                }
+                // Die Lesbarkeit hat der Bestaetigungsdialog bereits geprueft
+                // (ScanQualityAnalyzer); ohne Freigabe oder bewusstes
+                // "Trotzdem senden" kommt man hier nicht her.
                 guard let data = image.jpegData(compressionQuality: 1) else {
                     throw ScannerError.failed("Die Aufnahme liess sich nicht als Bild lesen.")
                 }

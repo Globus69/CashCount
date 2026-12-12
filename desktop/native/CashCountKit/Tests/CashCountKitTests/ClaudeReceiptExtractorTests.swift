@@ -278,4 +278,42 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         let result = try await extractor(transport).extract(image)
         XCTAssertNil(result.direction)
     }
+
+    func testDasSchemaVerlangtOriginalName() throws {
+        let properties = ClaudeReceiptExtractor.schema["properties"] as? [String: Any] ?? [:]
+        let positions = properties["positions"] as? [String: Any] ?? [:]
+        let items = positions["items"] as? [String: Any] ?? [:]
+        let required = items["required"] as? [String] ?? []
+        XCTAssertTrue(required.contains("originalName"), "der Originaltext gehoert zu jeder Position")
+        XCTAssertTrue(required.contains("product"))
+        XCTAssertTrue(required.contains("amountCents"))
+    }
+
+    func testDerPromptVerlangtOriginalNameFuerJedePosition() {
+        let prompt = ClaudeReceiptExtractor.prompt
+        XCTAssertFalse(prompt.contains("laesst du \"originalName\" weg"))
+        XCTAssertTrue(prompt.contains("\"originalName\" gehoert zu JEDER Position"))
+    }
+
+    func testAntwortOhneOriginalNameWirdTrotzdemGelesen() async throws {
+        let inner = #"{"store":"Lidl","totalCents":129,"direction":"expense","positions":[{"product":"Bio-Vollmilch 3,8 %","amountCents":129}]}"#
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.positions.count, 1)
+        XCTAssertNil(result.positions[0].originalName)
+    }
+
+    func testOriginalNameBleibtBeiDeutschemProduktErhalten() async throws {
+        let inner = #"{"store":"Rewe","direction":"expense","positions":[{"product":"Bio-Vollmilch 3,8 %","originalName":"BIO VOLLM. 3,8%","amountCents":129},{"product":"Bio-Vollmilch 3,8 %","originalName":"BIO VOLLM. 3,8%","amountCents":129}]}"#
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.positions.count, 2)
+        XCTAssertEqual(result.positions[0].originalName, "BIO VOLLM. 3,8%")
+    }
 }

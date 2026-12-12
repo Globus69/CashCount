@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { mount } from '../ui/receipts-ui.mjs';
+import { mount, groupPositions } from '../ui/receipts-ui.mjs';
 import { emitNativeEvent, takeNativeEvents } from '../ui/native-events.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { TestNode, button, descendants, field, find, makeDocument, settle } from './acceptance/test-dom.mjs';
@@ -269,6 +269,26 @@ test('Der Eingang uebernimmt den ersten Beleg, der zweite wartet', async () => {
   } finally { f.close(); }
 });
 
+test('Der Eingang im echten Format des Mac (extraction verschachtelt) fuellt den Entwurf', async () => {
+  const f = fixture();
+  try {
+    // So liefert Receipts.swift inbox(): die Auswertung steckt unter "extraction".
+    const echt = { imageRef: 'iphone-beleg-1.jpg', extractedAt: '2026-12-12T18:13:54Z',
+      extraction: { store: 'Rewe', totalCents: 129, currency: 'EUR', positions: [{ product: 'Milch', amountCents: 129, confidence: 1 }] } };
+    const host = fakeHost([echt]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.equal(field(f.container, 'Laden').value, 'Rewe');
+    assert.doesNotMatch(f.container.textContent, /keine Position gelesen/);
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.deepEqual(host.dismissed(), ['iphone-beleg-1.jpg']);
+    cleanup();
+  } finally { f.close(); }
+});
+
 test('Doppelklick auf Buchen bucht nur einmal', async () => {
   const f = fixture();
   try {
@@ -449,6 +469,92 @@ test('Unsichere KI-Zahlen werden nicht uebernommen', async () => {
     assert.equal(field(f.container, 'Betrag in Euro').value, '');
     assert.equal(field(f.container, 'Belegsumme in Euro').value, '');
     assert.match(f.container.textContent, /nicht sicher gelesen/);
+    cleanup();
+  } finally { f.close(); }
+});
+
+// ---- Zusammenfassen gleicher Produkte ----
+
+const gruppenBeleg = () => ({
+  imageRef: 'g.jpg', store: 'Rewe', totalCents: 587,
+  positions: [
+    { product: 'Milch', originalName: 'MILCH 1,5%', amountCents: 129 },
+    { product: 'Brot', originalName: 'BROT KR', amountCents: 200 },
+    { product: '  milch ', originalName: 'MILCH 1,5%', amountCents: 129 },
+    { product: 'MILCH', originalName: 'MILCH  1,5', amountCents: 129 },
+  ],
+});
+const zeilen = root => descendants(root).filter(node => String(node.className ?? '').split(' ').includes('rcv-row'));
+
+async function mitGruppen(f) {
+  // Eine zweite Ausgaben-Kategorie, damit ein Wechsel moeglich ist.
+  const data = f.ctx.getData();
+  data.ledger.categories.push({ id: 'drug', name: 'Drogerie', type: 'expense' });
+  await f.ctx.updateData(data);
+  f.ctx.nativeRequest = fakeHost([gruppenBeleg()]).request;
+  const cleanup = mount(f.container, f.ctx);
+  await settle();
+  return cleanup;
+}
+
+test('groupPositions fasst gleiche Produkte normalisiert zusammen und behaelt die Reihenfolge', () => {
+  const gruppen = groupPositions([
+    { id: '1', product: 'Milch' }, { id: '2', product: 'Brot' },
+    { id: '3', product: '  MILCH  ' }, { id: '4', product: '' }, { id: '5', product: '' },
+    { id: '6', product: 'Bio   Milch' }, { id: '7', product: 'bio milch' },
+  ]);
+  assert.deepEqual(gruppen.map(g => g.items.map(i => i.id)), [['1', '3'], ['2'], ['4'], ['5'], ['6', '7']]);
+});
+
+test('Gleiche Produkte erscheinen als eine Zeile mit Zaehler und Summe, der Originaltext ist sichtbar', async () => {
+  const f = fixture();
+  try {
+    const cleanup = await mitGruppen(f);
+    assert.equal(zeilen(f.container).length, 2, 'Milch (x3) und Brot');
+    assert.match(f.container.textContent, /×3/);
+    assert.match(f.container.textContent, /3 × 1,29 € = 3,87 €/);
+    assert.match(f.container.textContent, /4 Positionen · zusammengefasst zu 2 Zeilen/);
+    assert.equal(field(f.container, 'Originaltext auf dem Beleg').value, 'MILCH 1,5%');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Die Kategorie einer Gruppe gilt fuer alle gleichen Positionen, gebucht wird jede einzeln', async () => {
+  const f = fixture();
+  try {
+    const cleanup = await mitGruppen(f);
+    await set(f.container, 'Kategorie', 'drug', 'change');
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await settle();
+    assert.match(f.container.textContent, /Abweichung: 0,00 €/, 'Summenpruefung ueber alle Positionen');
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    const buchungen = f.state.ledger.transactions;
+    assert.equal(buchungen.length, 4, 'eine Buchung je Position');
+    const milch = buchungen.filter(row => row.product.trim().toLowerCase() === 'milch');
+    assert.equal(milch.length, 3);
+    assert.ok(milch.every(row => row.categoryId === 'drug' && row.amountCents === 129));
+    assert.equal(buchungen.find(row => row.product === 'Brot').categoryId, 'milk');
+    assert.equal(f.state.receipts[0].positions.length, 4);
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Ein falscher Betrag in einer Gruppe ist einzeln aenderbar und fliesst in die Summe ein', async () => {
+  const f = fixture();
+  try {
+    const cleanup = await mitGruppen(f);
+    const betraege = descendants(f.container).filter(node => node.tagName === 'label'
+      && node.textContent.startsWith('Betrag in Euro')).map(label => descendants(label).find(n => n.tagName === 'input'));
+    assert.equal(betraege.length, 4);
+    betraege[1].value = '1,00';
+    await betraege[1].fire('input');
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await settle();
+    assert.match(f.container.textContent, /Summe der Positionen: 5,58 €/);
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.deepEqual(f.state.ledger.transactions.map(row => row.amountCents).sort((a, b) => a - b), [100, 129, 129, 200]);
     cleanup();
   } finally { f.close(); }
 });

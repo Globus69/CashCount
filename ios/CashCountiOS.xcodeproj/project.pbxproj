@@ -20,8 +20,10 @@
 		68097917B75C078DA84F0F7B /* ScanFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF2D5FC80726C1F1949764BD /* ScanFlowUITests.swift */; };
 		87D837949E80CE71CB5AD554 /* ScanConfirmationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C07ED671B392B0FB66693C2 /* ScanConfirmationViewController.swift */; };
 		88CB6C6D57216AA5E388DF13 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB6D7F7A95EDF9802B30E2AD /* SceneDelegate.swift */; };
+		8A39AF134E4F11BAA3013FAF /* ScanQualityAssessmentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72512F7E6C4D5400E2F9197D /* ScanQualityAssessmentTests.swift */; };
 		958602322FBF79DA5401E43E /* LocalHTTPServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D4C7B8C09F73C117FFDD78 /* LocalHTTPServer.swift */; };
 		9A6ABB5327D704BB51DBCD3A /* BridgeBootstrap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B79E5975CFACD1FCEB5B4C1 /* BridgeBootstrap.swift */; };
+		A49DFED5ACF530BB9CFC69E5 /* ScanQualityAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A441BB49783B6EA52310E365 /* ScanQualityAnalyzer.swift */; };
 		B542FE09633166D3ED0277E1 /* ScanQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33635B9119225D11207146E /* ScanQualityTests.swift */; };
 		C0192AFD0846965AB33BE146 /* NativeError.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04A9CF1B1CB6E82A1179400F /* NativeError.swift */; };
 		F0C860CCBB5FB0BB240E17B1 /* ReceiptScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF34FA00BB4D9A21FFCE32F7 /* ReceiptScanner.swift */; };
@@ -56,9 +58,11 @@
 		61984A8E8AFA758A17E0BEBD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		644EE7CF280B7DEABDD744DD /* TransferController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferController.swift; sourceTree = "<group>"; };
 		68FD434594BB4CBBDE6FE47B /* CashCountiOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CashCountiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		72512F7E6C4D5400E2F9197D /* ScanQualityAssessmentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanQualityAssessmentTests.swift; sourceTree = "<group>"; };
 		7977856E93F062295B66A4AF /* CashCountiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CashCountiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		870332FECFEA349C8F220F73 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		A1D4C7B8C09F73C117FFDD78 /* LocalHTTPServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalHTTPServer.swift; sourceTree = "<group>"; };
+		A441BB49783B6EA52310E365 /* ScanQualityAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanQualityAnalyzer.swift; sourceTree = "<group>"; };
 		A5D3866780D91683064A21A1 /* CashCountKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CashCountKit; path = ../desktop/native/CashCountKit; sourceTree = SOURCE_ROOT; };
 		AD73A76E0C3673688F039D86 /* ScanQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanQuality.swift; sourceTree = "<group>"; };
 		AF2D5FC80726C1F1949764BD /* ScanFlowUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanFlowUITests.swift; sourceTree = "<group>"; };
@@ -116,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				FE2CCBF23849CCEA134210E8 /* PendingReceiptsTests.swift */,
+				72512F7E6C4D5400E2F9197D /* ScanQualityAssessmentTests.swift */,
 				D33635B9119225D11207146E /* ScanQualityTests.swift */,
 			);
 			path = CashCountiOSTests;
@@ -141,6 +146,7 @@
 				DA92BC4297B31CEBFE858F25 /* ScanBarView.swift */,
 				1C07ED671B392B0FB66693C2 /* ScanConfirmationViewController.swift */,
 				AD73A76E0C3673688F039D86 /* ScanQuality.swift */,
+				A441BB49783B6EA52310E365 /* ScanQualityAnalyzer.swift */,
 				BB6D7F7A95EDF9802B30E2AD /* SceneDelegate.swift */,
 				644EE7CF280B7DEABDD744DD /* TransferController.swift */,
 				F6C2D0038055469455E37535 /* WebHostViewController.swift */,
@@ -356,6 +362,7 @@
 				044A578ED67D8D754A586838 /* ScanBarView.swift in Sources */,
 				87D837949E80CE71CB5AD554 /* ScanConfirmationViewController.swift in Sources */,
 				FCCBE588597D25148622DFFD /* ScanQuality.swift in Sources */,
+				A49DFED5ACF530BB9CFC69E5 /* ScanQualityAnalyzer.swift in Sources */,
 				88CB6C6D57216AA5E388DF13 /* SceneDelegate.swift in Sources */,
 				128443D0C5370F59A526831B /* TransferController.swift in Sources */,
 				52F3BC7B2C4766870F85A24A /* WebHostViewController.swift in Sources */,
@@ -367,6 +374,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1C712F20F46CB366D39005E5 /* PendingReceiptsTests.swift in Sources */,
+				8A39AF134E4F11BAA3013FAF /* ScanQualityAssessmentTests.swift in Sources */,
 				B542FE09633166D3ED0277E1 /* ScanQualityTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

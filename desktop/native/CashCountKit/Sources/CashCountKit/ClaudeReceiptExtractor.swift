@@ -49,8 +49,11 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
     Du liest das Foto eines Kassenbelegs. Ermittle den Laden, das Datum, die Belegsumme und jede Position.
 
     Regeln:
-    - Jede Position wird eine eigene Zeile: der Produktname auf Deutsch, der Betrag in Cent, die Menge, wenn sie auf dem Beleg steht.
-    - Fremdsprachige Produktnamen uebersetzt du ins Deutsche. Den Originaltext auf dem Beleg behaltst du in "originalName" und die Sprachkennung in "language" (etwa "sq" fuer Albanisch, "en" fuer Englisch). Ist der Produktname schon deutsch, laesst du "originalName" weg.
+    - Jede Zeile auf dem Beleg ist eine eigene Position - auch wenn dasselbe Produkt mehrmals vorkommt. Fasse nichts zusammen; das macht die Oberflaeche.
+    - "originalName" gehoert zu JEDER Position und enthaelt den Text der Zeile exakt so, wie er auf dem Beleg steht: mit Abkuerzungen, Gross-/Kleinschreibung und Schreibweise, ohne Preis. Auch bei deutschen Produktnamen. Nichts korrigieren, nichts uebersetzen.
+    - "product" ist ein gut lesbarer, ausgeschriebener deutscher Produktname. Loese typische Bon-Abkuerzungen auf, zum Beispiel "BIO VOLLM. 3,8%" wird "Bio-Vollmilch 3,8 %". Fremdsprachige Produktnamen uebersetzt du ins Deutsche; die Sprachkennung steht in "language" (etwa "sq" fuer Albanisch, "en" fuer Englisch).
+    - Erfinde nichts: Ist eine Abkuerzung oder ein Name unklar, bleibe nah am Original und senke die "confidence".
+    - Der Betrag steht in Cent in "amountCents", die Menge in "quantity", wenn sie auf dem Beleg steht.
     - Du erkennst die Art der Rechnung: eine Rechnung, die der Kunde dem Laden schuldet, ist eine Eingangsrechnung ("direction": "expense"); eine Rechnung, die das Geschaeft dem Kunden ausstellt, ist eine Ausgangsrechnung ("direction": "income").
     - Ist ein Produktname nur schwer lesbar, nimmst du die lesbare Variante und senkst die "confidence".
     - Nicht lesbare Angaben (Datum, Summe) lässt du weg, statt sie zu raten.
@@ -65,7 +68,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
       oder "income" (Ausgangsrechnung - das Geschaeft stellt dem Kunden eine Rechnung).
     - Jede lesbare Position auf dem Beleg gehoert in "positions" - die letzte genauso wie die erste,
       und es sind so viele, wie auf dem Beleg stehen. Die Werte im Beispiel sind NICHT die des Belegs.
-    - Fehlt eine Angabe, lasse das Feld weg - schreibe kein null und keine leere Liste.
+    - Fehlt eine Angabe, lasse das Feld weg - schreibe kein null und keine leere Liste. Ausnahme: "originalName" steht immer da.
     """
 
     /// Das Schema der strukturierten Ausgabe.
@@ -95,7 +98,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                         "confidence": ["type": "number"],
                         "categoryHint": ["type": "string"],
                     ],
-                    "required": ["product", "amountCents"],
+                    "required": ["product", "originalName", "amountCents"],
                 ],
             ],
         ],

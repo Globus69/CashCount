@@ -1,8 +1,11 @@
 import UIKit
 
 /// Die Bestätigung nach der Aufnahme: der Nutzer sieht, was aufgenommen wurde,
-/// und entscheidet — übernehmen, erneut scannen oder verwerfen. Erst danach
-/// wird das Bild aufbereitet und abgelegt.
+/// und entscheidet — übernehmen, erneut scannen oder verwerfen. Vorher prüft
+/// `ScanQualityAnalyzer` im Hintergrund die Lesbarkeit: Übernehmen gibt es nur
+/// bei gutem Ergebnis, sonst ist "Neu aufnehmen" der Hauptknopf und das Senden
+/// nur über "Trotzdem senden". Erst nach der Bestätigung wird das Bild
+/// aufbereitet und abgelegt.
 final class ScanConfirmationViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
     var onAccept: (() -> Void)?
     var onRetake: (() -> Void)?
@@ -62,32 +65,52 @@ final class ScanConfirmationViewController: UIViewController, UIAdaptivePresenta
         }
         scroll.addSubview(stack)
 
-        let verwerfen = UIButton(type: .system)
-        verwerfen.setTitle("Verwerfen", for: .normal)
-        verwerfen.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) { self?.meldeVerwerfen() } }, for: .touchUpInside)
+        // Prüfzustand: Spinner und Text, bis die Lesbarkeitsprüfung fertig ist.
+        spinner.startAnimating()
+        statusTitle.font = .preferredFont(forTextStyle: .headline)
+        statusTitle.adjustsFontForContentSizeCategory = true
+        statusTitle.numberOfLines = 0
+        statusTitle.textAlignment = .center
+        statusDetail.font = .preferredFont(forTextStyle: .subheadline)
+        statusDetail.adjustsFontForContentSizeCategory = true
+        statusDetail.textColor = .secondaryLabel
+        statusDetail.numberOfLines = 0
+        statusDetail.textAlignment = .center
+        let statusStack = UIStackView(arrangedSubviews: [spinner, statusTitle, statusDetail])
+        statusStack.axis = .vertical
+        statusStack.alignment = .center
+        statusStack.spacing = 4
+        statusStack.translatesAutoresizingMaskIntoConstraints = false
+        statusStack.isAccessibilityElement = false
 
-        let erneut = UIButton(type: .system)
-        erneut.setTitle("Erneut", for: .normal)
-        erneut.addAction(UIAction { [weak self] _ in
-            self?.dismiss(animated: true) { self?.onRetake?() }
+        primary.addAction(UIAction { [weak self] _ in self?.primaryTapped() }, for: .touchUpInside)
+        secondary.addAction(UIAction { [weak self] _ in self?.acceptAnyway() }, for: .touchUpInside)
+        discard.addAction(UIAction { [weak self] _ in
+            self?.dismiss(animated: true) { self?.meldeVerwerfen() }
         }, for: .touchUpInside)
+        for button in [primary, secondary, discard] {
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        }
+        var discardConfig = UIButton.Configuration.plain()
+        discardConfig.title = "Verwerfen"
+        discard.configuration = discardConfig
+        discard.accessibilityLabel = "Aufnahme verwerfen"
+        var secondaryConfig = UIButton.Configuration.plain()
+        secondaryConfig.title = "Trotzdem senden"
+        secondaryConfig.baseForegroundColor = .secondaryLabel
+        secondary.configuration = secondaryConfig
+        secondary.accessibilityLabel = "Trotzdem senden, obwohl die Aufnahme schlecht lesbar ist"
+        secondary.isHidden = true
 
-        var configuration = UIButton.Configuration.filled()
-        configuration.title = "Übernehmen"
-        configuration.cornerStyle = .medium
-        let uebernehmen = UIButton(configuration: configuration)
-        uebernehmen.addAction(UIAction { [weak self] _ in
-            self?.dismiss(animated: true) { self?.onAccept?() }
-        }, for: .touchUpInside)
-
-        let buttons = UIStackView(arrangedSubviews: [verwerfen, erneut, uebernehmen])
-        buttons.axis = .horizontal
-        buttons.distribution = .fillEqually
-        buttons.spacing = 8
+        let buttons = UIStackView(arrangedSubviews: [primary, secondary, discard])
+        buttons.axis = .vertical
+        buttons.spacing = 6
         buttons.translatesAutoresizingMaskIntoConstraints = false
+        showChecking()
 
         view.addSubview(header)
         view.addSubview(scroll)
+        view.addSubview(statusStack)
         view.addSubview(buttons)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
@@ -101,10 +124,86 @@ final class ScanConfirmationViewController: UIViewController, UIAdaptivePresenta
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
             stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            buttons.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 12),
+            statusStack.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            statusStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            statusStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            buttons.topAnchor.constraint(equalTo: statusStack.bottomAnchor, constant: 8),
             buttons.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             buttons.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
+        startAnalysis()
+    }
+
+    // MARK: - Lesbarkeitsprüfung
+
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let statusTitle = UILabel()
+    private let statusDetail = UILabel()
+    private let primary = UIButton(configuration: .filled())
+    private let secondary = UIButton(type: .system)
+    private let discard = UIButton(type: .system)
+    /// nil, solange geprüft wird. Solange es nil ist, ist nichts freigegeben.
+    private var readable: Bool?
+
+    private func startAnalysis() {
+        let cgImages = images.compactMap { $0.cgImage }
+        // Ein Bild ohne CGImage lässt sich nicht prüfen - das gilt als nicht lesbar.
+        guard cgImages.count == images.count else {
+            showResult(ScanQuality.Report(pages: [ScanQuality.Assessment(issues: [.textNotRecognized], noPricesRecognized: false)]))
+            return
+        }
+        ScanQualityAnalyzer.analyze(images: cgImages) { [weak self] report in
+            self?.showResult(report)
+        }
+    }
+
+    private func setPrimary(title: String, enabled: Bool, label: String? = nil) {
+        var config = primary.configuration ?? .filled()
+        config.title = title
+        config.cornerStyle = .large
+        primary.configuration = config
+        primary.isEnabled = enabled
+        primary.accessibilityLabel = label ?? title
+    }
+
+    private func showChecking() {
+        readable = nil
+        spinner.isHidden = false
+        statusTitle.text = "Prüfe Lesbarkeit …"
+        statusDetail.text = nil
+        secondary.isHidden = true
+        setPrimary(title: "Prüfe Lesbarkeit …", enabled: false)
+        UIAccessibility.post(notification: .announcement, argument: "Prüfe Lesbarkeit")
+    }
+
+    private func showResult(_ report: ScanQuality.Report) {
+        spinner.stopAnimating()
+        spinner.isHidden = true
+        readable = report.isReadable
+        statusTitle.text = report.headline
+        statusTitle.textColor = report.isReadable ? .systemGreen : .systemRed
+        statusDetail.text = report.detail
+        if report.isReadable {
+            secondary.isHidden = true
+            setPrimary(title: "Übernehmen", enabled: true, label: "Übernehmen, der Beleg ist gut lesbar")
+        } else {
+            secondary.isHidden = false
+            setPrimary(title: "Neu aufnehmen", enabled: true, label: "Neu aufnehmen, der Beleg ist nicht gut lesbar")
+        }
+        UIAccessibility.post(notification: .announcement, argument: report.headline + ". " + report.detail)
+    }
+
+    private func primaryTapped() {
+        guard let readable else { return }
+        dismiss(animated: true) { [weak self] in
+            if readable { self?.onAccept?() } else { self?.onRetake?() }
+        }
+    }
+
+    /// Bewusster Weg: schlecht lesbar, aber der Nutzer will es trotzdem.
+    private func acceptAnyway() {
+        guard readable == false else { return }
+        dismiss(animated: true) { [weak self] in self?.onAccept?() }
     }
 }

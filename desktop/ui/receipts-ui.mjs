@@ -10,6 +10,7 @@ import {
   receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
 } from '../core/receipts.mjs';
 import { categoryFlags } from './category-flags.mjs';
+import { categoryPicker } from './category-picker.mjs';
 import { onNativeEvent, takeNativeEvents } from './native-events.mjs';
 
 const el = (tag, text, cls) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node; };
@@ -30,6 +31,29 @@ const leafCategories = (data, type = 'expense') => {
   const wanted = type === 'income' ? 'income' : 'expense';
   return data.ledger.categories.filter(row => !row.archived && !parents.has(row.id)
     && (row.type === wanted || row.type === 'both'));
+};
+
+// Gleiche Produkte auf einem Bon: Name ohne Rand, Gross-/Kleinschreibung und Mehrfach-Leerzeichen.
+const normName = value => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+const groupKey = position => normName(position.product) || 'id:' + position.id;
+
+/// Fasst gleiche Produkte zusammen: je Gruppe der erste Eintrag zuerst, die
+/// Reihenfolge des Bons bleibt erhalten. Jede Position bleibt in `items`.
+export function groupPositions(positions) {
+  const groups = new Map();
+  for (const position of positions) {
+    const key = groupKey(position);
+    if (!groups.has(key)) groups.set(key, { key, items: [] });
+    groups.get(key).items.push(position);
+  }
+  return [...groups.values()];
+}
+
+/// Alle gleichen Positionen bekommen die Kategorien der ersten der Gruppe.
+const vereinheitlichen = positions => {
+  const first = new Map();
+  for (const position of positions) if (!first.has(groupKey(position))) first.set(groupKey(position), position.categoryIds);
+  return positions.map(position => ({ ...position, categoryIds: [...first.get(groupKey(position))] }));
 };
 
 const newPosition = (data, product = '', direction = 'expense') => {
@@ -79,6 +103,12 @@ export function mount(container, ctx) {
     if (alive) render();
   });
 
+  const centsOf = position => { try { return parseEuroCents(position.amount); } catch { return 0; } };
+  // Gruppen, deren Einzelpositionen der Nutzer aufgeklappt hat (ueberlebt das Neuzeichnen).
+  const offeneGruppen = new Set();
+  const setGroupCategory = (ids, categoryIds) => {
+    draft = { ...draft, positions: draft.positions.map(row => ids.includes(row.id) ? { ...row, categoryIds: [...categoryIds] } : row) };
+  };
   const setDraft = next => { draft = { ...draft, ...next }; };
   const setPosition = (id, patch) => {
     draft = { ...draft, positions: draft.positions.map(row => row.id === id ? { ...row, ...patch } : row) };
@@ -123,14 +153,14 @@ export function mount(container, ctx) {
           imageRef: '',
           direction: receipt.direction === 'income' ? 'income' : 'expense',
           accountId: receipt.accountId ?? activeAccountId(data),
-          positions: receipt.positions.map(position => ({
+          positions: vereinheitlichen(receipt.positions.map(position => ({
             id: position.id,
             product: position.product,
             originalName: position.originalName ?? '',
             amount: (position.amountCents / 100).toFixed(2).replace('.', ','),
             qty: position.qty !== undefined ? String(position.qty) : '',
             categoryIds: position.categoryId ? [position.categoryId, ...(position.categoryIds ?? [])] : [],
-          })),
+          }))),
         });
         review = { receiptId: existing };
       } else {
@@ -299,33 +329,9 @@ export function mount(container, ctx) {
     }
   }
 
-  function renderPositionRow(data, position, index) {
-    const row = el('div', undefined, 'panel stack');
-    row.append(el('h4', 'Position ' + (index + 1)));
+  /// Beschriftete Felder fuer Betrag und Menge einer einzelnen Position.
+  function positionFelder(parent, position) {
     const grid = el('div', undefined, 'filter-grid');
-    const product = el('input');
-    product.type = 'text';
-    product.value = position.product;
-    product.maxLength = 120;
-    product.disabled = busy;
-    product.addEventListener('input', () => setPosition(position.id, { product: product.value }));
-    product.addEventListener('change', () => {
-      const suggestion = suggestReceiptCategory(ctx.getData(), product.value, draft.direction);
-      if (suggestion?.categoryId && !position.categoryIds.length) {
-        setPosition(position.id, { categoryIds: [suggestion.categoryId, ...(suggestion.categoryIds ?? [])] });
-        render();
-      }
-    });
-    field(grid, 'Produkt', product);
-
-    const original = el('input');
-    original.type = 'text';
-    original.value = position.originalName;
-    original.maxLength = 200;
-    original.disabled = busy;
-    original.addEventListener('input', () => setPosition(position.id, { originalName: original.value }));
-    field(grid, 'Originaltext auf dem Beleg', original);
-
     const amount = el('input');
     amount.type = 'text';
     amount.value = position.amount;
@@ -333,7 +339,7 @@ export function mount(container, ctx) {
     amount.disabled = busy;
     amount.addEventListener('input', () => setPosition(position.id, { amount: amount.value }));
     field(grid, 'Betrag in Euro', amount);
-    if (position.unsicher && !position.amount.trim()) row.append(el('p', 'Der Betrag dieser Position wurde nicht sicher gelesen - bitte eintragen.', 'error'));
+    if (position.unsicher && !position.amount.trim()) amount.setAttribute('aria-invalid', 'true');
 
     const qty = el('input');
     qty.type = 'text';
@@ -342,24 +348,136 @@ export function mount(container, ctx) {
     qty.disabled = busy;
     qty.addEventListener('input', () => setPosition(position.id, { qty: qty.value }));
     field(grid, 'Menge (optional)', qty);
+    parent.append(grid);
+  }
+
+  /// Eine Zeile der Pruefansicht: alle gleichen Produkte des Bons in einer
+  /// Gruppe. Produkt, Kategorie und Originaltext gelten fuer die ganze Gruppe,
+  /// jede Position behaelt aber ihren eigenen Betrag und wird einzeln gebucht.
+  function renderPositionRow(data, group, index) {
+    const items = group.items;
+    const first = items[0];
+    const ids = items.map(item => item.id);
+    const many = items.length > 1;
+    const sumCents = items.reduce((sum, item) => sum + centsOf(item), 0);
+    const unsicher = items.some(item => item.unsicher && !item.amount.trim());
+    const row = el('section', undefined, 'panel stack rcv-row' + (unsicher ? ' rcv-unsure' : ''));
+    row.setAttribute('aria-label', 'Position ' + (index + 1) + ': ' + (first.product || 'ohne Namen')
+      + (many ? ', ' + items.length + ' gleiche Positionen' : ''));
+
+    const head = el('div', undefined, 'rcv-head');
+    head.append(el('span', String(index + 1), 'rcv-nr'));
+    if (many) {
+      const badge = el('span', '×' + items.length, 'rcv-count');
+      badge.setAttribute('aria-label', items.length + ' gleiche Positionen');
+      head.append(badge);
+    }
+    const sumText = many
+      ? (items.every(item => centsOf(item) === centsOf(first) && centsOf(first) > 0)
+        ? items.length + ' × ' + euroText(centsOf(first)) + ' = ' + euroText(sumCents)
+        : 'Summe ' + euroText(sumCents))
+      : euroText(sumCents);
+    head.append(el('span', sumText, 'rcv-sum'));
+    row.append(head);
+
+    const grid = el('div', undefined, 'filter-grid');
+    const product = el('input');
+    product.type = 'text';
+    product.value = first.product;
+    product.maxLength = 120;
+    product.disabled = busy;
+    product.addEventListener('input', () => {
+      draft = { ...draft, positions: draft.positions.map(item => ids.includes(item.id) ? { ...item, product: product.value } : item) };
+    });
+    product.addEventListener('change', () => {
+      const suggestion = suggestReceiptCategory(ctx.getData(), product.value, draft.direction);
+      if (suggestion?.categoryId && !first.categoryIds.length) {
+        setGroupCategory(ids, [suggestion.categoryId, ...(suggestion.categoryIds ?? [])]);
+        render();
+      }
+    });
+    field(grid, 'Produkt', product);
+
+    // Der Text, wie er auf dem Bon steht: zum Pruefen und Korrigieren.
+    const original = el('input');
+    original.type = 'text';
+    original.value = first.originalName;
+    original.maxLength = 200;
+    original.placeholder = 'nicht gelesen';
+    original.disabled = busy;
+    original.className = 'rcv-original';
+    original.addEventListener('input', () => setPosition(first.id, { originalName: original.value }));
+    field(grid, 'Originaltext auf dem Beleg', original);
     row.append(grid);
 
-    const flags = el('div', undefined, 'stack');
-    row.append(el('h4', 'Kategorien'));
-    categoryFlags({
-      parent: flags,
+    // Die Kategorie gilt fuer alle gleichen Positionen der Gruppe.
+    const picker = el('div', undefined, 'rcv-category');
+    categoryPicker({
+      parent: picker,
       ctx,
       categories: leafCategories(data, draft.direction),
-      selected: position.categoryIds,
+      value: first.categoryIds[0] ?? '',
       type: draft.direction,
       busy,
-      onChange: ids => { setPosition(position.id, { categoryIds: ids }); render(); },
+      label: 'Kategorie' + (many ? ' (gilt fuer alle ' + items.length + ')' : ''),
+      onChange: id => {
+        const rest = first.categoryIds.slice(1).filter(flag => flag !== id);
+        setGroupCategory(ids, id ? [id, ...rest] : []);
+        render();
+      },
     });
-    row.append(flags);
+    row.append(picker);
+
+    // Weitere Kategorien (Flags) selten gebraucht: eingeklappt.
+    const flagsBox = el('details', undefined, 'rcv-details');
+    flagsBox.append(el('summary', 'Weitere Kategorien'));
+    categoryFlags({
+      parent: flagsBox,
+      ctx,
+      categories: leafCategories(data, draft.direction),
+      selected: first.categoryIds,
+      type: draft.direction,
+      busy,
+      onChange: next => { setGroupCategory(ids, next); render(); },
+    });
+    row.append(flagsBox);
+
+    if (unsicher) {
+      const warn = el('p', 'Der Betrag dieser Position wurde nicht sicher gelesen - bitte eintragen.', 'error rcv-warn');
+      warn.setAttribute('role', 'alert');
+      row.append(warn);
+    }
+
+    if (!many) {
+      positionFelder(row, first);
+    } else {
+      // Einzelne Betraege einer Gruppe: eingeklappt, bei unsicheren Betraegen offen.
+      const einzel = el('details', undefined, 'rcv-details');
+      if (offeneGruppen.has(group.key) || unsicher) einzel.setAttribute('open', '');
+      einzel.addEventListener('toggle', () => {
+        if (einzel.open === undefined || einzel.open === '' || einzel.open === true) offeneGruppen.add(group.key);
+        else offeneGruppen.delete(group.key);
+      });
+      einzel.append(el('summary', 'Einzelne Positionen bearbeiten (' + items.length + ')'));
+      for (const [i, item] of items.entries()) {
+        const part = el('div', undefined, 'rcv-part');
+        part.append(el('p', 'Position ' + (i + 1) + ' dieser Gruppe'
+          + (item.originalName && item !== first && item.originalName !== first.originalName ? ' · Bon: ' + item.originalName : ''), 'muted'));
+        positionFelder(part, item);
+        const removeOne = button('Diese Position entfernen', () => {
+          draft = { ...draft, positions: draft.positions.filter(row2 => row2.id !== item.id) };
+          render();
+        });
+        removeOne.disabled = busy;
+        part.append(removeOne);
+        einzel.append(part);
+      }
+      row.append(einzel);
+    }
 
     const actions = el('div', undefined, 'row');
-    const removeButton = button('Position entfernen', () => {
-      draft = { ...draft, positions: draft.positions.filter(row2 => row2.id !== position.id) };
+    const removeButton = button(many ? 'Alle ' + items.length + ' entfernen' : 'Position entfernen', () => {
+      draft = { ...draft, positions: draft.positions.filter(row2 => !ids.includes(row2.id)) };
       render();
     });
     removeButton.disabled = busy;
@@ -375,20 +493,20 @@ export function mount(container, ctx) {
       + (draft.direction === 'income' ? 'Einnahme' : 'Ausgabe') + '.', 'muted'));
     const positions = draft.positions;
     const table = el('table');
+    table.setAttribute('aria-label', 'Positionen des Belegs');
     const head = el('tr');
     for (const label of ['Produkt', 'Originaltext', 'Kategorie', 'Betrag']) head.append(el('th', label));
     table.append(head);
     let sum = 0;
-    for (const position of positions) {
-      let cents = 0;
-      try { cents = parseEuroCents(position.amount); } catch { cents = 0; }
-      sum += cents;
+    for (const position of positions) sum += centsOf(position);
+    for (const group of groupPositions(positions)) {
+      const first = group.items[0];
       const line = el('tr');
-      line.append(el('td', position.product));
-      line.append(el('td', position.originalName || '-'));
-      const categoryName = data.ledger.categories.find(row => row.id === position.categoryIds[0])?.name ?? 'fehlt';
+      line.append(el('td', first.product + (group.items.length > 1 ? ' ×' + group.items.length : '')));
+      line.append(el('td', first.originalName || '-'));
+      const categoryName = data.ledger.categories.find(row => row.id === first.categoryIds[0])?.name ?? 'fehlt';
       line.append(el('td', categoryName));
-      line.append(el('td', euroText(cents)));
+      line.append(el('td', euroText(group.items.reduce((acc, item) => acc + centsOf(item), 0))));
       table.append(line);
     }
     panel.append(table);
@@ -538,7 +656,13 @@ export function mount(container, ctx) {
     create.append(el('p', 'Die Buchungsart erkennt die App beim Scannen von Belegen. Sie laesst sich hier wechseln.', 'muted'));
 
     const positions = el('div', undefined, 'stack');
-    for (const [index, position] of draft.positions.entries()) positions.append(renderPositionRow(data, position, index));
+    const gruppen = groupPositions(draft.positions);
+    if (draft.positions.length) {
+      positions.append(el('p', draft.positions.length + ' Positionen' + (gruppen.length < draft.positions.length
+        ? ' · zusammengefasst zu ' + gruppen.length + ' Zeilen (gleiche Produkte teilen sich die Kategorie, gebucht wird jede Position einzeln).'
+        : '.'), 'muted'));
+    }
+    for (const [index, group] of gruppen.entries()) positions.append(renderPositionRow(data, group, index));
     create.append(positions);
     const imageActions = el('div', undefined, 'row');
     const pick = button('Belegbild wählen …', () => pickImage(), 'primary');
@@ -571,6 +695,13 @@ export function mount(container, ctx) {
   /// ueberschreiben - er wartet, bis der erste gebucht oder verworfen ist.
   const entwurfBelegt = () => draft.positions.length > 0 || Boolean(draft.store) || Boolean(draft.total);
 
+  /// Der Mac liefert einen Eingangseintrag als {imageRef, extractedAt, extraction};
+  /// der Entwurf braucht die Auswertung flach mit imageRef.
+  function flacherEintrag(row) {
+    if (!row || typeof row !== 'object' || !row.extraction || typeof row.extraction !== 'object') return row;
+    return { ...row.extraction, imageRef: row.imageRef, extractedAt: row.extractedAt };
+  }
+
   /// Laedt den dauerhaften Eingang vom Mac. false, wenn er nicht erreichbar ist
   /// (dann bleibt der Eingang leer).
   async function loadInbox() {
@@ -581,7 +712,7 @@ export function mount(container, ctx) {
     if (seq !== inboxSeq) return result !== null && typeof result === 'object';
     const ok = Boolean(result) && typeof result === 'object';
     inbox = {
-      entries: ok && Array.isArray(result.entries) ? result.entries : [],
+      entries: ok && Array.isArray(result.entries) ? result.entries.map(flacherEintrag) : [],
       unextracted: ok && Array.isArray(result.unextracted) ? result.unextracted : [],
     };
     // Was im Eingang liegt, kommt von dort - der Rueckfall haelt es nicht doppelt.
@@ -625,7 +756,7 @@ export function mount(container, ctx) {
     const direction = payload?.direction === 'income' ? 'income' : 'expense';
     const categories = leafCategories(data, direction);
     const byName = new Map(categories.map(row => [row.name.trim().toLowerCase(), row.id]));
-    const positions = (payload?.positions ?? []).map(row => {
+    const positions = vereinheitlichen((payload?.positions ?? []).map(row => {
       const hint = typeof row.categoryHint === 'string' ? row.categoryHint.trim().toLowerCase() : '';
       const learned = suggestReceiptCategory(data, row.product, direction);
       const categoryId = byName.get(hint) ?? learned?.categoryId ?? categories[0]?.id ?? '';
@@ -640,7 +771,7 @@ export function mount(container, ctx) {
         qty: row.quantity === undefined ? '' : String(row.quantity),
         categoryIds: categoryId ? [categoryId, ...flags] : [],
       };
-    });
+    }));
     if (!positions.length) {
       // Der Beleg geht nicht verloren: er bleibt im Eingang.
       if (payload?.imageRef) unlesbar.add(payload.imageRef);

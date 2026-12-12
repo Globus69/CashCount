@@ -105,3 +105,32 @@
 .nav-group:first-child{margin-top:0}
 .nav-separator{border:0;border-top:1px solid #2a5b64;margin:18px 12px}
 @media(max-width:760px){.nav-group,.nav-separator{display:none}}
+.rcv-row{gap:12px;padding:16px 18px}
+.rcv-row.rcv-unsure{border-color:#9b392c;box-shadow:0 0 0 2px #9b392c33}
+.rcv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rcv-nr{font-size:13px;font-weight:700;color:#48636a}
+.rcv-count{background:#176c5c;color:#fff;border-radius:999px;padding:2px 10px;font-weight:700;font-size:14px}
+.rcv-sum{margin-left:auto;font-weight:750;font-variant-numeric:tabular-nums}
+.rcv-original{font-family:ui-monospace,Menlo,monospace;font-size:14px;background:#f6f9f8}
+.rcv-category{min-width:0}
+.rcv-details>summary{cursor:pointer;font-weight:650;color:#164b46;padding:6px 0}
+.rcv-details>summary:focus-visible{outline:3px solid #0b4a40;outline-offset:2px}
+.rcv-part{display:grid;gap:8px;padding:10px 0;border-top:1px solid #e0e9e5}
+.rcv-warn{margin:0;font-weight:700}
+/* TODO & Ideen: kompakt, wenig Scrollen */
+.todo-screen{gap:10px}
+.todo-next{border-left:4px solid #2a8a7a;padding:10px 14px}
+.todo-next h3{margin:0 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.todo-next p{margin:0}
+.todo-strand{padding:8px 12px}
+.todo-strand>summary{cursor:pointer;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.todo-strand>p{margin:4px 0}
+.todo-table{font-size:13px}
+.todo-table td,.todo-table th{padding:3px 6px;vertical-align:top}
+.todo-table td:first-child{white-space:nowrap}
+.todo-table td:first-child .muted{display:block;white-space:normal}
+.todo-done{opacity:.55}
+.todo-ideas{padding:8px 12px}
+.todo-ideas h3{margin:0 0 4px}
+.todo-ideas ul{margin:0;padding-left:18px}
+.todo-ideas li{margin:2px 0}
