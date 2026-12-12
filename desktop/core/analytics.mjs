@@ -4,6 +4,7 @@ import { refundAdjustments } from './refunds.mjs';
 import { summarizeDesktopGoals } from './goals.mjs';
 import { forecastDesktop } from './forecast.mjs';
 import { annotationForTransaction } from './expenses.mjs';
+import { purposeOf, coicopName } from './coicop.mjs';
 import { isActiveContract, monthlyEquivalentCents } from './recurring-math.mjs';
 
 const previousMonth = month => {
@@ -107,6 +108,30 @@ const addAggregateEntry = (map, rawLabel, amountCents) => {
   existing.amountCents = addCents(existing.amountCents, amountCents);
   map.set(key, existing);
 };
+
+/**
+ * Summarizes expenses of one month by COICOP purpose (inherited from parent categories).
+ * Only type 'expense' counts; categories without purpose land in a `code: null` row ("Ohne Zweck").
+ */
+export function summarizeByPurpose(data, { month, asOfDate } = {}) {
+  if (month === undefined && asOfDate !== undefined && !isCalendarDay(asOfDate)) {
+    throw new RangeError(`Ungültiger Stichtag: ${asOfDate}`);
+  }
+  const targetMonth = month ?? asOfDate?.slice(0, 7);
+  if (!isCalendarMonth(targetMonth)) throw new RangeError(`Ungültiger Monat: ${targetMonth}`);
+  const transactions = Array.isArray(data?.ledger?.transactions) ? data.ledger.transactions : [];
+  const categories = Array.isArray(data?.ledger?.categories) ? data.ledger.categories : [];
+  const buckets = new Map();
+  for (const tx of transactions) {
+    if (tx.type !== 'expense' || monthOfDay(tx.date) !== targetMonth) continue;
+    const code = purposeOf(tx.categoryId, categories);
+    const bucket = buckets.get(code) ?? { code, name: code === null ? 'Ohne Zweck' : coicopName(code), totalCents: 0, count: 0 };
+    bucket.totalCents = addCents(bucket.totalCents, tx.amountCents);
+    bucket.count += 1;
+    buckets.set(code, bucket);
+  }
+  return [...buckets.values()].sort((a, b) => b.totalCents - a.totalCents || a.name.localeCompare(b.name, 'de'));
+}
 
 /**
  * Summarizes expense annotation breakdowns (merchants, locations, cost types, scopes, and tags)

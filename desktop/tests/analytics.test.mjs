@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeStatistics } from '../core/analytics.mjs';
+import { computePlanningAids, monthSeries, summarizeAnnotationBreakdowns, summarizeByPurpose, summarizeStatistics } from '../core/analytics.mjs';
 import { createEmptyDesktopData, normalizeDesktopData } from '../core/model.mjs';
 import { mount } from '../ui/analytics-ui.mjs';
 import { makeDocument, descendants, button, find } from './acceptance/test-dom.mjs';
@@ -370,4 +370,50 @@ test('isActiveContract und monthlyEquivalentCents', async () => {
   assert.equal(monthlyEquivalentCents({ amountCents: 1200, interval: 'yearly' }), 100);
   assert.equal(monthlyEquivalentCents({ amountCents: 100, interval: 'daily' }), 3042);
   assert.equal(monthlyEquivalentCents({ amountCents: 500, interval: 'unbekannt' }), 500);
+});
+
+function purposeData() {
+  const d = createEmptyDesktopData();
+  d.ledger.accounts = [{ id: 'bank', name: 'Bank', startBalanceCents: 0 }];
+  d.ledger.categories = [
+    { id: 'einkauf', name: 'Einkauf', type: 'expense', parentId: null, coicop: '01' },
+    { id: 'baecker', name: 'Bäcker', type: 'expense', parentId: 'einkauf' },
+    { id: 'super', name: 'Supermarkt', type: 'expense', parentId: 'einkauf' },
+    { id: 'sonst', name: 'Sonstiges', type: 'expense', parentId: null },
+    { id: 'gehalt', name: 'Gehalt', type: 'income', parentId: null, coicop: '01' },
+  ];
+  const tx = (id, categoryId, amountCents, type = 'expense', date = '2026-03-05') => ({ id, date, type, amountCents, accountId: 'bank', categoryId });
+  d.ledger.transactions = [
+    tx('a', 'baecker', 300), tx('b', 'super', 1200), tx('c', 'sonst', 500),
+    tx('d', 'gehalt', 9000, 'income'), tx('e', 'super', 700, 'expense', '2026-02-05'),
+  ];
+  d.ledger.transfers = [{ id: 'tr', date: '2026-03-02', amountCents: 4000, fromAccountId: 'bank', toAccountId: 'bank' }];
+  return d;
+}
+
+test('summarizeByPurpose summiert Kinder über den Zweck der Eltern', () => {
+  const res = summarizeByPurpose(purposeData(), { month: '2026-03' });
+  assert.deepEqual(res[0], { code: '01', name: 'Nahrungsmittel & alkoholfreie Getränke', totalCents: 1500, count: 2 });
+});
+
+test('Ausgabe ohne Zweck landet in "Ohne Zweck"', () => {
+  const res = summarizeByPurpose(purposeData(), { month: '2026-03' });
+  assert.deepEqual(res[1], { code: null, name: 'Ohne Zweck', totalCents: 500, count: 1 });
+});
+
+test('Einnahmen und Umbuchungen zählen nicht', () => {
+  const res = summarizeByPurpose(purposeData(), { month: '2026-03' });
+  assert.equal(res.reduce((s, r) => s + r.totalCents, 0), 2000);
+  assert.equal(res.reduce((s, r) => s + r.count, 0), 3);
+});
+
+test('Belegbuchung mit mehreren Positionsgruppen zählt je Buchung nach deren Kategorie', () => {
+  const d = purposeData();
+  d.ledger.transactions = [
+    { id: 'r1', date: '2026-03-07', type: 'expense', amountCents: 800, accountId: 'bank', categoryId: 'super' },
+    { id: 'r2', date: '2026-03-07', type: 'expense', amountCents: 450, accountId: 'bank', categoryId: 'sonst' },
+  ];
+  const res = summarizeByPurpose(d, { asOfDate: '2026-03-10' });
+  assert.deepEqual(res.map(r => [r.code, r.totalCents, r.count]), [['01', 800, 1], [null, 450, 1]]);
+  assert.throws(() => summarizeByPurpose(d, {}), RangeError);
 });
