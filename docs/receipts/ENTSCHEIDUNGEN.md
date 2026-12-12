@@ -197,6 +197,36 @@ Quittung“ und der Ablagepunkt bleiben unberührt. Nur der Transport ist ein an
 
 **Folge:** R8c wird auf dieser Grundlage umgestellt; die Deprecation-Warnungen entfallen.
 
+## E12 — Der Weg zum Mac: der Code verbindet ohne Suche im Netz
+
+**Entschieden (12.12.2026):** Zusätzlich zur Suche im Netz (Bonjour) gibt es den **Code**. Der
+Mac zeigt ihn im Bereich „Belege“, das iPhone trägt ihn ein und verbindet sich damit
+**direkt** — ohne Suche, ohne Multicast, ohne mDNS.
+
+**Wie der Code aussieht:** `CC-<Adresse>-<Port>-<Kennwort>`, zum Beispiel
+`CC-192.168.1.112-54321-PPGHRR`.
+
+- Die **Adresse** ist die IPv4-Adresse des Mac im Netz.
+- Der **Port** ist fest (54321), damit der Code gültig bleibt. Ist der Port besetzt, nimmt der
+  Mac einen freien und nennt ihn im Code.
+- Das **Kennwort** sind sechs Zeichen ohne Verwechslung (kein O/0, kein I/1/L, kein U). Es bleibt
+  über Starts hinweg gleich.
+
+**Das Kennwort ist das zweite Paar der Sitzung.** Es wandert in die Ableitung des
+Sitzungsschlüssels (HKDF über das ECDH-Geheimnis). Zwei Seiten mit unterschiedlichem Kennwort
+kommen auf verschiedene Schlüssel — die erste Nachricht scheitert, es entsteht keine Sitzung.
+Der Mac nimmt also nur Belege von einem Gerät an, das den Code kennt.
+
+**Der Code bleibt gemerkt.** Das iPhone merkt sich ihn; nach dem Start verbindet es sich von
+selbst, ohne dass etwas einzutippen ist. „Suche im Netz“ im selben Dialog verwischt den Code.
+
+**Warum zusätzlich zur Suche:** Bonjour kommt nicht in jedem Netz (getrennte VLANs, gesperrte
+Multicasts, getrennte Gast- und Firmennetze). Der Code braucht nur, dass die beiden Geräte sich
+im Netz erreichen können.
+
+**E3 bleibt unberührt:** Der Weg bleibt lokal. Der Bildinhalt reist nur zwischen den beiden
+Geräten — nicht ins Ledger, nicht in den Geräte-Sync, nicht in den Export.
+
 ## Offen
 
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den

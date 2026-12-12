@@ -85,6 +85,19 @@ ist damit kein Beleg mitlesbar.
 Die Übertragung braucht beide Apps im Vordergrund und dasselbe Netz. Sie läuft
 ohne Konto, ohne Cloud und ohne Internet.
 
+## Der Code: direkt zum Mac, ohne Suche
+
+Findet das iPhone den Mac nicht (getrennte Netze, gesperrte Multicasts), gibt es den **Code**.
+Der Mac zeigt ihn im Bereich „Belege“ — etwa `CC-192.168.1.112-54321-PPGHRR`.
+
+1. Auf dem iPhone das Kettensymbol in der Leiste antippen (zwischen Status und „Senden“).
+2. Den Code eintragen und „Verbinden“ wählen. Das iPhone verbindet sich damit direkt.
+3. Der Code bleibt gemerkt — nach dem Start ist nichts mehr einzutippen.
+
+Das Kennwort im Code ist das zweite Paar der Sitzung: ohne das richtige Kennwort kommt keine
+Sitzung zustande, der Mac nimmt dann keinen Beleg an. Mit „Suche im Netz“ wird der Code
+gelöscht und der Mac wieder gesucht.
+
 ## Aufbau
 
 | Datei | Aufgabe |
