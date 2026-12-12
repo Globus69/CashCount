@@ -74,8 +74,9 @@ Schlüssel aus (X25519), danach ist jeder Rahmen mit ChaCha20-Poly1305 verschlü
 ist damit kein Beleg mitlesbar.
 
 1. Die Leiste zeigt den Stand: „Suche den Mac …“, dann „Mac verbunden“.
-2. Sobald der Mac da ist, gehen die wartenden Belege von selbst raus. Von Hand
-   geht das über den Knopf „Senden“ — er zählt die wartenden Belege mit.
+2. Sobald der Mac da ist, gehen die wartenden Belege von selbst raus. Ein frisch
+   aufgenommener Beleg geht sofort raus, wenn der Mac bereit ist. Von Hand geht
+   das über den Knopf „Senden“ — er zählt die wartenden Belege mit.
 3. Der Mac legt jeden Beleg ab, wertet ihn aus und zeigt ihn im Prüfbildschirm.
 4. Erst wenn der Mac den Beleg bestätigt hat, löscht das iPhone seine Kopie.
    Vorher liegt der Beleg auf beiden Geräten — geht die Verbindung verloren, geht
