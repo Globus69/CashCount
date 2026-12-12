@@ -34,6 +34,8 @@ Entscheidungen:
 - COICOP-Codes sind Strings mit zwei Ziffern: `"01"` … `"13"`.
 - `tags`: höchstens 12 je Buchung, je 1–40 Zeichen, getrimmt, ohne Dubletten (Vergleich `toLocaleLowerCase('de-DE')`).
 - Neue ausgelieferte PWA-Datei → in `APP_SHELL` von `src/service-worker.js` aufnehmen und `CACHE_VERSION` erhöhen (heute `cashcount-v18`); `desktop/release/mobile-sources.json` nachziehen.
+- COICOP-Tabelle doppelt: iPhone `src/js/coicop.js`, Mac-Kern `desktop/core/coicop.mjs` (eigene Kopie, weil `build-mac.sh` nichts aus `src/` mitnimmt; ein Test prüft die Gleichheit). Der Mac-Kern importiert nie aus `src/`.
+- Reihenfolge der Umsetzung: Task 1 → 2 → 3 → 4 → 6 → 5 (mit Gerätetest). Danach Belege-Etappe 2.
 - `syncConfigCategories` verändert bestehende Kategorien nie (ITERATION.md:170). Das Nachtragen von `coicop` ist eine eigene Funktion, die nur fehlende Felder setzt.
 - Vor jedem Commit: `cd desktop && npm test`; bei Swift-Änderung zusätzlich `cd desktop/native/CashCountKit && swift test`; am Ende `cd desktop && ./scripts/verify-release.sh` → `STATUS=PASS`.
 
@@ -51,6 +53,7 @@ Entscheidungen:
 
 **Files:**
 - Create: `src/js/coicop.js` (gleiches Modulmuster wie `src/js/places.js`: IIFE, globales `Coicop`, `module.exports` für Node)
+- Create: `desktop/core/coicop.mjs` (ES-Modul, gleiche 13 Einträge und Funktionen; Exporte `COICOP_DIVISIONS`, `isCoicopCode`, `coicopName`, `purposeOf`)
 - Modify: `src/service-worker.js:5-23` (Datei in `APP_SHELL`, `CACHE_VERSION` → `cashcount-v19`), `src/index.html`, `src/kategorien.html` (Script-Tag vor `db.js`), `desktop/release/mobile-sources.json`
 - Test: `desktop/tests/coicop.test.mjs`
 
@@ -68,8 +71,9 @@ Entscheidungen:
   - `purposeOf erbt vom Elternteil`: Kategorien `[{id:'p',coicop:'01'},{id:'k',parentId:'p'}]` → `purposeOf('k', …) === '01'`
   - `purposeOf: eigene Angabe schlägt Elternteil`: Kind `coicop:'03'` → `'03'`
   - `purposeOf ohne Angabe und unbekannte ID` → `null`
+  - `Mac-Kopie gleich iPhone-Tabelle`: `COICOP_DIVISIONS` aus `desktop/core/coicop.mjs` deepEqual `Coicop.DIVISIONS`; `purposeOf` beider Module liefert für die Fälle oben dasselbe
 - [ ] **Step 2:** `node --test desktop/tests/coicop.test.mjs`. Erwartung: FAIL (Modul fehlt).
-- [ ] **Step 3:** `src/js/coicop.js` umsetzen. Eltern-Rekursion höchstens 2 Ebenen; ungültige `coicop`-Werte gelten als fehlend.
+- [ ] **Step 3:** `src/js/coicop.js` und `desktop/core/coicop.mjs` umsetzen. Eltern-Rekursion höchstens 2 Ebenen; ungültige `coicop`-Werte gelten als fehlend.
 - [ ] **Step 4:** Den Test erneut ausführen → PASS. Danach `cd desktop && npm test`, auch `mobile-offline.test.mjs` grün (neuer Shell-Eintrag).
 - [ ] **Step 5: Commit** `feat(kategorien): COICOP-Tabelle und Zweck-Auflösung`
 
@@ -80,7 +84,7 @@ Entscheidungen:
 - Test: `desktop/tests/model.test.mjs`, `desktop/tests/sync.test.mjs`
 
 **Interfaces:**
-- Consumes: `Coicop.isCode` (Task 1; im Kern per `createRequire('../../src/js/coicop.js')`)
+- Consumes: `isCoicopCode` aus `desktop/core/coicop.mjs` (Task 1)
 - Produces: gültige Ledger-Felder `categories[].coicop?: string` und `transactions[].tags?: string[]`; Fehlercodes `ENUM` (ungültiger Code), `ARRAY` (mehr als 12 Schlagworte oder Nicht-Array), `STRING` (leeres oder zu langes Schlagwort), `DUPLICATE` (Schlagwort doppelt bei Vergleich in Kleinschreibung)
 
 - [ ] **Step 1: Failing tests** in `model.test.mjs`:
@@ -88,7 +92,7 @@ Entscheidungen:
   - `Buchung mit tags ["Boot","Urlaub 2026"] ist gültig`; 13 Schlagworte → `ARRAY`; `["Boot","boot"]` → `DUPLICATE`; `[""]` → `STRING`
   - in `sync.test.mjs`: `coicop und tags überstehen parseLedger → serialisieren → parseLedger unverändert`
 - [ ] **Step 2:** `cd desktop && npm test`. Erwartung: die neuen Tests schlagen fehl (bzw. die Fehlerfälle werden nicht erkannt).
-- [ ] **Step 3:** Prüfungen mit den vorhandenen Helfern (`optional`, `enumValue`, `array`, `fail`) ergänzen. Den Mac-Code, der Kategorien neu baut (`desktop/core/entries.mjs`: `addEntryCategory`, `renameEntryCategory`), darauf prüfen, dass er unbekannte Felder per Spread behält. Falls nicht: Spread ergänzen und testen (`renameEntryCategory behält coicop`).
+- [ ] **Step 3:** Der Kern prüft Kategorien und Buchungen schon heute ohne Feld-Allowlist (`model.mjs:205-270`), `coicop` und `tags` werden also bereits toleriert. Hier kommen nur Wertprüfungen dazu. Der Swift-Speicher prüft das Ledger nur grob und braucht keine Änderung. Prüfungen mit den vorhandenen Helfern (`optional`, `enumValue`, `array`, `fail`) ergänzen. Den Mac-Code, der Kategorien neu baut (`desktop/core/entries.mjs`: `addEntryCategory`, `renameEntryCategory`), darauf prüfen, dass er unbekannte Felder per Spread behält. Falls nicht: Spread ergänzen und testen (`renameEntryCategory behält coicop`).
 - [ ] **Step 4:** `cd desktop && npm test` → PASS.
 - [ ] **Step 5: Commit** `feat(modell): optionale Felder coicop (Kategorie) und tags (Buchung)`
 
@@ -103,7 +107,7 @@ Entscheidungen:
 - Test: `desktop/tests/categories-ui.test.mjs`, neuer Test `desktop/tests/mobile-coicop-seed.test.mjs`
 
 **Interfaces:**
-- Consumes: `Coicop.DIVISIONS`, `Coicop.isCode` (Task 1)
+- Consumes: iPhone `Coicop.DIVISIONS`, `Coicop.isCode`; Mac (`categories-ui.mjs`) `COICOP_DIVISIONS`, `isCoicopCode` aus `desktop/core/coicop.mjs` (Task 1)
 - Produces: `DB.fillMissingCoicop(config): Promise<number>` setzt `coicop` nur bei Kategorien ohne das Feld, abgeglichen wie in `syncConfigCategories` (Name + Spalte bzw. Elternteil). Rückgabe: Anzahl geänderter Kategorien.
 
 - [ ] **Step 1: Failing tests:**
@@ -119,13 +123,15 @@ Entscheidungen:
 
 ### Task 4: Auswertung nach Zweck (Mac)
 
+> Seit B1.7 trägt jede Belegbuchung die Kategorie ihrer Gruppe; die Zählung je Buchung braucht keinen Umbau.
+
 **Files:**
 - Modify: `desktop/core/analytics.mjs` (neue Funktionen neben `summarizeAnnotationBreakdowns`, Zeile 115)
 - Modify: `desktop/ui/analytics-ui.mjs` (neuer Abschnitt „Nach Zweck“)
 - Test: `desktop/tests/analytics.test.mjs`
 
 **Interfaces:**
-- Consumes: `Coicop.purposeOf`, `Coicop.nameOf` (Task 1)
+- Consumes: `purposeOf`, `coicopName` aus `desktop/core/coicop.mjs` (Task 1)
 - Produces:
   - `summarizeByPurpose(data, { month, asOfDate }) → Array<{code: string|null, name: string, totalCents: number, count: number}>`, absteigend nach `totalCents`; `code:null` heißt „Ohne Zweck“.
 
@@ -143,17 +149,17 @@ Entscheidungen:
 
 **Files:**
 - Modify: `desktop/core/catalog.mjs` (`STORE_TYPES` je Eintrag um `osm` ergänzen, z. B. `bakery` → `shop=bakery`, `restaurant` → `amenity=restaurant`, `gasstation` → `amenity=fuel`; Merchant optional `placeIds: string[]` (≤50); neue Funktionen)
-- Modify: `desktop/core/sync.mjs:133` (Whitelist der Merchants um `placeIds`)
+- Modify: `placeIds` in allen drei Händler-Allowlists: `desktop/core/sync.mjs:133`, `desktop/core/model.mjs:670`, `desktop/native/Storage.swift:311` (`validateCatalog`; je Eintrag nicht leerer String, höchstens 50)
 - Modify: `desktop/core/analytics.mjs`, `desktop/ui/analytics-ui.mjs` (Abschnitt „Nach Geschäftsart“)
 - Modify: `desktop/core/expenses.mjs:52` (`annotationForTransaction`: `tx.tags` und `annotation.tags` vereinen)
 - Modify: `desktop/ui/receipts-ui.mjs` bzw. die Händleransicht (Knopf „Ort diesem Händler zuordnen“)
 - Modify: `src/js/app.js` (Erfassung: Feld „Schlagworte“ mit Chips der zuletzt benutzten), `src/js/exporter.js:12-39` (CSV-Spalte `Schlagworte`, durch `, ` getrennt)
 - Create: `src/js/tags.js` (Modulmuster wie `places.js`; in `APP_SHELL`, `CACHE_VERSION` erneut erhöhen, `mobile-sources.json` nachziehen)
-- Test: `desktop/tests/catalog.test.mjs`, `desktop/tests/analytics.test.mjs`, `desktop/tests/expenses.test.mjs`, neuer Test `desktop/tests/mobile-tags.test.mjs`
+- Test: `desktop/native/Tests/main.swift` (Händler mit `placeIds` wird gespeichert; 51 Einträge → abgewiesen), `desktop/tests/catalog.test.mjs`, `desktop/tests/analytics.test.mjs`, `desktop/tests/expenses.test.mjs`, neuer Test `desktop/tests/mobile-tags.test.mjs`
 
 **Interfaces:**
 - Produces:
-  - `linkPlaceToMerchant(data, merchantId: string, placeId: string): void` (idempotent; entfernt die `placeId` bei einem anderen Händler)
+  - `linkPlaceToMerchant(data, merchantId: string, placeId: string) → data` (rein wie alle Funktionen in `catalog.mjs`: gibt die geänderten Daten zurück; idempotent; entfernt die `placeId` bei einem anderen Händler)
   - `merchantForTransaction(data, tx): Merchant | null`: zuerst über `tx.place.id` in `placeIds`, dann über `findMerchant` mit `tx.place.name`
   - `Tags.normalize(input: string | string[]): string[]` in `src/js/tags.js`: trennt Text an Kommas, trimmt, entfernt Leere und Dubletten (Kleinschreibung `de-DE`, erste Schreibweise gewinnt) und begrenzt auf 12 Einträge zu je höchstens 40 Zeichen.
   - `summarizeByStoreType(data, { month, asOfDate }) → Array<{storeTypeId: string|null, name: string, totalCents: number, count: number}>` in `analytics.mjs`. Der Händler wird über `merchantForTransaction` bestimmt, bei Belegbuchungen über `receipts[].merchantId`. `null` heißt „Unbekannt“.
@@ -171,20 +177,25 @@ Entscheidungen:
 ### Task 6: Beleg-Positionen bekommen einen Zweck-Vorschlag
 
 **Files:**
-- Modify: `desktop/native/CashCountKit/Sources/CashCountKit/ClaudeReceiptExtractor.swift` (`schema`, Position: optional `coicop` als Enum `"01"`…`"13"`; `prompt`: ein Satz, dass der Code die COICOP-Abteilung des Artikels ist; Struktur `Position` um `coicop: String?`)
-- Modify: `desktop/core/receipts.mjs:360` (`suggestReceiptCategory(data, product, type, coicop?)`)
-- Test: `desktop/native/CashCountKit/Tests/CashCountKitTests/ClaudeReceiptExtractorTests.swift`, `desktop/tests/receipts.test.mjs`
+- Modify: `desktop/native/CashCountKit/Sources/CashCountKit/ClaudeReceiptExtractor.swift` (`schema`, Position: optional `coicop` als Enum `"01"`…`"13"`; `prompt`: ein Satz, dass der Code die COICOP-Abteilung des Artikels ist; `RawPosition` um `coicop: String?`)
+- Modify: `desktop/native/CashCountKit/Sources/CashCountKit/ReceiptModels.swift` (`ExtractedPosition` um `coicop: String?`)
+- Modify: `desktop/native/Receipts.swift:275` (`ReceiptService.dictionary` reicht `coicop` weiter wie `categoryHint`)
+- Modify: `coicop` in allen drei Positions-Allowlists: `desktop/core/model.mjs`, `desktop/core/sync.mjs:157`, `desktop/native/Storage.swift:149` (`positionAllowed`); Wert muss ein gültiger Code sein
+- Modify: `desktop/ui/receipts-ui.mjs` (Vorschlagskette und Merker `categorySource` um `'purpose'`)
+- Test: `desktop/native/CashCountKit/Tests/CashCountKitTests/ClaudeReceiptExtractorTests.swift`, `desktop/native/Tests/main.swift`, `desktop/tests/receipts-ui.test.mjs`, `desktop/tests/receipts-model.test.mjs`
 
 **Interfaces:**
-- Consumes: `Coicop.purposeOf` (Task 1)
-- Produces: `suggestReceiptCategory(data, product, type = 'expense', coicop = null) → string | null`. Gelernte Produkte und Positionen haben Vorrang. Erst ohne Treffer gilt die erste nicht archivierte Blatt-Kategorie, deren `purposeOf` gleich `coicop` ist (Reihenfolge: `order`).
+- Consumes: `purposeOf`, `isCoicopCode` aus `desktop/core/coicop.mjs` (Task 1)
+- Produces: `categoryForPurpose(data, coicop: string, type = 'expense') → string | null` in `desktop/core/receipts.mjs`: erste nicht archivierte Blatt-Kategorie passender Art, deren `purposeOf` gleich `coicop` ist (Reihenfolge `order`); ungültiger Code → `null`.
+- Vorschlagskette im Prüfbildschirm (fest seit B1.5/B1.6, nur ein Glied kommt dazu): Produktstamm → `categoryHint` → Gelerntes (`suggestReceiptCategory`) → **Zweck (`categoryForPurpose`, `categorySource:'purpose'`)** → Vorgabe der Geschäftsart (`defaultCategoryFor`). `suggestReceiptCategory` bleibt unverändert.
 
 - [ ] **Step 1: Failing tests:**
-  - Swift: `testSchemaPositionHasCoicopEnum` (13 Werte), `testDecodesPositionCoicop`
-  - JS: `suggestReceiptCategory nutzt coicop nur ohne gelernten Treffer`; `ungültiger coicop → null`
-- [ ] **Step 2:** `swift test` und `npm test` → FAIL.
-- [ ] **Step 3:** Umsetzen; Durchreichen von `coicop` aus der Position in `receipts-ui.mjs` an `suggestReceiptCategory`.
-- [ ] **Step 4:** `cd desktop/native/CashCountKit && swift test`, `desktop/native/test-headless.sh`, `cd desktop && npm test` → alle PASS.
+  - Swift: `testSchemaPositionHasCoicopEnum` (13 Werte), `testDecodesPositionCoicop`; in `desktop/native/Tests/main.swift`: Beleg mit Position `coicop:"13"` wird gespeichert, `coicop:"99"` abgewiesen, `dictionary` enthält `coicop`
+  - JS `receipts-model.test.mjs`: Position mit `coicop` übersteht Speichern und Sync; ungültiger Code → Fehler
+  - JS `receipts-ui.test.mjs`: Lidl-Bon (Geschäftsart `discounter`, Vorgabe „Lebensmittel“), Position „Duschgel“ ohne Gelerntes mit `coicop:"13"` → Kategorie mit Zweck 13, `categorySource:'purpose'`; dieselbe Position mit gelernter Kategorie → `'learned'`; ohne `coicop` → Vorgabe der Geschäftsart
+- [ ] **Step 2:** `cd desktop/native/CashCountKit && swift test`, `desktop/native/test-headless.sh`, `cd desktop && npm test` → neue Tests FAIL.
+- [ ] **Step 3:** Umsetzen.
+- [ ] **Step 4:** Dieselben drei Befehle → alle PASS.
 - [ ] **Step 5: Commit** `feat(belege): Zweck-Vorschlag je Position`
 
 ### Abschluss
