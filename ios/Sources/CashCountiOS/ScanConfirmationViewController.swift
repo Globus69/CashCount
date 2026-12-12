@@ -3,9 +3,24 @@ import UIKit
 /// Die Bestätigung nach der Aufnahme: der Nutzer sieht, was aufgenommen wurde,
 /// und entscheidet — übernehmen, erneut scannen oder verwerfen. Erst danach
 /// wird das Bild aufbereitet und abgelegt.
-final class ScanConfirmationViewController: UIViewController {
+final class ScanConfirmationViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
     var onAccept: (() -> Void)?
     var onRetake: (() -> Void)?
+    /// Der Nutzer hat verworfen (Knopf oder Wegwischen des Blatts). Wird
+    /// höchstens einmal gerufen.
+    var onDiscard: (() -> Void)?
+    private var verworfenGemeldet = false
+
+    private func meldeVerwerfen() {
+        guard !verworfenGemeldet else { return }
+        verworfenGemeldet = true
+        onDiscard?()
+    }
+
+    /// Das Blatt wurde weggewischt.
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        meldeVerwerfen()
+    }
 
     private let images: [UIImage]
 
@@ -49,7 +64,7 @@ final class ScanConfirmationViewController: UIViewController {
 
         let verwerfen = UIButton(type: .system)
         verwerfen.setTitle("Verwerfen", for: .normal)
-        verwerfen.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
+        verwerfen.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) { self?.meldeVerwerfen() } }, for: .touchUpInside)
 
         let erneut = UIButton(type: .system)
         erneut.setTitle("Erneut", for: .normal)

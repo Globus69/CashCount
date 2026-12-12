@@ -42,7 +42,14 @@ public final class ReceiptTransferSender {
         client.onStateChange = { [weak self] state in
             guard let self else { return }
             self.onStateChange?(state)
-            if state == .connected { self.sendAll() }
+            if state == .connected {
+                self.sendAll()
+            } else {
+                // Die Verbindung ist weg: was unterwegs war, ist nicht
+                // bestaetigt. Beim naechsten Verbinden geht es erneut raus.
+                // Geloescht wird auf dem iPhone weiterhin nur nach Bestaetigung.
+                self.awaitingConfirmation.removeAll()
+            }
         }
         client.onMessage = { [weak self] message in
             guard let self else { return }
@@ -66,7 +73,15 @@ public final class ReceiptTransferSender {
             onProgress?("Es wartet kein Beleg.")
             return
         }
-        for file in files {
+        // Was schon unterwegs ist und auf die Bestaetigung wartet, geht nicht
+        // noch einmal raus.
+        let unterwegs = Set(awaitingConfirmation.values)
+        let neu = files.filter { !unterwegs.contains($0.name) }
+        guard !neu.isEmpty else {
+            onProgress?("Alle Belege warten auf die Bestätigung des Mac.")
+            return
+        }
+        for file in neu {
             let payload = ReceiptTransferPayload(name: file.name, image: file.data)
             do {
                 try client.send(.receipt(payload))

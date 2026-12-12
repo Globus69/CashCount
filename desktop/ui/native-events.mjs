@@ -1,5 +1,5 @@
 // Ereignisse der nativen Seite (Mac) fuer die Oberflaeche.
-// Der Host schickt sie ueber window.cashCountNativeEvents.emit(name, detail).
+// Der Host loest sie als CustomEvent 'cashcount:<name>' auf window aus (bindNativeEvents).
 const handlers = new Map();
 
 export function onNativeEvent(name, handler) {
@@ -33,6 +33,8 @@ export function takeNativeEvents(name) {
   return liste;
 }
 
+// Standard ist globalThis (window): dort wird das Ereignis ausgeloest. An
+// document kommt es nie an, deshalb darf hier kein document uebergeben werden.
 export function bindNativeEvents(target = globalThis) {
   if (!target?.addEventListener) return () => {};
   const listener = event => emitNativeEvent(String(event.type).replace(/^cashcount:/, ''), event.detail);

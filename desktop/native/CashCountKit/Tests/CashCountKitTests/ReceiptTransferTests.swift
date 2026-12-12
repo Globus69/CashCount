@@ -30,6 +30,12 @@ final class ReceiptTransferTests: XCTestCase {
             onStateChange?(.connected)
         }
 
+        /// Testhilfe: die Verbindung bricht ab.
+        func disconnect() {
+            state = .searching
+            onStateChange?(.searching)
+        }
+
         /// Testhilfe: eine Nachricht kommt an.
         func receive(_ message: ReceiptTransferMessage) {
             onMessage?(message)
@@ -77,6 +83,57 @@ final class ReceiptTransferTests: XCTestCase {
         guard case .receipt(let payload) = client.sent[0] else { return XCTFail("kein Beleg") }
         client.receive(.acknowledged(id: payload.id))
         XCTAssertEqual(entfernt, ["beleg-a.jpg"], "Erst nach der Bestätigung wird gelöscht.")
+    }
+
+    /// Ein Sender mit zwei wartenden Belegen.
+    private func zweiBelege(_ client: StubClient, entfernt: @escaping (String) -> Void = { _ in }) -> ReceiptTransferSender {
+        // Wie die echte Ablage: eine bestaetigte Datei ist danach nicht mehr da.
+        var weg: Set<String> = []
+        return ReceiptTransferSender(client: client,
+                              loadPending: {
+                                  [ReceiptTransferSender.PendingFile(name: "beleg-a.jpg", data: Data([0x01])),
+                                   ReceiptTransferSender.PendingFile(name: "beleg-b.jpg", data: Data([0x02]))]
+                                      .filter { !weg.contains($0.name) }
+                              },
+                              removePending: { name in weg.insert(name); entfernt(name) })
+    }
+
+    func testBereitMeldungLaesstSichKodierenUndDekodieren() throws {
+        let wieder = try ReceiptTransferMessage.decode(ReceiptTransferMessage.ready.encoded())
+        XCTAssertEqual(wieder, .ready)
+    }
+
+    func testZweimalSendenVorDerBestaetigungSendetJeDateiEinmal() {
+        let client = StubClient()
+        let sender = zweiBelege(client)
+        sender.start()
+        client.connect()
+        sender.sendAll()
+        XCTAssertEqual(client.sent.count, 2, "Was auf die Bestätigung wartet, geht nicht noch einmal raus.")
+    }
+
+    func testNachVerbindungsabbruchWirdErneutGesendet() {
+        let client = StubClient()
+        let sender = zweiBelege(client)
+        sender.start()
+        client.connect()
+        XCTAssertEqual(client.sent.count, 2)
+        client.disconnect()
+        client.connect()
+        XCTAssertEqual(client.sent.count, 4, "Nach dem Abbruch gelten die Belege als nicht bestätigt.")
+    }
+
+    func testBestaetigungEntferntDieDatei() {
+        let client = StubClient()
+        var entfernt: [String] = []
+        let sender = zweiBelege(client, entfernt: { entfernt.append($0) })
+        sender.start()
+        client.connect()
+        guard case .receipt(let payload) = client.sent[1] else { return XCTFail("kein Beleg") }
+        client.receive(.acknowledged(id: payload.id))
+        XCTAssertEqual(entfernt, ["beleg-b.jpg"])
+        sender.sendAll()
+        XCTAssertEqual(client.sent.count, 2, "Der andere Beleg wartet noch auf die Bestätigung und geht nicht doppelt raus.")
     }
 
     func testSenderMeldetFehlendeVerbindung() {

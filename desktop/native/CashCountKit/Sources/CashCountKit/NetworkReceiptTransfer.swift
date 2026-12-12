@@ -263,14 +263,14 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
     }
 
     /// Nach einem Abbruch: der Mac wird wieder gesucht.
-    private func verbindungVerloren(fehler: String? = nil) {
+    private func verbindungVerloren(fehler: String? = nil, wartezeit: Double = 3) {
         connection?.cancel()
         connection = nil
         sitzungsschluessel = nil
         framing = ReceiptTransferFraming()
         state = fehler.map { .failed($0) } ?? .searching
         guard letzterEndpunkt != nil else { return }
-        queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+        queue.asyncAfter(deadline: .now() + wartezeit) { [weak self] in
             guard let self, let endpunkt = self.letzterEndpunkt else { return }
             self.verbinden(mit: endpunkt)
         }
@@ -296,7 +296,10 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             if let daten, !daten.isEmpty {
                 self.verarbeite(daten, in: sitzung)
             }
-            if !vollstaendig {
+            if vollstaendig {
+                // Die Gegenseite hat geschlossen.
+                self.verbindungVerloren(sitzung)
+            } else {
                 self.receive(in: sitzung)
             }
         }
@@ -313,7 +316,10 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
             if let daten, !daten.isEmpty {
                 self.verarbeite(daten)
             }
-            if !vollstaendig {
+            if vollstaendig {
+                // Der Mac hat geschlossen.
+                self.verbindungVerloren()
+            } else {
                 self.receive(in: verbindung)
             }
         }
@@ -331,20 +337,36 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                     return
                 }
                 sitzungsschluessel = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam, secret: secret)
-                // Erst jetzt ist die Sitzung benutzbar — vorher gäbe es nichts
-                // zu senden, der Mac wäre aber schon sichtbar.
-                state = .connected
+                // „Verbunden“ erst, wenn der Mac mit `.ready` bestaetigt hat:
+                // erst das beweist, dass beide denselben PIN haben.
+                // Bleibt die Bestaetigung aus (z. B. ein alter Mac ohne
+                // `.ready`), wird nach 10 s abgebrochen statt ewig zu warten.
+                let wartendeVerbindung = connection
+                queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+                    guard let self, let wartendeVerbindung, self.connection === wartendeVerbindung,
+                          self.state != .connected else { return }
+                    self.verbindungVerloren(fehler: "Der Mac bestätigt die Verbindung nicht. Bitte die Mac-App aktualisieren.",
+                                            wartezeit: 15)
+                }
                 continue
             }
             guard let key = sitzungsschluessel,
                   let offen = try? key.open(inhalt),
                   let message = try? ReceiptTransferMessage.decode(offen) else {
                 // Ein falscher PIN scheitert hier: beide Seiten kommen auf
-                // verschiedene Schluessel.
-                verbindungVerloren(fehler: secret.isEmpty
-                                   ? nil
-                                   : "Der PIN passt nicht zu diesem Mac.")
+                // verschiedene Schluessel. Nach einem PIN-Fehler wird seltener
+                // neu versucht.
+                if secret.isEmpty {
+                    verbindungVerloren()
+                } else {
+                    verbindungVerloren(fehler: "Der PIN passt nicht zu diesem Mac.", wartezeit: 15)
+                }
                 return
+            }
+            if message == .ready {
+                // Die Sitzung steht und der PIN stimmt.
+                state = .connected
+                continue
             }
             DispatchQueue.main.async { [weak self] in self?.onMessage?(message) }
         }
@@ -367,6 +389,11 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                 sitzung.key = ReceiptTransferCipher.sessionKey(sharedSecret: gemeinsam, secret: secret)
                 // Der Mac antwortet mit seinem eigenen Schlüssel.
                 sendRaw(eigenes.publicKeyData, in: sitzung)
+                // Danach folgt die versiegelte Bereit-Meldung: das iPhone merkt
+                // daran, ob der PIN stimmt.
+                if let key = sitzung.key, let bereit = try? key.seal(ReceiptTransferMessage.ready.encoded()) {
+                    sendRaw(bereit, in: sitzung)
+                }
                 // Erst jetzt ist die Sitzung benutzbar.
                 state = .connected
                 continue
@@ -377,6 +404,8 @@ public final class NetworkReceiptTransfer: NSObject, ReceiptTransferClient {
                 verbindungVerloren(sitzung)
                 return
             }
+            // Ein eingehendes `.ready` gibt es nur in die andere Richtung.
+            if message == .ready { continue }
             letzteSitzung = sitzung
             DispatchQueue.main.async { [weak self] in self?.onMessage?(message) }
         }

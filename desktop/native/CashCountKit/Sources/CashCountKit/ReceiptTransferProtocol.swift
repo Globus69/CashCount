@@ -49,6 +49,10 @@ public enum ReceiptTransferMessage: Codable, Equatable {
     case receipt(ReceiptTransferPayload)
     /// Die Bestätigung des Mac an das iPhone.
     case acknowledged(id: String)
+    /// Der Mac meldet nach dem Schluesselaustausch, dass die Sitzung steht.
+    /// Sie ist mit dem Sitzungsschluessel versiegelt: nur mit dem richtigen
+    /// PIN laesst sie sich oeffnen.
+    case ready
 
     public func encoded() throws -> Data {
         let encoder = JSONEncoder()

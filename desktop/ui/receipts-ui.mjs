@@ -21,6 +21,10 @@ const SOURCE_LABELS = { manual: 'Manuell erfasst', file: 'Foto-Datei', camera: '
 // Die Buchungsart: eine Eingangsrechnung ist eine Ausgabe, eine Ausgangsrechnung eine Einnahme.
 const DIRECTION_LABELS = { expense: 'Eingangsrechnung (Ausgabe)', income: 'Ausgangsrechnung (Einnahme)' };
 
+// KI-Zahlen werden nur als sichere ganze Cent-Betraege uebernommen.
+const centsText = value => Number.isSafeInteger(value) ? (value / 100).toFixed(2).replace('.', ',') : '';
+const bildname = imageRef => String(imageRef ?? '').split('/').pop() || String(imageRef ?? '');
+
 const leafCategories = (data, type = 'expense') => {
   const parents = new Set(data.ledger.categories.map(row => row.parentId).filter(Boolean));
   const wanted = type === 'income' ? 'income' : 'expense';
@@ -48,18 +52,27 @@ export function mount(container, ctx) {
   let busy = false;
   let error = '';
   let mode = 'form';
-  let draft = { date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', positions: [] };
+  const leererEntwurf = () => ({ date: ctx.today(), store: '', total: '', source: 'manual', direction: 'expense', accountId: '', imageRef: '', positions: [] });
+  let draft = leererEntwurf();
   let review = null;
   let undoArmed = '';
+  let verwerfenArmed = false;
+  let ausblendenArmed = '';
+  // Laeuft gerade eine Belegauswertung (Bild waehlen oder Auswerten)?
+  let auswertend = false;
   let keyState = null;
   // Der Code, mit dem sich das iPhone direkt mit diesem Mac verbindet.
   let pairing = null;
-  // Belege, die noch nicht geprueft sind: entweder kam der naechste, waehrend
-  // dieser Beleg geprueft wurde, oder der Beleg kam, als der Bereich gar nicht
-  // offen war.
-  let wartendeBelege = [];
+  // Der dauerhafte Eingang am Mac: ausgewertete Belege warten dort, bis sie
+  // gebucht oder verworfen sind - auch wenn dieser Bereich nicht offen ist.
+  let inbox = { entries: [], unextracted: [] };
+  let inboxSeq = 0;
+  // Ausgewertete Belege ohne lesbare Position: sie bleiben im Eingang.
+  const unlesbar = new Set();
+  // Rueckfall, falls der Eingang nicht erreichbar ist (kein nativer Host).
+  let rueckfall = [];
 
-  const offReceipt = onNativeEvent('receipt', payload => applyExtraction(payload, 'camera'));
+  const offReceipt = onNativeEvent('receipt', payload => { einreihen(payload); });
   const offReceiptError = onNativeEvent('receiptError', detail => {
     error = detail?.message ?? 'Die Belegauswertung ist fehlgeschlagen.';
     ctx.notify(error, 'error');
@@ -107,6 +120,7 @@ export function mount(container, ctx) {
           store: receipt.store,
           total: (receipt.totalCents / 100).toFixed(2).replace('.', ','),
           source: receipt.source,
+          imageRef: '',
           direction: receipt.direction === 'income' ? 'income' : 'expense',
           accountId: receipt.accountId ?? activeAccountId(data),
           positions: receipt.positions.map(position => ({
@@ -134,7 +148,9 @@ export function mount(container, ctx) {
 
   async function book() {
     if (busy) return;
+    busy = true;
     error = '';
+    render();
     try {
       const data = ctx.getData();
       const totalCents = parseEuroCents(draft.total);
@@ -155,14 +171,17 @@ export function mount(container, ctx) {
       else withReceipt = createReceipt(data, payload);
       const receiptId = review?.receiptId ?? withReceipt.receipts[withReceipt.receipts.length - 1].id;
       const booked = await bookReceipt(withReceipt, receiptId, { accountId });
-      busy = true;
+      const imageRef = draft.imageRef;
       await ctx.updateData(booked.data);
       mode = 'form';
       review = null;
-      draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
+      verwerfenArmed = false;
+      draft = leererEntwurf();
       ctx.notify('Beleg gebucht: ' + booked.bookings.length + ' Buchungen.', 'success');
+      // Der Beleg ist erledigt: im Eingang abhaken (Fehler brechen nichts ab).
+      if (imageRef) await dismissImage(imageRef);
       // Der naechste Beleg wartet schon - er wird sofort gezeigt.
-      uebernehmenAusDerWarteschlange();
+      await naechsterAusDemEingang();
     } catch (cause) {
       error = cause.message || String(cause);
       ctx.notify(error, 'error');
@@ -208,6 +227,78 @@ export function mount(container, ctx) {
     }
   }
 
+  /// Markiert ein Belegbild im Eingang als erledigt (loescht nichts). true bei Erfolg.
+  async function dismissImage(imageRef) {
+    try {
+      await ctx.nativeRequest('receipt.dismiss', { imageRef });
+      return true;
+    } catch (cause) {
+      error = cause?.message || String(cause);
+      ctx.notify(error, 'error');
+      return false;
+    }
+  }
+
+  /// Entwurf verwerfen: im Eingang abhaken, Entwurf leeren, naechsten uebernehmen.
+  async function verwerfen() {
+    if (busy) return;
+    busy = true;
+    error = '';
+    render();
+    try {
+      if (draft.imageRef && !(await dismissImage(draft.imageRef))) return;
+      verwerfenArmed = false;
+      mode = 'form';
+      review = null;
+      draft = leererEntwurf();
+      ctx.notify('Entwurf verworfen.', 'success');
+      await naechsterAusDemEingang();
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
+  function verwerfenButton() {
+    const node = button(verwerfenArmed ? 'Ja, verwerfen' : 'Entwurf verwerfen', () => {
+      if (!verwerfenArmed) { verwerfenArmed = true; render(); return; }
+      verwerfen();
+    });
+    node.disabled = busy;
+    return node;
+  }
+
+  /// Ausgewerteten Beleg ohne Bild im Eingang ausblenden bzw. nachtraeglich auswerten.
+  async function ausblenden(imageRef) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    render();
+    try {
+      if (await dismissImage(imageRef)) { ausblendenArmed = ''; unlesbar.delete(imageRef); await loadInbox(); }
+    } finally {
+      busy = false;
+      if (alive) render();
+    }
+  }
+
+  async function auswerten(imageRef) {
+    if (busy || auswertend) return;
+    auswertend = true;
+    error = '';
+    render();
+    try {
+      const payload = await ctx.nativeRequest('receipt.extract', { imageRef });
+      await einreihen(payload ?? { imageRef });
+    } catch (cause) {
+      error = cause?.message || String(cause);
+      ctx.notify(error, 'error');
+    } finally {
+      auswertend = false;
+      if (alive) render();
+    }
+  }
+
   function renderPositionRow(data, position, index) {
     const row = el('div', undefined, 'panel stack');
     row.append(el('h4', 'Position ' + (index + 1)));
@@ -242,6 +333,7 @@ export function mount(container, ctx) {
     amount.disabled = busy;
     amount.addEventListener('input', () => setPosition(position.id, { amount: amount.value }));
     field(grid, 'Betrag in Euro', amount);
+    if (position.unsicher && !position.amount.trim()) row.append(el('p', 'Der Betrag dieser Position wurde nicht sicher gelesen - bitte eintragen.', 'error'));
 
     const qty = el('input');
     qty.type = 'text';
@@ -343,6 +435,7 @@ export function mount(container, ctx) {
     const back = button('Zurueck zum Erfassen', () => { mode = 'form'; review = null; render(); });
     back.disabled = busy;
     actions.append(bookButton, back);
+    if (entwurfBelegt()) actions.append(verwerfenButton());
     panel.append(actions);
     root.append(panel);
   }
@@ -449,11 +542,12 @@ export function mount(container, ctx) {
     create.append(positions);
     const imageActions = el('div', undefined, 'row');
     const pick = button('Belegbild wählen …', () => pickImage(), 'primary');
-    pick.disabled = busy;
+    pick.disabled = busy || auswertend;
     const keyButton = button('Claude API-Key und Modell', () => setKey());
-    keyButton.disabled = busy;
+    keyButton.disabled = busy || auswertend;
     imageActions.append(pick, keyButton);
     create.append(imageActions);
+    if (auswertend) create.append(el('p', 'Beleg wird ausgewertet …', 'muted'));
     create.append(el('p', keyState?.hasKey
       ? 'API-Key hinterlegt. Modell: ' + (keyState.model || 'unbekannt')
         + '. Belege werden beim Klicken auf „Belegbild wählen" ausgewertet.'
@@ -468,37 +562,63 @@ export function mount(container, ctx) {
     const reviewButton = button('Beleg pruefen', () => startReview(null), 'primary');
     reviewButton.disabled = busy;
     actions.append(add, reviewButton);
+    if (entwurfBelegt()) actions.append(verwerfenButton());
     create.append(actions);
     root.append(create);
+  }
+
+  /// Ist im Entwurf schon ein Beleg? Dann darf ein neuer Beleg ihn nicht
+  /// ueberschreiben - er wartet, bis der erste gebucht oder verworfen ist.
+  const entwurfBelegt = () => draft.positions.length > 0 || Boolean(draft.store) || Boolean(draft.total);
+
+  /// Laedt den dauerhaften Eingang vom Mac. false, wenn er nicht erreichbar ist
+  /// (dann bleibt der Eingang leer).
+  async function loadInbox() {
+    const seq = ++inboxSeq;
+    let result = null;
+    try { result = await ctx.nativeRequest('receipt.inbox', null); }
+    catch { result = null; }
+    if (seq !== inboxSeq) return result !== null && typeof result === 'object';
+    const ok = Boolean(result) && typeof result === 'object';
+    inbox = {
+      entries: ok && Array.isArray(result.entries) ? result.entries : [],
+      unextracted: ok && Array.isArray(result.unextracted) ? result.unextracted : [],
+    };
+    // Was im Eingang liegt, kommt von dort - der Rueckfall haelt es nicht doppelt.
+    if (ok) rueckfall = rueckfall.filter(row => !row?.imageRef);
+    return ok;
+  }
+
+  /// Wartende ausgewertete Belege ohne den aktuellen Entwurf.
+  const wartende = () => inbox.entries.filter(row => row?.imageRef !== draft.imageRef || !draft.imageRef)
+    .filter(row => !unlesbar.has(row?.imageRef));
+
+  /// Ist der Entwurf leer, uebernimmt der naechste Beleg aus dem Eingang (oder dem Rueckfall).
+  function uebernehmenWennFrei() {
+    if (entwurfBelegt()) return;
+    const eintrag = wartende()[0];
+    if (eintrag) { anwenden(eintrag, 'camera'); return; }
+    if (rueckfall.length) anwenden(rueckfall.shift(), 'camera');
+  }
+
+  async function naechsterAusDemEingang() {
+    await loadInbox();
+    uebernehmenWennFrei();
+  }
+
+  /// Ein neu ausgewerteter Beleg: Eingang neu laden. Ist er dort nicht zu
+  /// finden (Eingang nicht erreichbar), wird er ueber den Rueckfall gehalten.
+  async function einreihen(payload) {
+    const ok = await loadInbox();
+    const imBestand = payload?.imageRef && inbox.entries.some(row => row?.imageRef === payload.imageRef);
+    if (payload && (!ok || (payload.imageRef && !imBestand))) rueckfall.push(payload);
+    uebernehmenWennFrei();
+    if (alive) render();
   }
 
   /// Das Ergebnis der nativen Auswertung fuellt den Belegentwurf: Laden, Summe
   /// und jede Position mit ihrer Kategorie (Vorschlag aus der Auswertung oder
   /// aus frueheren Buchungen).
-  /// Ist im Entwurf schon ein Beleg? Dann darf ein neuer Beleg ihn nicht
-  /// ueberschreiben - er wartet, bis der erste gebucht oder verworfen ist.
-  const entwurfBelegt = () => draft.positions.length > 0 || Boolean(draft.store) || Boolean(draft.total);
-
-  function applyExtraction(payload, source) {
-    // Ist schon ein Beleg im Entwurf, wartet der naechste. So geht kein
-    // Beleg verloren, wenn mehrere ankommen.
-    if (entwurfBelegt()) {
-      wartendeBelege.push(payload);
-      render();
-      return;
-    }
-    anwenden(payload, source);
-  }
-
-  /// Der naechste wartende Beleg uebernimmt den Entwurf. Der bisherige
-  /// Entwurf ist gebucht oder verworfen - er wird nicht mitgenommen.
-  function uebernehmenAusDerWarteschlange() {
-    if (!wartendeBelege.length) return;
-    const naechster = wartendeBelege.shift();
-    draft = { date: ctx.today(), store: '', total: '', source: 'manual', accountId: '', positions: [] };
-    anwenden(naechster, 'camera');
-  }
-
   function anwenden(payload, source) {
     const data = ctx.getData();
     // Die erkannte Buchungsart: eine Ausgangsrechnung ist eine Einnahme.
@@ -510,51 +630,67 @@ export function mount(container, ctx) {
       const learned = suggestReceiptCategory(data, row.product, direction);
       const categoryId = byName.get(hint) ?? learned?.categoryId ?? categories[0]?.id ?? '';
       const flags = (learned?.categoryIds ?? []).filter(flag => flag !== categoryId);
+      const amount = centsText(row.amountCents);
       return {
         id: uuid(),
         product: String(row.product ?? '').trim(),
         originalName: String(row.originalName ?? '').trim(),
-        amount: (Number(row.amountCents ?? 0) / 100).toFixed(2).replace('.', ','),
+        amount,
+        unsicher: amount === '',
         qty: row.quantity === undefined ? '' : String(row.quantity),
         categoryIds: categoryId ? [categoryId, ...flags] : [],
       };
     });
     if (!positions.length) {
-      ctx.notify('Auf dem Beleg wurde keine Position gelesen.', 'error');
+      // Der Beleg geht nicht verloren: er bleibt im Eingang.
+      if (payload?.imageRef) unlesbar.add(payload.imageRef);
+      error = 'Auf dem Beleg wurde keine Position gelesen. Er bleibt im Eingang.';
+      ctx.notify(error, 'error');
+      if (alive) render();
       return;
     }
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(payload.date ?? '')) ? payload.date : ctx.today();
     setDraft({
       date,
       store: String(payload.store ?? '').trim(),
-      total: payload.totalCents === undefined ? '' : (Number(payload.totalCents) / 100).toFixed(2).replace('.', ','),
+      total: centsText(payload.totalCents),
       source: source === 'file' ? 'file' : 'camera',
       direction,
+      accountId: '',
+      imageRef: String(payload.imageRef ?? ''),
       positions,
     });
+    mode = 'form';
+    review = null;
+    verwerfenArmed = false;
     ctx.notify('Beleg gelesen: ' + positions.length + ' Positionen · ' + DIRECTION_LABELS[direction]
       + '. Bitte pruefen und buchen.', 'success');
-    render();
+    if (alive) render();
   }
 
   /// Bild aus dem Dateidialog der Mac-App holen und auswerten lassen.
   async function pickImage() {
-    if (busy) return;
+    if (busy || auswertend) return;
+    auswertend = true;
     error = '';
+    render();
     try {
       const payload = await ctx.nativeRequest('receipt.pickImage', null);
-      if (payload) applyExtraction(payload, 'file');
+      if (payload) await einreihen(payload);
     } catch (cause) {
-      if (cause?.code === 'USER_CANCELLED') return;
-      error = cause.message || String(cause);
-      ctx.notify(error, 'error');
+      if (cause?.code !== 'USER_CANCELLED') {
+        error = cause.message || String(cause);
+        ctx.notify(error, 'error');
+      }
+    } finally {
+      auswertend = false;
       if (alive) render();
     }
   }
 
   /// Den API-Key im nativen Fenster hinterlegen (die Keychain der Mac-App).
   async function setKey() {
-    if (busy) return;
+    if (busy || auswertend) return;
     try {
       await ctx.nativeRequest('receipt.setKey', null);
       try { keyState = await ctx.nativeRequest('receipt.keyStatus', null); }
@@ -587,6 +723,23 @@ export function mount(container, ctx) {
     if (alive) render();
   }
 
+  function eingangZeile(imageRef, onAuswerten) {
+    const zeile = el('div', undefined, 'row');
+    zeile.append(el('span', bildname(imageRef)));
+    if (onAuswerten) {
+      const run = button(auswertend ? 'Beleg wird ausgewertet …' : 'Auswerten', onAuswerten);
+      run.disabled = busy || auswertend;
+      zeile.append(run);
+    }
+    const hide = button(ausblendenArmed === imageRef ? 'Ja, ausblenden' : 'Ausblenden', () => {
+      if (ausblendenArmed !== imageRef) { ausblendenArmed = imageRef; render(); return; }
+      ausblenden(imageRef);
+    });
+    hide.disabled = busy || auswertend;
+    zeile.append(hide);
+    return zeile;
+  }
+
   function render() {
     if (!alive) return;
     const data = ctx.getData();
@@ -594,10 +747,25 @@ export function mount(container, ctx) {
     root.append(el('h2', 'Belege', 'screen-title'));
     root.append(el('p', 'Kassenbeleg erfassen: jede Position wird eine eigene Buchung mit Produkt, Kategorie und Laden. Gebucht wird erst nach der Pruefung.', 'muted'));
     if (error) { const node = el('p', error, 'error'); node.setAttribute('role', 'alert'); root.append(node); }
-    if (wartendeBelege.length) {
-      root.append(el('p', wartendeBelege.length === 1
+    const anzahl = wartende().length + rueckfall.length;
+    if (anzahl) {
+      root.append(el('p', anzahl === 1
         ? '1 Beleg wartet auf der Pruefung — er erscheint, sobald dieser Beleg gebucht oder verworfen ist.'
-        : wartendeBelege.length + ' Belege warten auf der Pruefung — sie erscheinen, sobald dieser Beleg gebucht oder verworfen ist.', 'muted'));
+        : anzahl + ' Belege warten auf der Pruefung — sie erscheinen, sobald dieser Beleg gebucht oder verworfen ist.', 'muted'));
+    }
+    const ohnePosition = inbox.entries.filter(row => unlesbar.has(row?.imageRef));
+    if (ohnePosition.length || inbox.unextracted.length) {
+      const eingang = el('section', undefined, 'panel stack');
+      if (ohnePosition.length) {
+        eingang.append(el('h3', 'Ohne lesbare Position'));
+        for (const row of ohnePosition) eingang.append(eingangZeile(row.imageRef, null));
+      }
+      if (inbox.unextracted.length) {
+        eingang.append(el('h3', 'Noch nicht ausgewertet'));
+        eingang.append(el('p', 'Auswerten schickt das Bild an die Claude API und loest einen kostenpflichtigen Aufruf aus.', 'muted'));
+        for (const row of inbox.unextracted) eingang.append(eingangZeile(row.imageRef, () => auswerten(row.imageRef)));
+      }
+      root.append(eingang);
     }
     if (mode === 'review') renderReview(root, data);
     else renderForm(root, data);
@@ -665,13 +833,11 @@ export function mount(container, ctx) {
   render();
   loadKeyState();
   loadPairing();
-  // Belege, die eintrafen, als dieser Bereich nicht offen war, gehen nicht
-  // verloren: sie werden jetzt gezeigt.
+  // Der Eingang liegt dauerhaft am Mac: beim Oeffnen neu laden, nichts geht
+  // beim Bereichswechsel verloren. Ohne Eingang greift der Rueckfall.
   const nachgeholt = takeNativeEvents('receipt');
-  if (nachgeholt.length) {
-    wartendeBelege = nachgeholt;
-    applyExtraction(wartendeBelege.shift(), 'camera');
-  }
+  rueckfall = nachgeholt;
+  loadInbox().then(() => { uebernehmenWennFrei(); if (alive) render(); });
   const nachgeholterFehler = takeNativeEvents('receiptError')[0];
   if (nachgeholterFehler) {
     error = nachgeholterFehler?.message ?? 'Die Belegauswertung ist fehlgeschlagen.';

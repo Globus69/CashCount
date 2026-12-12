@@ -62,7 +62,7 @@ test('Der Bereich zeigt den PIN, mit dem sich das iPhone verbindet', async () =>
   } finally { f.close(); }
 });
 
-test('Ein Beleg, der ankam, als der Bereich nicht offen war, wird beim Oeffnen gezeigt', async () => {
+test('Rueckfall ohne Eingang: ein Beleg, der ankam, als der Bereich nicht offen war, wird beim Oeffnen gezeigt', async () => {
   const f = fixture();
   try {
     // Der Beleg trifft ein, waehrend der Nutzer woanders ist.
@@ -76,7 +76,7 @@ test('Ein Beleg, der ankam, als der Bereich nicht offen war, wird beim Oeffnen g
   } finally { f.close(); takeNativeEvents('receipt'); takeNativeEvents('receiptError'); }
 });
 
-test('Ein zweiter Beleg wartet, bis der erste gebucht ist', async () => {
+test('Rueckfall ohne Eingang: ein zweiter Beleg wartet, bis der erste gebucht ist', async () => {
   const f = fixture();
   try {
     emitNativeEvent('receipt', { store: 'Lidl', totalCents: 158,
@@ -225,6 +225,230 @@ test('Die Kategorien passen sich der Buchungsart an', async () => {
     await button(f.container, 'Buchen').fire('click');
     await settle();
     assert.equal(f.state.ledger.transactions[0].categoryId, 'service');
+    cleanup();
+  } finally { f.close(); }
+});
+
+// Ein Fake des Mac-Hosts: der Eingang liegt dauerhaft dort, nicht in der Oberflaeche.
+function fakeHost(entries = [], unextracted = []) {
+  const host = {
+    entries: [...entries], unextracted: [...unextracted], calls: [],
+    request: async (operation, payload) => {
+      host.calls.push([operation, payload]);
+      if (operation === 'receipt.inbox') return { entries: [...host.entries], unextracted: [...host.unextracted] };
+      if (operation === 'receipt.dismiss') {
+        host.entries = host.entries.filter(row => row.imageRef !== payload.imageRef);
+        host.unextracted = host.unextracted.filter(row => row.imageRef !== payload.imageRef);
+        return { dismissed: true };
+      }
+      if (operation === 'receipt.extract') {
+        const row = { imageRef: payload.imageRef, store: 'Extra', totalCents: 100, positions: [{ product: 'Tee', amountCents: 100 }] };
+        host.unextracted = host.unextracted.filter(r => r.imageRef !== payload.imageRef);
+        host.entries.push(row);
+        return row;
+      }
+      return null;
+    },
+    dismissed: () => host.calls.filter(call => call[0] === 'receipt.dismiss').map(call => call[1].imageRef),
+  };
+  return host;
+}
+const beleg = (imageRef, store, product = 'Milch', cents = 129) =>
+  ({ imageRef, store, totalCents: cents, positions: [{ product, amountCents: cents }] });
+
+test('Der Eingang uebernimmt den ersten Beleg, der zweite wartet', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([beleg('a.jpg', 'Lidl'), beleg('b.jpg', 'Aldi', 'Brot', 250)]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.equal(field(f.container, 'Laden').value, 'Lidl');
+    assert.match(f.container.textContent, /1 Beleg wartet/);
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Doppelklick auf Buchen bucht nur einmal', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([beleg('a.jpg', 'Lidl')]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    await button(f.container, 'Beleg pruefen').fire('click');
+    const buchen = button(f.container, 'Buchen');
+    await Promise.all([buchen.fire('click'), buchen.fire('click')]);
+    await settle();
+    assert.equal(f.writes, 1);
+    assert.equal(f.state.ledger.transactions.length, 1);
+    assert.deepEqual(host.dismissed(), ['a.jpg']);
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Nach dem Buchen wird der Beleg abgehakt und der naechste uebernommen', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([beleg('a.jpg', 'Lidl'), beleg('b.jpg', 'Aldi', 'Brot', 250)]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.deepEqual(host.dismissed(), ['a.jpg']);
+    assert.equal(field(f.container, 'Laden').value, 'Aldi', 'Der naechste Beleg wird uebernommen.');
+    assert.equal(field(f.container, 'Buchungsart').value, 'expense');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Nach dem Buchen steht die Buchungsart wieder auf Ausgabe', async () => {
+  const f = fixture();
+  try {
+    f.ctx.nativeRequest = fakeHost().request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    await set(f.container, 'Buchungsart', 'income', 'change');
+    await set(f.container, 'Laden', 'Kunden GmbH');
+    await set(f.container, 'Belegsumme in Euro', '50,00');
+    await button(f.container, '+ Position hinzufuegen').fire('click');
+    await set(f.container, 'Produkt', 'Beratung');
+    await set(f.container, 'Betrag in Euro', '50,00');
+    await button(f.container, 'Beleg pruefen').fire('click');
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    assert.equal(field(f.container, 'Buchungsart').value, 'expense');
+    assert.doesNotMatch(f.container.textContent, /undefined/);
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Verwerfen ist zweistufig und hakt den Beleg ab', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([beleg('a.jpg', 'Lidl'), beleg('b.jpg', 'Aldi', 'Brot', 250)]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    await button(f.container, 'Entwurf verwerfen').fire('click');
+    assert.deepEqual(host.dismissed(), [], 'Der erste Klick armiert nur.');
+    await button(f.container, 'Ja, verwerfen').fire('click');
+    await settle();
+    assert.deepEqual(host.dismissed(), ['a.jpg']);
+    assert.equal(f.writes, 0, 'Verwerfen bucht nichts.');
+    assert.equal(field(f.container, 'Laden').value, 'Aldi');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Ein Bereichswechsel verliert keinen Beleg, der Eingang wird neu geladen', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([beleg('a.jpg', 'Lidl')]);
+    f.ctx.nativeRequest = host.request;
+    const first = mount(f.container, f.ctx);
+    await settle();
+    first();
+    const second = mount(f.container, f.ctx);
+    await settle();
+    assert.equal(field(f.container, 'Laden').value, 'Lidl');
+    assert.deepEqual(host.dismissed(), []);
+    second();
+  } finally { f.close(); }
+});
+
+test('Ein neues receipt-Ereignis laedt den Eingang und uebernimmt den Beleg', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost();
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    host.entries.push(beleg('c.jpg', 'Rewe'));
+    emitNativeEvent('receipt', beleg('c.jpg', 'Rewe'));
+    await settle();
+    assert.equal(field(f.container, 'Laden').value, 'Rewe');
+    cleanup();
+  } finally { f.close(); takeNativeEvents('receipt'); }
+});
+
+test('Ein Beleg ohne lesbare Position bleibt im Eingang und wird nicht abgehakt', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([{ imageRef: 'x.jpg', store: 'Leer', positions: [] }]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.match(f.container.textContent, /keine Position gelesen/);
+    assert.deepEqual(host.dismissed(), []);
+    assert.equal(host.entries.length, 1);
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Nicht ausgewertete Bilder lassen sich auswerten oder ausblenden', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([], [{ imageRef: 'dir/neu.jpg', storedAt: 't' }, { imageRef: 'dir/alt.jpg', storedAt: 't' }]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.match(f.container.textContent, /Noch nicht ausgewertet/);
+    assert.match(f.container.textContent, /kostenpflichtig/);
+    const ausblenden = descendants(f.container).filter(n => n.tagName === 'button' && n.textContent === 'Ausblenden');
+    await ausblenden[1].fire('click');
+    await button(f.container, 'Ja, ausblenden').fire('click');
+    await settle();
+    assert.deepEqual(host.dismissed(), ['dir/alt.jpg']);
+    await button(f.container, 'Auswerten').fire('click');
+    await settle();
+    assert.ok(host.calls.some(call => call[0] === 'receipt.extract' && call[1].imageRef === 'dir/neu.jpg'));
+    assert.equal(field(f.container, 'Laden').value, 'Extra');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Die Auswertung per Bildwahl zeigt den Zustand und sperrt den Knopf', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost();
+    let release;
+    f.ctx.nativeRequest = async (operation, payload) => {
+      if (operation === 'receipt.pickImage') {
+        await new Promise(resolve => { release = resolve; });
+        host.entries.push(beleg('p.jpg', 'Penny'));
+        return beleg('p.jpg', 'Penny');
+      }
+      return host.request(operation, payload);
+    };
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    const pick = button(f.container, 'Belegbild wählen …');
+    const running = pick.fire('click');
+    await settle();
+    assert.match(f.container.textContent, /Beleg wird ausgewertet/);
+    assert.equal(button(f.container, 'Belegbild wählen …').disabled, true);
+    release();
+    await running;
+    await settle();
+    assert.equal(field(f.container, 'Laden').value, 'Penny');
+    cleanup();
+  } finally { f.close(); }
+});
+
+test('Unsichere KI-Zahlen werden nicht uebernommen', async () => {
+  const f = fixture();
+  try {
+    const host = fakeHost([{ imageRef: 'z.jpg', store: 'Zahl', totalCents: 1.5,
+      positions: [{ product: 'Milch', amountCents: 12.7 }] }]);
+    f.ctx.nativeRequest = host.request;
+    const cleanup = mount(f.container, f.ctx);
+    await settle();
+    assert.equal(field(f.container, 'Betrag in Euro').value, '');
+    assert.equal(field(f.container, 'Belegsumme in Euro').value, '');
+    assert.match(f.container.textContent, /nicht sicher gelesen/);
     cleanup();
   } finally { f.close(); }
 });

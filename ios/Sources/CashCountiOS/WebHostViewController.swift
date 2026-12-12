@@ -27,9 +27,6 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
     private let scanner = ReceiptScanner()
     private let transfer = TransferController(pending: PendingReceipts())
     private var transferState: ReceiptTransferState = .idle
-    /// Der letzte Stand der wartenden Belege — damit ein neuer Beleg
-    /// erkannt wird.
-    private var letzterStand = 0
     /// Der laufende Scan-Aufruf aus der Oberflaeche (Antwort steht noch aus).
     private var scanAufruf: String?
 
@@ -111,10 +108,11 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
                 // Ein frisch aufgenommener Beleg geht sofort an den Mac, wenn
                 // der Mac bereit ist. Sonst wartet er auf den nächsten
                 // Verbindungsversuch (oder auf einen Fingertipp auf „Senden“).
-                if count > self.letzterStand, self.transferState == .connected {
+                // Der Sender überspringt Belege, die schon auf die Bestätigung
+                // des Macs warten — ein erneuter Aufruf ist also unschädlich.
+                if count > 0, self.transferState == .connected {
                     self.transfer.sendAll()
                 }
-                self.letzterStand = count
             }
             bar.onScan = { [weak self] in
                 guard let self else { return }
@@ -167,7 +165,7 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate, IOSBr
     /// Die Zahl der wartenden Belege an die Oberflaeche melden.
     private func meldeBestaende() {
         let stand = bridgeTransferStatus()
-        webView?.callAsyncJavaScript("window.cashCountNativeEvents.emit",
+        webView?.callAsyncJavaScript("window.cashCountNativeEvents.emit(name, detail)",
                                     arguments: ["name": "receiptPending", "detail": stand],
                                     in: nil, in: .page) { _ in }
     }

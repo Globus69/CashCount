@@ -234,6 +234,11 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         case "receipt.keyStatus": return ["hasKey": ReceiptService.shared.hasAPIKey(),
                                            "model": ReceiptService.shared.modelName]
         case "receipt.queue": return ReceiptService.shared.queueState()
+        case "receipt.inbox": return ReceiptService.shared.inbox()
+        case "receipt.dismiss":
+            let payload = call.payload as! [String: Any]
+            try ReceiptService.shared.dismiss(imageRef: payload["imageRef"] as! String)
+            return ["dismissed": true]
         case "receipt.pairing":
             // Der PIN, mit dem sich das iPhone direkt verbindet.
             guard let transfer else { throw NativeError.unavailable }
@@ -458,8 +463,11 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private func startReceiptTransfer() {
         let transfer = MacReceiptTransfer { [weak self] data, name in
             guard let self else { throw ReceiptTransferError.sendFailed("Die App laeuft nicht mehr.") }
-            let stored = try self.storeReceiptImage(data, name: "beleg")
-            DispatchQueue.main.async { self.extractAndDeliver(stored) }
+            let stored = try ReceiptService.shared.storeFromPhone(data, phoneName: name)
+            // Ein bekannter Beleg wird nur bestaetigt, nicht erneut ausgewertet.
+            if stored.isNew {
+                DispatchQueue.main.async { self.extractAndDeliver(stored.name) }
+            }
         }
         transfer.onError = { [weak self] message in
             self?.presentMessage(title: "Beleg nicht angenommen", text: message)
@@ -496,23 +504,37 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 let extraction = try await ReceiptService.shared.extract(named: stored)
                 DispatchQueue.main.async { self?.deliverReceipt(extraction) }
             } catch let error as ReceiptExtractionError {
-                DispatchQueue.main.async { self?.deliverReceiptError(error.localizedDescription + " (" + error.queueReason + ")") }
+                DispatchQueue.main.async { self?.deliverReceiptError(error.localizedDescription + " (" + error.queueReason + ")", imageRef: stored) }
             } catch {
-                DispatchQueue.main.async { self?.deliverReceiptError("Die Belegauswertung ist fehlgeschlagen.") }
+                DispatchQueue.main.async { self?.deliverReceiptError("Die Belegauswertung ist fehlgeschlagen.", imageRef: stored) }
             }
         }
     }
 
+    /// Der Rumpf des Ereignis-Aufrufs. WebKit bindet die Schluessel von "arguments"
+    /// als benannte Variablen; ein nackter Member-Ausdruck wuerde nie ausgefuehrt.
+    static let emitBody = "window.cashCountNativeEvents.emit(name, detail)"
+
     private func deliverReceipt(_ payload: [String: Any]) {
-        guard let webView else { return }
-        webView.callAsyncJavaScript("window.cashCountNativeEvents.emit",
-                                    arguments: ["name": "receipt", "detail": payload], in: nil, in: .page) { _ in }
+        let ref = payload["imageRef"] as? String ?? "?"
+        emitEvent("receipt", detail: payload, imageRef: ref)
     }
 
-    private func deliverReceiptError(_ message: String) {
-        guard let webView else { return }
-        webView.callAsyncJavaScript("window.cashCountNativeEvents.emit",
-                                    arguments: ["name": "receiptError", "detail": ["message": message]], in: nil, in: .page) { _ in }
+    private func deliverReceiptError(_ message: String, imageRef: String) {
+        emitEvent("receiptError", detail: ["message": message, "imageRef": imageRef], imageRef: imageRef)
+    }
+
+    private func emitEvent(_ name: String, detail: [String: Any], imageRef: String) {
+        guard let webView else {
+            ReceiptLog.append("Zustellung (\(name)) Fehler: \(imageRef) - kein Fenster")
+            return
+        }
+        webView.callAsyncJavaScript(Self.emitBody, arguments: ["name": name, "detail": detail], in: nil, in: .page) { result in
+            switch result {
+            case .success: ReceiptLog.append("Zustellung (\(name)) OK: \(imageRef)")
+            case .failure(let error): ReceiptLog.append("Zustellung (\(name)) Fehler: \(imageRef) - \(error.localizedDescription)")
+            }
+        }
     }
 
     private func presentReceiptKeyPrompt(callId: String) {

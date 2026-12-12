@@ -66,22 +66,67 @@ final class ReceiptService {
         try keychain.deleteAPIKey()
     }
 
+    /// Legt den Belegordner an (Modus 0700).
+    private func ensureDirectory() throws -> URL {
+        let directory = imageDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        return directory
+    }
+
+    /// Schreibt Daten atomar mit Modus 0600.
+    private func writePrivate(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: [.atomic])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    private static func isoNow() -> String { ISO8601DateFormatter().string(from: Date()) }
+
+    /// Der Dateiname ohne ".jpg" - die Basis fuer <basis>.json und <basis>.done.
+    private static func base(of name: String) -> String { String(name.dropLast(4)) }
+
+    /// Der Bildname darf kein Pfad sein und muss auf .jpg enden.
+    private static func validImageName(_ name: String) -> Bool {
+        !name.isEmpty && !name.contains("/") && !name.contains("..") && name.hasSuffix(".jpg")
+    }
+
     /// Legt das aufbereitete Bild lokal ab und gibt den Dateinamen zurueck.
     @discardableResult
     func store(_ data: Data, suggestedName: String = "beleg") throws -> String {
         let prepared = try processor.prepare(data: data)
-        let directory = imageDirectory
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try ensureDirectory()
         let name = "\(suggestedName)-\(UUID().uuidString.prefix(8)).jpg"
-        let url = directory.appendingPathComponent(name)
-        try prepared.data.write(to: url, options: [.atomic])
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try writePrivate(prepared.data, to: directory.appendingPathComponent(name))
+        ReceiptLog.append("abgelegt: \(name)")
         return name
+    }
+
+    /// Nimmt einen Beleg vom iPhone an. Der Name des iPhones bestimmt den Zielnamen;
+    /// ein zweites Eintreffen desselben Belegs wird nicht erneut abgelegt.
+    func storeFromPhone(_ data: Data, phoneName: String) throws -> (name: String, isNew: Bool) {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+        guard !phoneName.isEmpty, phoneName.count <= 80, phoneName.hasSuffix(".jpg"),
+              phoneName.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            throw ReceiptServiceError.invalid("Ungueltiger Belegname vom iPhone")
+        }
+        let name = "iphone-" + phoneName
+        let directory = try ensureDirectory()
+        let url = directory.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: url.path) {
+            ReceiptLog.append("vom iPhone empfangen (Duplikat): \(name)")
+            return (name, false)
+        }
+        let prepared = try processor.prepare(data: data)
+        try writePrivate(prepared.data, to: url)
+        ReceiptLog.append("vom iPhone empfangen (neu): \(name)")
+        ReceiptLog.append("abgelegt: \(name)")
+        return (name, true)
     }
 
     /// Liest ein abgelegtes Bild. Der Name darf kein Pfad sein.
     func imageData(named name: String) throws -> Data {
-        guard !name.isEmpty, !name.contains("/"), !name.contains(".."), name.hasSuffix(".jpg") else {
+        guard ReceiptService.validImageName(name) else {
             throw ReceiptServiceError.invalid("Ungueltiger Bildname")
         }
         let url = imageDirectory.appendingPathComponent(name)
@@ -100,12 +145,18 @@ final class ReceiptService {
             return key
         }, configuration: ClaudeReceiptExtractor.Configuration(model: modelName))
         do {
+            ReceiptLog.append("Auswertung gestartet: \(name)")
             let extraction = try await extractor.extract(image)
             updateQueue { queue in
                 queue.remove(id: queue.entry(imageFileName: name)?.id ?? "")
             }
-            return ReceiptService.dictionary(extraction)
+            var result = ReceiptService.dictionary(extraction)
+            result["imageRef"] = name
+            persistExtraction(result, imageRef: name)
+            ReceiptLog.append("Auswertung OK: \(name)")
+            return result
         } catch let error as ReceiptExtractionError {
+            ReceiptLog.append("Auswertung Fehler: \(name) - \(error.localizedDescription) (\(error.queueReason))")
             if error.staysQueued {
                 updateQueue { queue in
                     if !queue.contains(imageFileName: name) { queue.enqueue(imageFileName: name) }
@@ -113,7 +164,66 @@ final class ReceiptService {
                 }
             }
             throw error
+        } catch {
+            ReceiptLog.append("Auswertung Fehler: \(name) - \(error.localizedDescription)")
+            throw error
         }
+    }
+
+    /// Legt die Auswertung dauerhaft neben dem Bild ab (<basis>.json, 0600).
+    private func persistExtraction(_ result: [String: Any], imageRef: String) {
+        let record: [String: Any] = ["imageRef": imageRef, "extractedAt": ReceiptService.isoNow(),
+                                     "extraction": result]
+        do {
+            let json = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+            let url = imageDirectory.appendingPathComponent(ReceiptService.base(of: imageRef) + ".json")
+            try writePrivate(json, to: url)
+        } catch {
+            ReceiptLog.append("Auswertung nicht abgelegt: \(imageRef) - \(error.localizedDescription)")
+        }
+    }
+
+    /// Alle Belege ohne Erledigt-Marker, aelteste zuerst. "entries" haben eine lesbare
+    /// Auswertung, "unextracted" nur das Bild.
+    func inbox() -> [String: Any] {
+        let fm = FileManager.default
+        let directory = imageDirectory
+        let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let images = files.filter { $0.pathExtension == "jpg" }
+            .map { url -> (URL, Date) in
+                let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return (url, date)
+            }
+            .sorted { $0.1 < $1.1 }
+        let iso = ISO8601DateFormatter()
+        var entries: [[String: Any]] = []
+        var unextracted: [[String: Any]] = []
+        for (url, date) in images {
+            let name = url.lastPathComponent
+            let base = ReceiptService.base(of: name)
+            if fm.fileExists(atPath: directory.appendingPathComponent(base + ".done").path) { continue }
+            if let data = try? Data(contentsOf: directory.appendingPathComponent(base + ".json")),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let extraction = object["extraction"] as? [String: Any] {
+                entries.append(["imageRef": name,
+                                "extractedAt": object["extractedAt"] as? String ?? iso.string(from: date),
+                                "extraction": extraction])
+            } else {
+                unextracted.append(["imageRef": name, "storedAt": iso.string(from: date)])
+            }
+        }
+        return ["entries": entries, "unextracted": unextracted]
+    }
+
+    /// Markiert einen Beleg als erledigt (<basis>.done). Bild und Auswertung bleiben.
+    func dismiss(imageRef: String) throws {
+        guard ReceiptService.validImageName(imageRef) else {
+            throw ReceiptServiceError.invalid("Ungueltiger Bildname")
+        }
+        let directory = try ensureDirectory()
+        let marker = try JSONSerialization.data(withJSONObject: ["doneAt": ReceiptService.isoNow()])
+        try writePrivate(marker, to: directory.appendingPathComponent(ReceiptService.base(of: imageRef) + ".done"))
+        ReceiptLog.append("erledigt: \(imageRef)")
     }
 
     /// Die Warteschlange als Brueckennutzlast.
@@ -141,6 +251,31 @@ final class ReceiptService {
             return row
         }
         return out
+    }
+}
+
+/// Das Belegprotokoll: eine Textdatei ohne Bilddaten, Keys oder Betraege.
+enum ReceiptLog {
+    private static let lock = NSLock()
+
+    static var url: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("de.sws.cashcount.budget", isDirectory: true)
+            .appendingPathComponent("beleg.log")
+    }
+
+    static func append(_ zeile: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let fm = FileManager.default
+        let url = ReceiptLog.url
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: 0o700])
+        var existing = (try? Data(contentsOf: url)) ?? Data()
+        if existing.count > 1_000_000 { existing = Data(existing.suffix(500_000)) }
+        existing.append(Data((ISO8601DateFormatter().string(from: Date()) + "  " + zeile + "\n").utf8))
+        try? existing.write(to: url, options: [.atomic])
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }
 

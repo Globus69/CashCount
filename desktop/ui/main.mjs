@@ -135,7 +135,7 @@ export function createAppStore(request = nativeRequest, onListenerError = () => 
 }
 
 export function mountApp(root = document) {
-  bindNativeEvents(root);
+  bindNativeEvents();
   const navigation = root.getElementById('navigation');
   const view = root.getElementById('view');
   const title = root.getElementById('page-title');

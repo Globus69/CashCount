@@ -9,7 +9,7 @@ struct BridgeCall {
 enum BridgeValidation {
     static let operations: Set<String> = ["loadState", "saveState", "replaceState", "importBackup", "exportBackup", "loadAccountConfig", "saveAccountConfig", "loadSyncState", "saveSyncState", "loadSyncJournal", "beginSyncJournal", "confirmSyncJournal", "clearSyncJournal", "discardSyncJournal", "github",
                                     "receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.extract", "receipt.queue", "receipt.pairing",
-                                    "receipt.scan", "receipt.status"]
+                                    "receipt.scan", "receipt.status", "receipt.inbox", "receipt.dismiss"]
 
     static func parse(_ body: Any, expectedNonce: String) throws -> BridgeCall {
         guard let object = body as? [String: Any],
@@ -23,7 +23,7 @@ enum BridgeValidation {
         switch operation {
         case "loadState", "importBackup", "loadAccountConfig", "loadSyncState", "loadSyncJournal", "clearSyncJournal", "discardSyncJournal",
              "receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.queue", "receipt.pairing",
-             "receipt.scan", "receipt.status":
+             "receipt.scan", "receipt.status", "receipt.inbox":
             guard payload is NSNull else { throw NativeError.invalid("Payload muss null sein") }
         case "saveState", "replaceState", "exportBackup":
             guard let value = payload as? [String: Any],
@@ -52,6 +52,12 @@ enum BridgeValidation {
             guard let value = payload as? [String: Any], value.count == 1,
                   let imageRef = value["imageRef"] as? String, !imageRef.isEmpty, imageRef.utf8.count <= 200,
                   !imageRef.contains("/"), !imageRef.contains("..") else {
+                throw NativeError.invalid("Ungültiger Beleg-Verweis")
+            }
+        case "receipt.dismiss":
+            guard let value = payload as? [String: Any], value.count == 1,
+                  let imageRef = value["imageRef"] as? String, !imageRef.isEmpty, imageRef.utf8.count <= 200,
+                  !imageRef.contains("/"), !imageRef.contains(".."), imageRef.hasSuffix(".jpg") else {
                 throw NativeError.invalid("Ungültiger Beleg-Verweis")
             }
         default: throw NativeError.invalid("Unbekannte Operation")

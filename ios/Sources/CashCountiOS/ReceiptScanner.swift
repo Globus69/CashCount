@@ -45,6 +45,7 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
         requestCameraAccess { [weak self] granted in
             guard let self else { return }
             guard granted else {
+                self.onFinish?(false)
                 self.presentDenied()
                 return
             }
@@ -140,7 +141,10 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
             guard let self, let presenter else { return }
             self.start(from: presenter)
         }
+        // Verwerfen und Wegwischen beantworten den Scan-Aufruf der Oberfläche.
+        confirmation.onDiscard = { [weak self] in self?.onFinish?(false) }
         let sheet = UINavigationController(rootViewController: confirmation)
+        sheet.presentationController?.delegate = confirmation
         sheet.modalPresentationStyle = .pageSheet
         if let sheet = sheet.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
