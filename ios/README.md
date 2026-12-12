@@ -15,10 +15,10 @@ mit der Dokumentenkamera von VisionKit (R8b) und schickt die aufgenommenen Beleg
   Qualitätsbeurteilung, die Bestätigung durch den Nutzer und die Aufbereitung
   (JPEG, höchstens 1600 px) — danach liegt der Beleg lokal in der App und wird
   gezählt.
-- **R8c — Übertragung:** Die Leiste schickt die wartenden Belege über Multipeer
-  Connectivity an den Mac — ohne Cloud, ohne Konto, nur im lokalen Netz. Der Mac
-  legt sie ab, wertet sie aus und zeigt den Prüfbildschirm. Gelöscht wird ein
-  Beleg auf dem iPhone erst, wenn der Mac ihn bestätigt hat.
+- **R8c — Übertragung:** Die Leiste schickt die wartenden Belege über das Netz-Framework
+  (Bonjour) an den Mac — ohne Cloud, ohne Konto, nur im lokalen Netz, verschlüsselt.
+  Der Mac legt sie ab, wertet sie aus und zeigt den Prüfbildschirm. Gelöscht wird
+  ein Beleg auf dem iPhone erst, wenn der Mac ihn bestätigt hat.
 
 Noch offen: die Datenhaltung auf dem iPhone (der Mac kennt die Daten, das iPhone
 noch nicht), ein App-Icon und die Übertragung in die Cloud (CloudKit, braucht ein
@@ -45,9 +45,9 @@ XcodeGen (`brew install xcodegen`).
 - `NSCameraUsageDescription` steht in `Sources/CashCountiOS/Info.plist` — ohne diesen
   Text bricht die Dokumentenkamera ab.
 - `NSLocalNetworkUsageDescription` und `NSBonjourServices` (`_cc-receipts._tcp`)
-  stehen ebenfalls dort — Multipeer nutzt intern Bonjour. Auf einem echten Gerät
-  fragt das System beim ersten Verbindungsversuch um die Freigabe des lokalen
-  Netzes; die Frage muss einmal bestätigt werden.
+  stehen ebenfalls dort — die Suche nach dem Mac läuft über Bonjour. Auf einem
+  echten Gerät fragt das System beim ersten Verbindungsversuch um die Freigabe des
+  lokalen Netzes; die Frage muss einmal bestätigt werden.
 
 ## Der Scan-Ablauf
 
@@ -66,6 +66,12 @@ XcodeGen (`brew install xcodegen`).
 6. Die Leiste zählt die Belege, die auf die Übertragung warten.
 
 ## Die Übertragung an den Mac
+
+Die Übertragung läuft über das Netz-Framework: der Mac hört (`NWListener`) und meldet sich als
+Bonjour-Dienst `_cc-receipts._tcp` an, das iPhone sucht (`NWBrowser`) und verbindet sich
+(`NWConnection`). Die Sitzung ist verschlüsselt — beide Seiten tauschen einen vorläufigen
+Schlüssel aus (X25519), danach ist jeder Rahmen mit ChaCha20-Poly1305 verschlüsselt. Im WLAN
+ist damit kein Beleg mitlesbar.
 
 1. Die Leiste zeigt den Stand: „Suche den Mac …“, dann „Mac verbunden“.
 2. Sobald der Mac da ist, gehen die wartenden Belege von selbst raus. Von Hand
@@ -132,7 +138,6 @@ Bestätigung bis zum abgelegten Beleg — im Simulator gibt es keine Kamera.
 - Die Übertragung in die Cloud (CloudKit) — R8d, braucht ein bezahltes
   Apple-Entwicklerkonto.
 - Multipeer Connectivity ist in macOS/iOS 27 als veraltet markiert („Use Network
-  Framework instead“). Die App baut und funktioniert, erzeugt aber Warnungen; ein
-  Nachbau auf das Network-Framework ist der Ausweichpfad.
+  Framework instead“). Deshalb läuft die Übertragung über das Netz-Framework (E11).
 - Am Gerät zu prüfen: die Freigabe des lokalen Netzes (das System fragt sie beim
   ersten Verbindungsversuch) und die Übertragung über echtes WLAN.

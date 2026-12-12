@@ -51,10 +51,10 @@ die Bridge unverändert verwenden. Details: `docs/receipts/DATENMODELL.md`.
 
 Der Beleg wird **auf dem iPhone** aufgenommen und **ohne Umweg über Dateien, Fotos oder die Zwischenablage** in der Mac-App sichtbar. Der Scan-Auslöser liegt in der nativen CashCount-iOS-App, nicht am Mac. Übertragungsweg: **W5** (`docs/receipts/UEBERTRAGUNG.md`), in zwei Stufen — Begründung und Voraussetzungen: `docs/receipts/MACHBARKEIT-W5.md`.
 
-**Stufe 1 — lokal (Multipeer Connectivity):**
+**Stufe 1 — lokal (Netz-Framework):**
 1. „Beleg scannen“-Button in der iOS-App.
 2. `VNDocumentCameraViewController` (VisionKit) öffnet sich — erkennt Kanten, korrigiert Perspektive, beurteilt die Aufnahmequalität; bei Mängeln wird eine neue Aufnahme verlangt.
-3. Bestätigung → `CashCountKit` komprimiert das Bild (JPEG, max. 1600 px) → Multipeer-Sitzung.
+3. Bestätigung → `CashCountKit` komprimiert das Bild (JPEG, max. 1600 px) → verschlüsselte Sitzung im lokalen Netz.
 4. Mac-Hülle empfängt → vorhandener `ReceiptService` (Bildaufbereitung, Extractor, Warteschlange) → Prüfbildschirm → Buchen.
 
 **Stufe 2 — Cloud (CloudKit):**
@@ -66,7 +66,7 @@ Der Beleg wird **auf dem iPhone** aufgenommen und **ohne Umweg über Dateien, Fo
 **Pakete:**
 - **R8a** iOS-Hülle Grundgerüst: Xcode-Target, WKWebView, App-Delegate, Bundle-ID `de.sws.cashcount.ios`.
 - **R8b** VisionKit-Scan: Button, `VNDocumentCameraViewController`, Qualitätsbeurteilung, Bestätigung, Kompression (1600 px).
-- **R8c** lokale Übertragung: Multipeer-Transport in `CashCountKit`, Empfänger in der Mac-Hülle, Info.plist-Einträge `NSLocalNetworkUsageDescription` und `NSBonjourServices` (`_<typ>._tcp`).
+- **R8c** lokale Übertragung: Transport über das Netz-Framework in `CashCountKit` (verschlüsselte Sitzung), Empfänger in der Mac-Hülle, Info.plist-Einträge `NSLocalNetworkUsageDescription` und `NSBonjourServices` (`_<typ>._tcp`).
 - **R8d** Cloud-Übertragung: CloudKit-Upload (iPhone), Subscription + Eingang (Mac).
 - **R8e** Abnahme: 3–5 echte Belege end-to-end, Kosten pro Beleg, Kurzbericht.
 
@@ -81,15 +81,20 @@ VisionKit, die Qualitätsbeurteilung, die Bestätigung und die Aufbereitung (JPE
 Beleg liegt danach lokal in der App und wird gezählt. Die Brücke antwortet weiterhin nur mit
 einem leeren Bestand — Datenhaltung und Übertragung (R8c) folgen.
 
-**Stand 12.12.2026:** **R8c ist umgesetzt** — die Belege gehen vom iPhone über Multipeer
-Connectivity an den Mac: ohne Konto, ohne Cloud, nur im lokalen Netz. Das Protokoll (Beleg,
-Bestätigung, Zustand), der Sender und der Empfänger liegen im `CashCountKit`; die Ablage ist
-injiziert, deshalb lässt sich der Ablauf ohne Geräte prüfen (6 Tests). Der Mac nimmt an, legt
-ab, wertet aus und bestätigt — erst danach löscht das iPhone seine Kopie (Beleg → Quittung).
-Die Leiste zeigt den Stand der Verbindung und hat einen Sendeknopf. End-to-End im Simulator
-geprüft: der Mac hat den Beleg angenommen und abgelegt, das iPhone hat seine Kopie danach
-gelöscht. Offen bleiben die Freigabe des lokalen Netzes am echten Gerät und die Deprecation
-von MultipeerConnectivity in macOS/iOS 27 (Ausweichpfad: Network-Framework).
+**Stand 12.12.2026:** **R8c ist umgesetzt** — die Belege gehen vom iPhone über das
+Netz-Framework (Bonjour) an den Mac: ohne Konto, ohne Cloud, nur im lokalen Netz. Das Protokoll
+(Beleg, Bestätigung, Zustand), der Sender und der Empfänger liegen im `CashCountKit`; die
+Ablage ist injiziert, deshalb lässt sich der Ablauf ohne Geräte prüfen (6 Tests). Der Mac nimmt
+an, legt ab, wertet aus und bestätigt — erst danach löscht das iPhone seine Kopie (Beleg →
+Quittung). Die Leiste zeigt den Stand der Verbindung und hat einen Sendeknopf. End-to-End im
+Simulator geprüft: der Mac hat den Beleg angenommen und abgelegt, das iPhone hat seine Kopie
+danach gelöscht.
+
+**Stand 12.12.2026 (E11):** Der Transport läuft nicht über Multipeer Connectivity (in macOS/iOS
+27 als veraltet markiert), sondern über das Netz-Framework: `NWListener` auf dem Mac,
+`NWBrowser`/`NWConnection` auf dem iPhone, dazu ein Schlüsselaustausch (X25519) und eine
+Verschlüsselung jedes Rahmens (ChaCha20-Poly1305) — im WLAN ist kein Beleg mitlesbar. Die
+Info.plist-Einträge bleiben dieselben. 9 neue Tests für Verschlüsselung und Rahmen.
 
 **Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 

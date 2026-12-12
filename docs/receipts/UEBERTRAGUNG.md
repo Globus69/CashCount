@@ -63,17 +63,20 @@ Das iPhone erscheint darin als externes Aufnahmegerät. Die Mac-App bekommt eine
 
 ### W5 — Push aus der nativen iOS-Hülle (AP 3)
 
-**Wie:** Die geplante iOS-Hülle (WKWebView + CashCountKit) nimmt auf und sendet an den Mac: lokal über **Multipeer Connectivity** (direkt, ohne Cloud) oder in die Cloud (CloudKit). Die Mac-App holt die Belege (Abfrage oder Push).
+**Wie:** Die geplante iOS-Hülle (WKWebView + CashCountKit) nimmt auf und sendet an den Mac: lokal über das **Netz-Framework** (direkt, ohne Cloud) oder in die Cloud (CloudKit). Die Mac-App holt die Belege (Abfrage oder Push).
 
 - **Umweg:** keiner.
-- **Entschieden (E9):** W5 wird in zwei Stufen gebaut — **W5a** lokal über Multipeer Connectivity
+- **Entschieden (E9):** W5 wird in zwei Stufen gebaut — **W5a** lokal über das Netz-Framework
   (ohne Cloud, ohne iCloud-Entitlements, ohne bezahltes Konto) und **W5b** über CloudKit (private
   iCloud-Datenbank; setzt ein **bezahltes** Apple-Entwicklerkonto voraus). Begründung und
   Voraussetzungen: `docs/receipts/MACHBARKEIT-W5.md`.
 - **Umgesetzt (12.12.2026, E10):** W5a steht — der Mac meldet sich als Bonjour-Dienst
-  (`_cc-receipts._tcp`) an, das iPhone sucht ihn und lädt ihn ein, der Mac legt ab und
+  (`_cc-receipts._tcp`) an, das iPhone sucht ihn und verbindet sich, der Mac legt ab und
   bestätigt, und das iPhone löscht seine Kopie erst nach der Bestätigung. End-to-End im
   Simulator geprüft.
+- **Transport (E11):** als Transport dient das Netz-Framework (`NWListener`, `NWBrowser`,
+  `NWConnection`) — Multipeer Connectivity ist in macOS/iOS 27 als veraltet markiert. Die
+  Sitzung ist verschlüsselt (X25519 + ChaCha20-Poly1305).
 - **Voraussetzungen:** die iOS-Hülle (steht, Phase 1), Mutterschiff; für W5b zusätzlich
   Developer-ID-Signatur mit iCloud-Container, Provisioning-Profil und Notarisierung (Teil E).
 - **Aufwand:** hoch — die ganze Hülle. Sie ist ohnehin der nächste Strang; die Übertragung wäre nur ein Modul darin.
@@ -124,7 +127,7 @@ Das öffnet auf dem iPhone **direkt die Kamera** — keine Dateien-App, keine Fo
 | W2 iPhone als Kameraquelle | keiner | iPhone → Mac-App (direkt) | iPhone in der Nähe, Kamera-Freigabe | mittel | Apple-dokumentiert |
 | W3 Webseite im LAN | keiner | iPhone → Mac (LAN) | gleiches WLAN, Token | mittel | ohne App möglich |
 | W4 iCloud + Shortcut | keiner bedient | iPhone → iCloud → Mac | iCloud Drive, Shortcuts | klein | ohne App möglich |
-| **W5a Hülle + Multipeer** | keiner | iPhone → Mac (direkt, lokal) | die iOS-Hülle | hoch (Hülle), gering (Transfer) | **umgesetzt (E9/E10)** |
+| **W5a Hülle + Netz-Framework** | keiner | iPhone → Mac (direkt, lokal) | die iOS-Hülle | hoch (Hülle), gering (Transfer) | **umgesetzt (E9/E10/E11)** |
 | **W5b Hülle + CloudKit** | keiner | iPhone → private iCloud-Datenbank → Mac | die iOS-Hülle + **bezahltes** Konto | hoch | **entschieden (E9, Stufe 2)** |
 | W6 PWA + GitHub | keiner | iPhone → GitHub → Mac | Sync eingerichtet, E3-Entscheidung | klein | Alternative, offen |
 
@@ -138,7 +141,7 @@ iPhone steht.
 ## Empfehlung
 
 1. **W5a zuerst** (E9, Stufe 1): die native iOS-Hülle mit VisionKit-Scan und lokaler Übertragung
-   über Multipeer Connectivity. Das ist der Zielablauf, und er braucht kein Apple-Konto.
+   über das Netz-Framework. Das ist der Zielablauf, und er braucht kein Apple-Konto.
 2. **W5b danach** (E9, Stufe 2): CloudKit, sobald Teil E der Konto-Vorbereitung steht
    (bezahltes Konto, Developer-ID-Signatur, Container, Profil, Notarisierung).
 3. **W1/W2 unabhängig davon**: der direkte Mac-Weg, wenn das iPhone neben dem Mac liegt —
@@ -152,8 +155,10 @@ iPhone steht.
 - **E9 (12.12.2026):** W5 ist der nächste Strang (Paket R8 in `ITERATION.md`), in zwei Stufen:
   lokal über Multipeer (Stufe 1), Cloud über CloudKit (Stufe 2). Vollständige Begründung und die
   Voraussetzungen: `docs/receipts/MACHBARKEIT-W5.md` und `docs/receipts/ENTSCHEIDUNGEN.md`.
-- **E10 (12.12.2026):** Die lokale Stufe ist umgesetzt — Multipeer mit der Regel „Beleg →
-  Quittung“ (das iPhone löscht erst, wenn der Mac bestätigt hat).
+- **E10 (12.12.2026):** Die lokale Stufe ist umgesetzt — mit der Regel „Beleg → Quittung“
+  (das iPhone löscht erst, wenn der Mac bestätigt hat).
+- **E11 (12.12.2026):** Der Transport läuft über das Netz-Framework statt über Multipeer
+  Connectivity; die Sitzung ist verschlüsselt.
 
 ## Offen
 
