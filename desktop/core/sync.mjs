@@ -109,13 +109,22 @@ function validateBudgetStructure(v) {
   if (v.receipts !== undefined) {
     arr(v.receipts); unique(v.receipts,'id');
     for (const r of v.receipts) {
-      obj(r,['id','date','store','currency','totalCents','source','photoFileName','fingerprint','bookedAt','accountId','positions']);
+      obj(r,['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','time','address','paymentMethod','receiptNumber','vatCents','discountCents','depositCents','positions']);
       id(r.id); day(r.date); trimmed(r.store,120); cents(r.totalCents);
       if (!['camera','file','manual'].includes(r.source)) bad();
+      opt(r.direction,x => { if (!['expense','income'].includes(x)) bad(); });
+      opt(r.time,x => { if (typeof x !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x)) bad(); });
+      opt(r.address,x => trimmed(x,200)); opt(r.receiptNumber,x => trimmed(x,60));
+      opt(r.paymentMethod,x => { if (!['cash','card','other'].includes(x)) bad(); });
+      opt(r.vatCents,x => cents(x)); opt(r.discountCents,x => cents(x)); opt(r.depositCents,x => cents(x));
       arr(r.positions);
       for (const p of r.positions) {
-        obj(p,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId']);
+        obj(p,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit']);
         id(p.id); trimmed(p.product,120); cents(p.amountCents, true);
+        opt(p.unit,x => { if (!['piece','kg','g','l','ml'].includes(x)) bad(); });
+        opt(p.vatRatePercent,x => { if (typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 100) bad(); });
+        opt(p.discountCents,x => cents(x));
+        opt(p.isDeposit,x => { if (x !== true) bad(); });
       }
     }
   }
@@ -236,6 +245,8 @@ async function remoteState(transport) {
     for (const key of ['budget', 'plans', 'goals', 'envelopes', 'refunds']) parsed.root[key] = budget[key];
     parsed.root.annotations = budget.annotations ?? [];
     parsed.root.importRules = budget.importRules ?? [];
+    // Belege liegen in der Budgetdatei; ohne diese Zeile leerte ein Pull sie.
+    parsed.root.receipts = budget.receipts ?? [];
   }
   // The ledger is validated on its own in parseLedger. During a partial write,
   // every old budget section can still refer to removed ledger IDs.

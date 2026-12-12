@@ -607,3 +607,38 @@ test('contract fields on recurring rules survive push, inspect and pull byte for
   assert.equal(pulled.status, 'pulled');
   assert.equal(JSON.stringify(pulled.data), before);
 });
+
+test('receipts with direction and all optional detail fields survive push, inspect and pull and bad ones are rejected', async () => {
+  const t = fake(), c = createSyncClient(t), local = withBudget();
+  local.receipts = [{
+    id: 'synthetic-receipt', date: '2026-03-10', store: 'Beispielmarkt', currency: 'EUR', totalCents: 1000,
+    source: 'manual', direction: 'income', time: '14:05', address: 'Beispielweg 1, 12345 Beispielstadt',
+    paymentMethod: 'card', receiptNumber: 'B-0815', vatCents: 160, discountCents: 50, depositCents: 25,
+    positions: [{ id: 'synthetic-pos', product: 'Milch', amountCents: 1000, unit: 'l', qty: 2,
+      vatRatePercent: 7, discountCents: 50, isDeposit: true }],
+  }];
+  const before = JSON.stringify(normalizeDesktopData(local));
+  const point = (await c.inspect(local)).checkpoint;
+  const pushed = await c.push(local, point, { confirmed: true });
+  assert.equal(pushed.status, 'synced');
+  const fresh = createSyncClient(t);
+  assert.equal((await fresh.inspect(local, pushed.checkpoint)).status, 'ready');
+  const pulled = await fresh.pull(local, pushed.checkpoint);
+  assert.equal(pulled.status, 'pulled');
+  assert.equal(JSON.stringify(pulled.data), before);
+
+  const original = JSON.parse(t.files.get(BUDGET_FILE).content);
+  const invalidCases = [
+    r => { r.time = '25:00'; }, r => { r.paymentMethod = 'bitcoin'; }, r => { r.vatCents = -1; },
+    r => { r.direction = 'sideways'; }, r => { r.positions[0].unit = 'lb'; },
+    r => { r.positions[0].vatRatePercent = 120; }, r => { r.positions[0].isDeposit = false; },
+  ];
+  for (const [index, mutate] of invalidCases.entries()) {
+    const invalid = structuredClone(original);
+    mutate(invalid.receipts[0]);
+    t.files.set(BUDGET_FILE, { sha: sha(970 + index), content: JSON.stringify(invalid) });
+    const inspected = await c.inspect(local, pushed.checkpoint);
+    assert.equal(inspected.status, 'invalid', `case ${index} should be invalid`);
+    assert.equal(inspected.error.code, 'SYNC_FORMAT');
+  }
+});
