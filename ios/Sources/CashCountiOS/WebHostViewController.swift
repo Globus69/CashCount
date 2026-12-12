@@ -20,6 +20,9 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
     private let scanner = ReceiptScanner()
     private let transfer = TransferController(pending: PendingReceipts())
     private var transferState: ReceiptTransferState = .idle
+    /// Der letzte Stand der wartenden Belege — damit ein neuer Beleg
+    /// erkannt wird.
+    private var letzterStand = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -75,6 +78,13 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
             scanner.onChange = { [weak self] count in
                 guard let self else { return }
                 self.scanBar?.update(pending: count, state: self.transferState)
+                // Ein frisch aufgenommener Beleg geht sofort an den Mac, wenn
+                // der Mac bereit ist. Sonst wartet er auf den nächsten
+                // Verbindungsversuch (oder auf einen Fingertipp auf „Senden“).
+                if count > self.letzterStand, self.transferState == .connected {
+                    self.transfer.sendAll()
+                }
+                self.letzterStand = count
             }
             bar.onScan = { [weak self] in
                 guard let self else { return }
