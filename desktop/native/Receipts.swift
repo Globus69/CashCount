@@ -14,6 +14,9 @@ final class ReceiptService {
     private let processor = ReceiptImageProcessor()
     private var queue = ReceiptQueue()
     private let queueLock = NSLock()
+    /// Laufende Auswertungen je Bildname: eine zweite Anfrage fuer dasselbe Bild
+    /// wartet auf dieselbe Task, statt eine zweite API-Anfrage zu senden.
+    private var inFlight: [String: Task<[String: Any], Error>] = [:]
 
     /// Die Warteschlange wird nur in diesen beiden synchronen Zugriffen angefasst:
     /// ein Sperrvermerk in einer asynchronen Funktion waere in Swift 6 ein Fehler.
@@ -138,12 +141,46 @@ final class ReceiptService {
 
     /// Wertet einen Beleg aus. Ohne Key, offline oder im Limit bleibt er in der Warteschlange.
     func extract(named name: String) async throws -> [String: Any] {
+        let (task, joined) = startOrJoin(name)
+        if joined { ReceiptLog.append("Auswertung laeuft bereits: \(name)") }
+        do {
+            let result = try await task.value
+            if !joined { finishInFlight(name) }
+            return result
+        } catch {
+            // Nur der Starter raeumt auf, damit ein Wartender keine neuere Task entfernt.
+            if !joined { finishInFlight(name) }
+            throw error
+        }
+    }
+
+    /// Synchron (Sperre nie in einer asynchronen Funktion): gibt die laufende Task
+    /// zurueck oder startet eine neue.
+    private func startOrJoin(_ name: String) -> (Task<[String: Any], Error>, Bool) {
+        queueLock.lock()
+        defer { queueLock.unlock() }
+        if let running = inFlight[name] { return (running, true) }
+        let task = Task { try await self.performExtract(named: name) }
+        inFlight[name] = task
+        return (task, false)
+    }
+
+    private func finishInFlight(_ name: String) {
+        queueLock.lock()
+        inFlight[name] = nil
+        queueLock.unlock()
+    }
+
+    private func performExtract(named name: String) async throws -> [String: Any] {
         let data = try imageData(named: name)
         let image = ReceiptImage(data: data, mediaType: "image/jpeg", fileName: name)
         let extractor = ClaudeReceiptExtractor(keyProvider: { [keychain] in
             guard let key = try keychain.readAPIKey(), !key.isEmpty else { throw ReceiptKeychainError.empty }
             return key
-        }, configuration: ClaudeReceiptExtractor.Configuration(model: modelName))
+        }, configuration: ClaudeReceiptExtractor.Configuration(model: modelName, onDiagnostic: { zeile in
+            // Nur Art des Weges und Anzahl der Originaltexte - keine Betraege.
+            ReceiptLog.append("Auswertung Diagnose: \(name) - \(zeile)")
+        }))
         do {
             ReceiptLog.append("Auswertung gestartet: \(name)")
             let extraction = try await extractor.extract(image)

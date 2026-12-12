@@ -316,4 +316,119 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         XCTAssertEqual(result.positions.count, 2)
         XCTAssertEqual(result.positions[0].originalName, "BIO VOLLM. 3,8%")
     }
+
+    // MARK: - B0.2: Abbruch, Rueckfall, Nachforderung
+
+    private func textPayload(_ inner: String, stopReason: String? = nil) throws -> String {
+        var object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        if let stopReason { object["stop_reason"] = stopReason }
+        return String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+    }
+
+    private final class Lines { var items: [String] = [] }
+
+    private func bodyJSON(_ request: URLRequest) throws -> [String: Any] {
+        let body = try XCTUnwrap(request.httpBody)
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+    }
+
+    func testMaxTokensStandardIst16000() throws {
+        XCTAssertEqual(ClaudeReceiptExtractor.Configuration().maxTokens, 16000)
+    }
+
+    func testMaxTokensAbbruchGibtVerstaendlichenFehler() async throws {
+        let transport = MockTransport()
+        transport.responses = [response(try textPayload(#"{"store":"Lidl","positions":[{"product":"Mil"#, stopReason: "max_tokens"))]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("eine abgeschnittene Antwort muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            guard case .invalidResponse(let detail) = error else { return XCTFail("falscher Fehler: \(error)") }
+            XCTAssertEqual(detail, "die Antwort wurde abgeschnitten (max_tokens)")
+        }
+    }
+
+    func testRefusalGibtVerstaendlichenFehler() async throws {
+        let transport = MockTransport()
+        transport.responses = [response(try textPayload("", stopReason: "refusal"))]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("eine Verweigerung muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            guard case .invalidResponse(let detail) = error else { return XCTFail("falscher Fehler: \(error)") }
+            XCTAssertTrue(detail.contains("refusal"))
+        }
+    }
+
+    func testRueckfallBei400OutputConfigUndNachforderungFuelltOriginalName() async throws {
+        let transport = MockTransport()
+        let first = #"{"store":"Lidl","direction":"expense","positions":[{"product":"Milch","amountCents":129},{"product":"Brot","amountCents":99}]}"#
+        transport.responses = [
+            response(#"{"error":{"message":"output_config: Extra inputs are not permitted"}}"#, status: 400),
+            response(try textPayload(first)),
+            response(try textPayload(#"{"originalNames":["QUMESHT 1L","BUKE"]}"#)),
+        ]
+        let lines = Lines()
+        let ex = ClaudeReceiptExtractor(keyProvider: { "sk-test" }, transport: transport,
+                                        configuration: .init(onDiagnostic: { lines.items.append($0) }))
+        let result = try await ex.extract(image)
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertNotNil(try bodyJSON(transport.requests[0])["output_config"])
+        XCTAssertNil(try bodyJSON(transport.requests[1])["output_config"], "der Rueckfall sendet kein Schema")
+        XCTAssertNil(try bodyJSON(transport.requests[2])["output_config"], "die Nachforderung sendet kein Schema")
+        XCTAssertEqual(result.positions.map { $0.originalName }, ["QUMESHT 1L", "BUKE"])
+        XCTAssertTrue(lines.items.contains { $0.hasPrefix("Rueckfall ohne Schema: output_config") })
+        XCTAssertTrue(lines.items.contains("Originaltext 2/2 Positionen"))
+    }
+
+    func testKeinRueckfallBei400ZumBildformat() async throws {
+        let transport = MockTransport()
+        transport.responses = [response(#"{"error":{"message":"Image format is not supported: image/heic"}}"#, status: 400)]
+        do {
+            _ = try await extractor(transport).extract(image)
+            XCTFail("400 muss ein Fehler sein")
+        } catch let error as ReceiptExtractionError {
+            guard case .apiError(let status, _) = error else { return XCTFail("falscher Fehler: \(error)") }
+            XCTAssertEqual(status, 400)
+        }
+        XCTAssertEqual(transport.requests.count, 1, "kein Rueckfall bei Bildformat-Fehlern")
+    }
+
+    func testNachforderungMitFalscherAnzahlAendertNichts() async throws {
+        let transport = MockTransport()
+        let first = #"{"store":"Lidl","direction":"expense","positions":[{"product":"Milch","amountCents":129},{"product":"Brot","amountCents":99}]}"#
+        transport.responses = [
+            response(#"{"error":{"message":"json_schema is not supported"}}"#, status: 400),
+            response(try textPayload(first)),
+            response(try textPayload(#"{"originalNames":["NUR EINER"]}"#)),
+        ]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertNil(result.positions[0].originalName)
+        XCTAssertNil(result.positions[1].originalName)
+    }
+
+    func testScheiterndeNachforderungLiefertDasHauptergebnis() async throws {
+        let transport = MockTransport()
+        let first = #"{"store":"Lidl","positions":[{"product":"Milch","amountCents":129}]}"#
+        transport.responses = [
+            response(#"{"error":{"message":"output_config not supported"}}"#, status: 400),
+            response(try textPayload(first)),
+            response(#"{"error":{"message":"overloaded"}}"#, status: 529),
+        ]
+        let result = try await extractor(transport).extract(image)
+        XCTAssertEqual(result.positions.count, 1)
+        XCTAssertNil(result.positions[0].originalName)
+    }
+
+    func testStrukturierterWegMeldetDiagnoseOhneNachforderung() async throws {
+        let transport = MockTransport()
+        transport.responses = [response(try textPayload(#"{"store":"Lidl","positions":[{"product":"Milch","originalName":"MILCH","amountCents":129}]}"#))]
+        let lines = Lines()
+        let ex = ClaudeReceiptExtractor(keyProvider: { "sk-test" }, transport: transport,
+                                        configuration: .init(onDiagnostic: { lines.items.append($0) }))
+        _ = try await ex.extract(image)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(lines.items, ["strukturiert", "Originaltext 1/1 Positionen"])
+    }
 }

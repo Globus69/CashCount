@@ -32,15 +32,22 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         public var model: String
         public var apiVersion: String
         public var maxTokens: Int
+        /// Diagnose ohne Betraege, Keys und Bilddaten: meldet, ob der strukturierte
+        /// Weg oder der Rueckfall lief, und wie viele Positionen einen Originaltext haben.
+        public var onDiagnostic: ((String) -> Void)?
 
+        /// 16000 statt 4096: das Modell denkt standardmaessig adaptiv, Denk-Tokens
+        /// zaehlen zu max_tokens - bei 4096 wurde die Antwort abgeschnitten.
         public init(endpoint: URL = URL(string: "https://api.anthropic.com/v1/messages")!,
                     model: String = ClaudeReceiptExtractor.defaultModel,
                     apiVersion: String = "2026-10-21",
-                    maxTokens: Int = 4096) {
+                    maxTokens: Int = 16000,
+                    onDiagnostic: ((String) -> Void)? = nil) {
             self.endpoint = endpoint
             self.model = model
             self.apiVersion = apiVersion
             self.maxTokens = maxTokens
+            self.onDiagnostic = onDiagnostic
         }
     }
 
@@ -168,14 +175,94 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
 
         // Aeltere Modelle kennen die strukturierte Ausgabe nicht: dann ohne "format" erneut.
         if response.statusCode == 400 && mentionsFormat(data) {
+            configuration.onDiagnostic?("Rueckfall ohne Schema: " + ClaudeReceiptExtractor.shortMessage(data))
             let fallback = try makeRequest(image: image, key: clean, structured: false)
             let (fallbackData, fallbackResponse) = try await transport.send(fallback)
-            return try parse(fallbackData, status: fallbackResponse.statusCode, response: fallbackResponse)
+            var result = try parse(fallbackData, status: fallbackResponse.statusCode, response: fallbackResponse)
+            // Ohne Schema fehlt der Originaltext oft: genau eine Nachforderung.
+            if result.positions.contains(where: { ($0.originalName ?? "").isEmpty }) {
+                result = await completeOriginalNames(result, image: image, key: clean)
+            }
+            reportOriginalNames(result)
+            return result
         }
-        return try parse(data, status: response.statusCode, response: response)
+        let result = try parse(data, status: response.statusCode, response: response)
+        if response.statusCode == 200 { configuration.onDiagnostic?("strukturiert") }
+        reportOriginalNames(result)
+        return result
     }
 
-    private func makeRequest(image: ReceiptImage, key: String, structured: Bool) throws -> URLRequest {
+    private func reportOriginalNames(_ result: ReceiptExtraction) {
+        let filled = result.positions.filter { !($0.originalName ?? "").isEmpty }.count
+        configuration.onDiagnostic?("Originaltext \(filled)/\(result.positions.count) Positionen")
+    }
+
+    /// Die API-Fehlermeldung, auf 200 Zeichen gekuerzt (ohne Betraege oder Keys).
+    private static func shortMessage(_ data: Data) -> String {
+        let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+            .flatMap { ($0?["error"] as? [String: Any])?["message"] as? String } ?? ""
+        return String(message.prefix(200))
+    }
+
+    /// Die Nachforderung im Rueckfall: gleiches Bild, ohne Schema, nur die
+    /// Originaltexte in der Reihenfolge der Produktliste. Uebernommen wird nur
+    /// bei exakt passender Anzahl; scheitert sie, bleibt das Hauptergebnis.
+    private func completeOriginalNames(_ result: ReceiptExtraction, image: ReceiptImage, key: String) async -> ReceiptExtraction {
+        let list = result.positions.enumerated().map { "\($0.offset + 1). \($0.element.product)" }.joined(separator: "\n")
+        let text = """
+        Du siehst das Foto eines Kassenbelegs. Diese Positionen wurden daraus gelesen:
+        \(list)
+
+        Gib fuer jede Position den Text der Zeile exakt so zurueck, wie er auf dem Beleg steht: mit Abkuerzungen, Gross-/Kleinschreibung und Schreibweise, ohne Preis. Nichts korrigieren, nichts uebersetzen.
+        Antworte ausschliesslich mit JSON in der Reihenfolge der Liste, genau \(result.positions.count) Eintraege, kein Text davor oder danach:
+        {"originalNames":["...", "..."]}
+        """
+        do {
+            let request = try makeRequest(image: image, key: key, structured: false, text: text)
+            let (data, response) = try await transport.send(request)
+            guard (200..<300).contains(response.statusCode),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let content = object["content"] as? [Any],
+                  let answer = firstText(in: content) else { return result }
+            for candidate in jsonCandidates(from: answer) {
+                guard let json = candidate.data(using: .utf8),
+                      let names = try? JSONDecoder().decode(OriginalNames.self, from: json) else { continue }
+                guard names.originalNames.count == result.positions.count else { return result }
+                var merged = result
+                for index in merged.positions.indices where (merged.positions[index].originalName ?? "").isEmpty {
+                    let name = names.originalNames[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty { merged.positions[index].originalName = name }
+                }
+                return merged
+            }
+        } catch {
+            return result
+        }
+        return result
+    }
+
+    private struct OriginalNames: Decodable {
+        var originalNames: [String]
+    }
+
+    /// Der erste nicht leere Text oder das erste JSON-Objekt der Antwortbloecke.
+    private func firstText(in content: [Any]) -> String? {
+        for block in content {
+            guard let block = block as? [String: Any] else { continue }
+            if (block["type"] as? String) == "thinking" { continue }
+            if let value = block["text"] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return value
+            }
+            if let input = block["input"], JSONSerialization.isValidJSONObject(input),
+               let data = try? JSONSerialization.data(withJSONObject: input),
+               let value = String(data: data, encoding: .utf8) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private func makeRequest(image: ReceiptImage, key: String, structured: Bool, text: String = ClaudeReceiptExtractor.prompt) throws -> URLRequest {
         var request = URLRequest(url: configuration.endpoint)
         request.httpMethod = "POST"
         request.setValue(key, forHTTPHeaderField: "x-api-key")
@@ -189,7 +276,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                 "role": "user",
                 "content": [
                     ["type": "image", "source": ["type": "base64", "media_type": image.mediaType, "data": image.data.base64EncodedString()]],
-                    ["type": "text", "text": ClaudeReceiptExtractor.prompt],
+                    ["type": "text", "text": text],
                 ],
             ]],
         ]
@@ -230,12 +317,23 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         return candidates
     }
 
+    /// Loest den Rueckfall ohne Schema nur aus, wenn die Meldung die strukturierte
+    /// Ausgabe selbst beanstandet: "output_config" oder "json_schema" im Text, oder
+    /// "format" zusammen mit einem Hinweis auf einen unbekannten/nicht unterstuetzten
+    /// Parameter. Meldungen zu Bildern ("image", "media type", "base64" ...) loesen
+    /// ihn nie aus - ein anderes Bildformat wird mit dem Rueckfall nicht besser.
     private func mentionsFormat(_ data: Data) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let error = object["error"] as? [String: Any],
               let message = error["message"] as? String else { return false }
         let text = message.lowercased()
-        return text.contains("format") || text.contains("output_config")
+        if text.contains("output_config") || text.contains("json_schema") { return true }
+        guard text.contains("format") else { return false }
+        let imageWords = ["image", "media type", "media_type", "base64", "jpeg", "jpg", "png", "gif", "webp"]
+        if imageWords.contains(where: { text.contains($0) }) { return false }
+        let unsupportedWords = ["extra inputs", "unknown", "unsupported", "not supported", "not permitted",
+                                "unrecognized", "unexpected"]
+        return unsupportedWords.contains(where: { text.contains($0) })
     }
 
     private func parse(_ data: Data, status: Int, response: HTTPURLResponse) throws -> ReceiptExtraction {
@@ -256,21 +354,17 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
               let content = object["content"] as? [Any] else {
             throw ReceiptExtractionError.invalidResponse("kein Inhalt")
         }
-        var text: String?
-        for block in content {
-            guard let block = block as? [String: Any] else { continue }
-            if (block["type"] as? String) == "thinking" { continue }
-            if let value = block["text"] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                text = value
-                break
-            }
-            if let input = block["input"], JSONSerialization.isValidJSONObject(input),
-               let data = try? JSONSerialization.data(withJSONObject: input),
-               let value = String(data: data, encoding: .utf8) {
-                text = value
-                break
-            }
+        // Abgeschnittene oder verweigerte Antworten sagen es deutlich, statt als
+        // "nicht zum Schema passend" zu erscheinen.
+        switch object["stop_reason"] as? String {
+        case "max_tokens":
+            throw ReceiptExtractionError.invalidResponse("die Antwort wurde abgeschnitten (max_tokens)")
+        case "refusal":
+            throw ReceiptExtractionError.invalidResponse("das Modell hat die Auswertung abgelehnt (refusal)")
+        default:
+            break
         }
+        let text = firstText(in: content)
         guard let text else { throw ReceiptExtractionError.invalidResponse("kein Textblock mit dem Ergebnis") }
         guard let raw = decodeExtraction(from: text) else {
             throw ReceiptExtractionError.invalidResponse("die Antwort passt nicht zum Schema")
