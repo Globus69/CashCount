@@ -81,6 +81,7 @@ xcrun swiftc -swift-version 5 -O -module-cache-path "$build_root/ModuleCache" \
   "$desktop_root/native/GitHubTransport.swift" \
   "$desktop_root/native/Host.swift" \
   "$desktop_root/native/Receipts.swift" \
+  "$desktop_root/native/ReceiptTransfer.swift" \
   "$desktop_root/native/CashCountKit/Sources/CashCountKit/"*.swift \
   "$desktop_root/native/main.swift" \
   -o "$app/Contents/MacOS/CashCountBudget"
@@ -138,6 +139,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSLocalNetworkUsageDescription</key><string>CashCount sucht das iPhone im lokalen Netz, um aufgenommene Belege zu empfangen.</string>
+<key>NSBonjourServices</key><array><string>_cc-receipts._tcp</string></array>
 </dict></plist>
 PLIST
 
