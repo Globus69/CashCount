@@ -78,6 +78,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
     - Erfinde nichts: Ist eine Abkuerzung oder ein Name unklar, bleibe nah am Original und senke die "confidence".
     - Der Betrag steht in Cent in "amountCents", die Menge in "quantity", wenn sie auf dem Beleg steht.
     - Du erkennst die Art der Rechnung: eine Rechnung, die der Kunde dem Laden schuldet, ist eine Eingangsrechnung ("direction": "expense"); eine Rechnung, die das Geschaeft dem Kunden ausstellt, ist eine Ausgangsrechnung ("direction": "income").
+    - "coicop" ist die COICOP-Abteilung des Artikels als zweistelliger Code "01" bis "13" (01 Nahrungsmittel und alkoholfreie Getraenke, 02 Alkohol und Tabak, 03 Bekleidung, 04 Wohnen und Energie, 05 Hausrat, 06 Gesundheit, 07 Verkehr, 08 Kommunikation, 09 Freizeit und Kultur, 10 Bildung, 11 Gastronomie und Beherbergung, 12 Versicherungen und Finanzen, 13 Koerperpflege und sonstige Waren). Nur setzen, wenn der Artikel klar zuzuordnen ist.
     - Ist ein Produktname nur schwer lesbar, nimmst du die lesbare Variante und senkst die "confidence".
     - Nicht lesbare Angaben (Datum, Summe) lässt du weg, statt sie zu raten.
     - Antworte ausschliesslich mit JSON: kein Text davor oder danach, keine Markdown-Fences.
@@ -139,6 +140,8 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                         "language": ["type": "string"],
                         "confidence": ["type": "number"],
                         "categoryHint": ["type": "string"],
+                        "coicop": ["type": "string", "enum": ["01", "02", "03", "04", "05", "06", "07",
+                                                              "08", "09", "10", "11", "12", "13"]],
                         "unit": ["type": "string", "enum": ["piece", "kg", "g", "l", "ml"]],
                         "vatRatePercent": ["type": "number"],
                         "discountCents": ["type": "integer"],
@@ -162,6 +165,7 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         var language: String?
         var confidence: Double?
         var categoryHint: String?
+        var coicop: String?
         var unit: String?
         var vatRatePercent: Double?
         var discountCents: Int?
@@ -204,6 +208,9 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         guard let value, value >= 0 else { return nil }
         return value
     }
+
+    /// Die erlaubten Zweck-Codes (COICOP-Abteilungen).
+    static let coicopCodes: Set<String> = Set((1...13).map { String(format: "%02d", $0) })
 
     /// Satz 0 bis 100, auf hoechstens zwei Nachkommastellen gerundet.
     private static func cleanRate(_ value: Double?) -> Double? {
@@ -458,7 +465,8 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                               unit: position.unit.flatMap { ["piece", "kg", "g", "l", "ml"].contains($0) ? $0 : nil },
                               vatRatePercent: ClaudeReceiptExtractor.cleanRate(position.vatRatePercent),
                               discountCents: ClaudeReceiptExtractor.cleanCents(position.discountCents),
-                              isDeposit: position.isDeposit == true ? true : nil)
+                              isDeposit: position.isDeposit == true ? true : nil,
+                              coicop: position.coicop.flatMap { ClaudeReceiptExtractor.coicopCodes.contains($0) ? $0 : nil })
         }
         guard !positions.isEmpty else {
             throw ReceiptExtractionError.invalidResponse("auf dem Beleg wurde keine Position gelesen")

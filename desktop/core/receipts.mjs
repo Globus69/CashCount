@@ -13,6 +13,7 @@
 
 import { addCents, isCalendarDay, normalizeDesktopData, RECEIPT_DIRECTIONS, RECEIPT_SOURCES } from './model.mjs';
 import { sha256Hex } from './hash.mjs';
+import { isCoicopCode, purposeOf } from './coicop.mjs';
 
 const MAX_STORE = 120;
 const MAX_PRODUCT = 120;
@@ -154,6 +155,10 @@ const normalizePosition = (position, index) => {
   if (position.isDeposit !== undefined && position.isDeposit !== null) {
     if (typeof position.isDeposit !== 'boolean') fail(where + ': Pfand muss ja oder nein sein.');
     if (position.isDeposit) out.isDeposit = true;
+  }
+  if (!isBlank(position.coicop)) {
+    if (!isCoicopCode(position.coicop)) fail(where + ': Der Zweck muss ein Code von 01 bis 13 sein.');
+    out.coicop = position.coicop;
   }
   return out;
 };
@@ -397,6 +402,24 @@ export function suggestReceiptCategory(data, product, type = 'expense') {
   }
   const best = [...counts.values()].sort((a, b) => b.count - a.count)[0];
   return { categoryId: best.categoryId, count: best.count, categoryIds: best.categoryIds };
+}
+
+/**
+ * Die erste nicht archivierte Blatt-Kategorie passender Art (Reihenfolge `order`),
+ * deren Zweck (eigene Angabe oder die der Eltern) der COICOP-Code ist.
+ * Ungueltiger Code oder keine passende Kategorie: null.
+ */
+export function categoryForPurpose(data, coicop, type = 'expense') {
+  if (!isCoicopCode(coicop)) return null;
+  const wanted = type === 'income' ? 'income' : 'expense';
+  const categories = data?.ledger?.categories ?? [];
+  const parents = new Set(categories.map(row => row.parentId).filter(Boolean));
+  const candidates = categories
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => !row.archived && !parents.has(row.id) && (row.type === wanted || row.type === 'both')
+      && purposeOf(row.id, categories) === coicop)
+    .sort((a, b) => (a.row.order ?? Infinity) - (b.row.order ?? Infinity) || a.index - b.index);
+  return candidates[0]?.row.id ?? null;
 }
 
 /** Die Monate, in denen Belege liegen. */

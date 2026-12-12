@@ -32,6 +32,8 @@ public struct ExtractedPosition: Codable, Equatable {
     public var confidence: Double
     /// Ein unverbindlicher Kategorievorschlag aus dem Beleg.
     public var categoryHint: String?
+    /// Der Zweck (COICOP-Abteilung "01" bis "13") des Artikels, falls erkennbar.
+    public var coicop: String?
     /// Die Einheit zur Menge: "piece", "kg", "g", "l" oder "ml".
     public var unit: String?
     /// Der MwSt.-Satz in Prozent (0 bis 100), wenn auf dem Beleg angegeben.
@@ -44,7 +46,7 @@ public struct ExtractedPosition: Codable, Equatable {
     public init(product: String, originalName: String? = nil, amountCents: Int, quantity: Double? = nil,
                 unitPriceCents: Int? = nil, language: String? = nil, confidence: Double = 1,
                 categoryHint: String? = nil, unit: String? = nil, vatRatePercent: Double? = nil,
-                discountCents: Int? = nil, isDeposit: Bool? = nil) {
+                discountCents: Int? = nil, isDeposit: Bool? = nil, coicop: String? = nil) {
         self.product = product
         self.originalName = originalName
         self.amountCents = amountCents
@@ -57,6 +59,7 @@ public struct ExtractedPosition: Codable, Equatable {
         self.vatRatePercent = vatRatePercent
         self.discountCents = discountCents
         self.isDeposit = isDeposit
+        self.coicop = coicop
     }
 }
 

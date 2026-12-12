@@ -148,7 +148,7 @@ enum NativeJSON {
                                     "vatCents", "discountCents", "depositCents", "merchantId", "storeTypeId"]
         let positionAllowed: Set<String> = ["id", "product", "originalName", "language", "qty",
                                             "unitPriceCents", "amountCents", "categoryId", "categoryIds",
-                                            "confidence", "transactionId", "unit", "vatRatePercent", "discountCents", "isDeposit"]
+                                            "confidence", "transactionId", "unit", "vatRatePercent", "discountCents", "isDeposit", "coicop"]
         var seenIds = Set<String>()
         for raw in rows {
             guard let receipt = raw as? [String: Any] else { throw bad("Eintrag ist kein Objekt") }
@@ -248,6 +248,11 @@ enum NativeJSON {
                     // Nur true wird gespeichert; false oder Zahlen sind ungueltig.
                     guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), number.boolValue else {
                         throw bad("Position: isDeposit")
+                    }
+                }
+                try optional(position, "coicop") { value in
+                    guard let text = value as? String, Set((1...13).map { String(format: "%02d", $0) }).contains(text) else {
+                        throw bad("Position: coicop")
                     }
                 }
             }

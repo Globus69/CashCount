@@ -376,6 +376,27 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         XCTAssertTrue(ClaudeReceiptExtractor.prompt.contains("isDeposit"))
     }
 
+    func testSchemaPositionHasCoicopEnum() throws {
+        let properties = ClaudeReceiptExtractor.schema["properties"] as? [String: Any] ?? [:]
+        let items = (properties["positions"] as? [String: Any])?["items"] as? [String: Any] ?? [:]
+        let itemProps = items["properties"] as? [String: Any] ?? [:]
+        let coicop = itemProps["coicop"] as? [String: Any] ?? [:]
+        let values = coicop["enum"] as? [String] ?? []
+        XCTAssertEqual(values.count, 13)
+        XCTAssertEqual(values.first, "01")
+        XCTAssertEqual(values.last, "13")
+        XCTAssertEqual(values, (1...13).map { String(format: "%02d", $0) })
+        XCTAssertEqual(items["required"] as? [String], ["product", "originalName", "amountCents"])
+        XCTAssertTrue(ClaudeReceiptExtractor.prompt.contains("coicop"))
+    }
+
+    func testDecodesPositionCoicop() async throws {
+        let result = try await extractRaw(#"{"store":"Lidl","direction":"expense","positions":[{"product":"Duschgel","amountCents":129,"coicop":"13"},{"product":"Milch","amountCents":99,"coicop":"99"},{"product":"Brot","amountCents":150}]}"#)
+        XCTAssertEqual(result.positions[0].coicop, "13")
+        XCTAssertNil(result.positions[1].coicop)
+        XCTAssertNil(result.positions[2].coicop)
+    }
+
     func testDasSchemaVerlangtOriginalName() throws {
         let properties = ClaudeReceiptExtractor.schema["properties"] as? [String: Any] ?? [:]
         let positions = properties["positions"] as? [String: Any] ?? [:]

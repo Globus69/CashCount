@@ -7,11 +7,12 @@
 import { euroText, parseEuroCents } from '../core/entries.mjs';
 import {
   bookReceipt, createReceipt, findReceipt, isReceiptBooked,
-  receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
+  categoryForPurpose, receiptList, removeReceipt, suggestReceiptCategory, summarizeReceipts, undoReceiptBooking, updateReceipt,
 } from '../core/receipts.mjs';
 import {
   allStoreTypes, defaultCategoryFor, findMerchant, findProduct, learnProducts, upsertMerchant,
 } from '../core/catalog.mjs';
+import { isCoicopCode } from '../core/coicop.mjs';
 import { categoryFlags } from './category-flags.mjs';
 import { categoryPicker } from './category-picker.mjs';
 import { onNativeEvent, takeNativeEvents } from './native-events.mjs';
@@ -78,6 +79,7 @@ const pickFelder = (source, keys) => {
 const positionDetails = source => {
   const out = pickFelder(source, POSITION_FELDER);
   if (source?.isDeposit === true) out.isDeposit = true;
+  if (isCoicopCode(source?.coicop)) out.coicop = source.coicop;
   return out;
 };
 const PAYMENT_LABELS = { cash: 'Bar', card: 'Karte', other: 'Sonstige' };
@@ -876,14 +878,16 @@ export function mount(container, ctx) {
       const learned = suggestReceiptCategory(data, stamm?.name || row.product, direction);
       const stammId = stamm?.categoryId && categories.some(c => c.id === stamm.categoryId) ? stamm.categoryId : '';
       const found = stammId || byName.get(hint) || learned?.categoryId || '';
-      const categoryId = found || vorgabe;
+      // Zweck-Vorschlag: nur, wenn nichts Gelerntes da ist, vor der Vorgabe der Geschaeftsart.
+      const purposeId = found ? '' : (categoryForPurpose(data, row.coicop, direction) ?? '');
+      const categoryId = found || purposeId || vorgabe;
       const flags = found ? (learned?.categoryIds ?? []).filter(flag => flag !== categoryId) : [];
       const amount = centsText(row.amountCents);
       return {
         id: uuid(),
         product: stamm?.name || String(row.product ?? '').trim(),
         originalName,
-        categorySource: found ? 'learned' : 'default',
+        categorySource: found ? 'learned' : (purposeId ? 'purpose' : 'default'),
         amount,
         unsicher: amount === '',
         qty: row.quantity === undefined ? '' : String(row.quantity),

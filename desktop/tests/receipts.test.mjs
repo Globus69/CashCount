@@ -385,3 +385,23 @@ test('Bearbeiten aendert und entfernt die neuen Angaben, Buchen behaelt sie', as
   assert.equal(booked.data.receipts[0].time, '11:15');
   assert.equal(booked.data.receipts[0].positions[0].unit, 'l');
 });
+
+test('categoryForPurpose: erste nicht archivierte Blatt-Kategorie mit passendem Zweck', async () => {
+  const { categoryForPurpose } = await import('../core/receipts.mjs');
+  const root = createEmptyDesktopData();
+  root.ledger.accounts = [{ id: 'bank', name: 'Test Bank', startBalanceCents: 100000 }];
+  root.ledger.categories = [
+    { id: 'pflege', name: 'Pflege', type: 'expense', coicop: '13' },
+    { id: 'pflege-alt', name: 'Alt', type: 'expense', parentId: 'pflege', archived: true, order: 0 },
+    { id: 'pflege-b', name: 'B', type: 'expense', parentId: 'pflege', order: 2 },
+    { id: 'pflege-a', name: 'A', type: 'expense', parentId: 'pflege', order: 1 },
+    { id: 'lohn', name: 'Lohn', type: 'income', coicop: '13' },
+    { id: 'frei', name: 'Frei', type: 'expense' },
+  ];
+  const data = normalizeDesktopData(root);
+  assert.equal(categoryForPurpose(data, '13'), 'pflege-a');
+  assert.equal(categoryForPurpose(data, '13', 'income'), 'lohn');
+  assert.equal(categoryForPurpose(data, '05'), null);
+  assert.equal(categoryForPurpose(data, '99'), null);
+  assert.equal(categoryForPurpose(data, undefined), null);
+});

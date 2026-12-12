@@ -293,6 +293,7 @@ final class ReceiptService {
             if let unit = position.unitPriceCents { row["unitPriceCents"] = unit }
             if let language = position.language { row["language"] = language }
             if let hint = position.categoryHint { row["categoryHint"] = hint }
+            if let coicop = position.coicop { row["coicop"] = coicop }
             if let unit = position.unit { row["unit"] = unit }
             if let rate = position.vatRatePercent { row["vatRatePercent"] = rate }
             if let discount = position.discountCents { row["discountCents"] = discount }

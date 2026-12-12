@@ -780,6 +780,20 @@ for (name, key, value) in [("unit", "unit", "bunch"), ("vatRatePercent", "vatRat
     }
 }
 
+// Zweck je Position (COICOP): gueltiger Code wird gespeichert, ungueltiger abgewiesen.
+var coicopReceipt = validReceipt
+coicopReceipt["positions"] = [["id": "p1", "product": "Duschgel", "amountCents": 129, "coicop": "13"]]
+try store.save(receiptRoot([coicopReceipt]))
+let coicopPositions = (try store.load()?["receipts"] as? [[String: Any]])?[0]["positions"] as? [[String: Any]]
+check(coicopPositions?[0]["coicop"] as? String == "13", "Position mit coicop 13 gespeichert")
+for bad in ["99", "00", "1", 13] as [Any] {
+    rejects("Position mit coicop \(bad) abgewiesen", message: receiptStructural) {
+        var receipt = validReceipt
+        receipt["positions"] = [["id": "p1", "product": "Milch", "amountCents": 129, "coicop": bad]]
+        try store.save(receiptRoot([receipt]))
+    }
+}
+
 // S1: Vorgängerversionen (backups/) und Quarantäne; S2: Temp-Reste. Nur Testordner.
 let genStore = NativeStore(directory: sandbox.appendingPathComponent("generations"))
 try genStore.save(empty)

@@ -628,7 +628,7 @@ export function normalizeDesktopData(input) {
     r.positions.forEach((position,index) => {
       const q = `${p}.positions[${index}]`;
       object(position,q);
-      fields(position,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit'],q);
+      fields(position,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit','coicop'],q);
       id(position.id,`${q}.id`);
       if (positionIds.has(position.id)) fail('DUPLICATE',`${q}.id`);
       positionIds.add(position.id);
@@ -656,6 +656,7 @@ export function normalizeDesktopData(input) {
       },q);
       optional(position,'discountCents',nonnegative,q);
       optional(position,'isDeposit',(v,z)=>{ if (v !== true) fail('BOOLEAN',z); },q);
+      optional(position,'coicop',(v,z)=>isCoicopCode(v) || fail('ENUM',z),q);
     });
   });
   // Katalog: Haendler, eigene Geschaeftsarten, Vorgabe-Kategorien und Produkte.

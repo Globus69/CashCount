@@ -1,6 +1,7 @@
 import { createEmptyDesktopData, normalizeDesktopData, validateLedger, isCalendarDay, isCalendarMonth } from './model.mjs';
 import { convertMobileV2Ledger } from './persistence.mjs';
 import { sha256Hex } from './hash.mjs';
+import { isCoicopCode } from './coicop.mjs';
 
 export const LEDGER_FILE = 'cashcount-data.json';
 export const BUDGET_FILE = 'cashcount-budget-desktop.json';
@@ -154,12 +155,13 @@ function validateBudgetStructure(v) {
       opt(r.merchantId,id); opt(r.storeTypeId,id);
       arr(r.positions);
       for (const p of r.positions) {
-        obj(p,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit']);
+        obj(p,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit','coicop']);
         id(p.id); trimmed(p.product,120); cents(p.amountCents, true);
         opt(p.unit,x => { if (!['piece','kg','g','l','ml'].includes(x)) bad(); });
         opt(p.vatRatePercent,x => { if (typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 100) bad(); });
         opt(p.discountCents,x => cents(x));
         opt(p.isDeposit,x => { if (x !== true) bad(); });
+        opt(p.coicop,x => { if (!isCoicopCode(x)) bad(); });
       }
     }
   }

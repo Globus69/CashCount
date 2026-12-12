@@ -744,3 +744,30 @@ test('B1.6: ein Produktstamm-Treffer setzt Name und Kategorie, Buchen lernt Haen
     cleanup();
   } finally { f.close(); }
 });
+
+test('Task 6: Zweck-Vorschlag je Position zwischen Gelerntem und Vorgabe der Geschaeftsart', async () => {
+  const f = fixture();
+  try {
+    await mitKatalog(f, { storeTypeDefaults: [{ storeTypeId: 'discounter', categoryId: 'milk' }] });
+    const data = f.ctx.getData();
+    data.ledger.categories.find(c => c.id === 'drug').coicop = '13';
+    data.ledger.transactions = [{ id: 't1', date: '2026-01-01', type: 'expense', amountCents: 99, accountId: 'bank',
+      categoryId: 'bio', recurringId: null, note: 'Seife', product: 'Seife' }];
+    await f.ctx.updateData(data);
+    const entry = { imageRef: 'a.jpg', store: 'Lidl', totalCents: 400, storeType: 'discounter', positions: [
+      { product: 'Duschgel', amountCents: 100, coicop: '13' },
+      { product: 'Seife', amountCents: 100, coicop: '13' },
+      { product: 'Nudeln', amountCents: 100 },
+      { product: 'Rasierer', amountCents: 100, coicop: '99' }] };
+    const cleanup = await oeffnen(f, entry);
+    await button(f.container, 'Buchen').fire('click');
+    await settle();
+    const byCat = f.state.receipts[0].positions.reduce((m, p) => ({ ...m, [p.product]: p.categoryId }), {});
+    assert.equal(byCat.Duschgel, 'drug', 'Zweck 13 -> Kategorie mit Zweck 13');
+    assert.equal(byCat.Seife, 'bio', 'Gelerntes schlaegt den Zweck');
+    assert.equal(byCat.Nudeln, 'milk', 'ohne coicop: Vorgabe der Geschaeftsart');
+    assert.equal(byCat.Rasierer, 'milk', 'ungueltiger Code wird ignoriert');
+    assert.equal(f.state.receipts[0].positions.find(p => p.product === 'Duschgel').coicop, '13');
+    cleanup();
+  } finally { f.close(); }
+});

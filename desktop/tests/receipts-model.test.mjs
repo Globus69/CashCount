@@ -175,3 +175,16 @@ test('Belege tragen merchantId und storeTypeId ohne Existenzpruefung', () => {
   root.receipts = [receipt({ merchantId: ' ' })];
   assert.throws(() => normalizeDesktopData(root), /./);
 });
+
+test('Position mit coicop uebersteht Speichern und Sync, ungueltiger Code wird abgewiesen', () => {
+  const root = withLedger();
+  root.receipts = [receipt({ positions: [{ id: 'p1', product: 'Duschgel', amountCents: 129, categoryId: 'food', coicop: '13' }] })];
+  const normalized = normalizeDesktopData(root);
+  assert.equal(normalized.receipts[0].positions[0].coicop, '13');
+  assert.equal(budgetPart(normalized).receipts[0].positions[0].coicop, '13');
+  for (const bad of ['99', '1', 13]) {
+    const broken = withLedger();
+    broken.receipts = [receipt({ positions: [{ id: 'p1', product: 'Duschgel', amountCents: 129, categoryId: 'food', coicop: bad }] })];
+    assert.throws(() => normalizeDesktopData(broken), /ENUM|coicop/, 'coicop ' + bad);
+  }
+});
