@@ -151,5 +151,8 @@ liegt und die native Hülle noch nicht installiert ist.
 - W6 (PWA-Kamera + GitHub-Upload) ist als Alternative zum Cloud-Weg dokumentiert
   (`docs/receipts/UEBERTRAGUNG.md`), aber **nicht entschieden** — der Weg bricht E3 und
   braucht eine eigene Entscheidung (E10).
+- Der **Erwerb des bezahlten Apple-Entwicklerprogramms** — Voraussetzung für Stufe 2 (CloudKit)
+  und für Teil E (Developer ID, Notarisierung). Stand 12.12.2026: noch nicht aktiv, die Team-ID
+  ist leer. R8a–R8c (Hülle, VisionKit, lokale Übertragung) laufen ohne Konto.
 - Der iCloud-Container-Name und die Freigabe der beiden Bundle-IDs im Container
   (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.
