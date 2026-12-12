@@ -11,6 +11,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var server: LocalHTTPServer?
     private var window: NSWindow?
     private var webView: WKWebView?
+    private var transfer: MacReceiptTransfer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -44,6 +45,7 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             window.makeKeyAndOrderFront(nil)
             webView.load(URLRequest(url: entry, cachePolicy: .reloadIgnoringLocalCacheData))
             NSApp.activate(ignoringOtherApps: true)
+            startReceiptTransfer()
         } catch {
             NSApp.terminate(nil)
         }
@@ -446,23 +448,54 @@ final class BudgetHost: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     /// Legt das Bild lokal ab, wertet es aus und schickt das Ergebnis an den Pruefbildschirm.
+    /// Der Empfang von Belegen, die vom iPhone kommen. Der Mac meldet sich im
+    /// lokalen Netz an; die Belege werden wie ein Bild aus der Zwischenablage
+    /// behandelt - abgelegt, ausgewertet und im Pruefbildschirm gezeigt.
+    private func startReceiptTransfer() {
+        let transfer = MacReceiptTransfer { [weak self] data, name in
+            guard let self else { throw ReceiptTransferError.sendFailed("Die App laeuft nicht mehr.") }
+            let stored = try self.storeReceiptImage(data, name: "beleg")
+            DispatchQueue.main.async { self.extractAndDeliver(stored) }
+        }
+        transfer.onError = { [weak self] message in
+            self?.presentMessage(title: "Beleg nicht angenommen", text: message)
+        }
+        transfer.onStateChange = { [weak self] state in
+            if case .failed(let reason) = state {
+                self?.presentMessage(title: "Uebertragung nicht bereit", text: reason)
+            }
+        }
+        self.transfer = transfer
+        transfer.start()
+    }
+
     private func handleReceiptImage(_ data: Data, name: String) {
         do {
-            let stored = try ReceiptService.shared.store(data, suggestedName: name)
-            Task { [weak self] in
-                do {
-                    let extraction = try await ReceiptService.shared.extract(named: stored)
-                    DispatchQueue.main.async { self?.deliverReceipt(extraction) }
-                } catch let error as ReceiptExtractionError {
-                    DispatchQueue.main.async { self?.deliverReceiptError(error.localizedDescription + " (" + error.queueReason + ")") }
-                } catch {
-                    DispatchQueue.main.async { self?.deliverReceiptError("Die Belegauswertung ist fehlgeschlagen.") }
-                }
-            }
+            let stored = try storeReceiptImage(data, name: name)
+            extractAndDeliver(stored)
         } catch let error as ReceiptExtractionError {
             presentMessage(title: "Belegbild nicht verarbeitet", text: error.localizedDescription)
         } catch {
             presentMessage(title: "Belegbild nicht gespeichert", text: error.localizedDescription)
+        }
+    }
+
+    /// Legt das Bild lokal ab und gibt den Dateinamen zurueck.
+    private func storeReceiptImage(_ data: Data, name: String) throws -> String {
+        try ReceiptService.shared.store(data, suggestedName: name)
+    }
+
+    /// Wertet den abgelegten Beleg aus und zeigt den Pruefbildschirm.
+    private func extractAndDeliver(_ stored: String) {
+        Task { [weak self] in
+            do {
+                let extraction = try await ReceiptService.shared.extract(named: stored)
+                DispatchQueue.main.async { self?.deliverReceipt(extraction) }
+            } catch let error as ReceiptExtractionError {
+                DispatchQueue.main.async { self?.deliverReceiptError(error.localizedDescription + " (" + error.queueReason + ")") }
+            } catch {
+                DispatchQueue.main.async { self?.deliverReceiptError("Die Belegauswertung ist fehlgeschlagen.") }
+            }
         }
     }
 
