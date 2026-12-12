@@ -70,7 +70,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     await settle();
     assert.deepEqual(f.app.store.getData().ledger.accounts, []);
     assert.match(f.view.textContent, /Zuerst ein Konto einrichten/);
-    assert.equal(f.ids.get('page-title').textContent, 'Erfassen');
+    assert.equal(f.ids.get('page-title').textContent, 'Neue Buchung');
     assert.ok(f.calls.some(call => call.operation === 'loadAccountConfig' && call.payload === null));
     assert.equal(f.calls.filter(call => call.operation === 'saveState').length, 0);
     await click(f.view, 'Backup importieren');
@@ -83,7 +83,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     const originalLedger = structuredClone(f.app.store.getData().ledger);
     const originalLedgerJson = JSON.stringify(originalLedger);
 
-    await f.navigate('Budget');
+    await f.navigate('Monatsbudget');
     requireField(f.view, 'Gesamtlimit in Euro').value = '500,00';
     await requireField(f.view, 'Gesamtlimit in Euro').fire('input');
     requireField(f.view, 'Lebensmittel · Limit').value = '300,00';
@@ -143,7 +143,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     assert.match(f.view.textContent, /450,00/);
     assert.deepEqual(f.app.store.getData().ledger.transactions.map(row => row.amountCents), [26000, 10000, 5000]);
 
-    await f.navigate('Ziele');
+    await f.navigate('Ziele & Rücklagen');
     requireField(f.view, 'Name').value = 'Jahresversicherung';
     requireField(f.view, 'Jahreskosten / Zielbetrag').value = '600,00';
     await requireField(f.view, 'Jahreskosten / Zielbetrag').fire('input');
@@ -155,7 +155,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     await click(f.view, 'Monatszuweisung speichern');
     assert.equal(f.app.store.getData().goals[0].assignments[0].assignedCents, 5000);
 
-    await f.navigate('Planung');
+    await f.navigate('Prognose');
     requireField(f.view, 'Fälligkeit').value = date;
     requireField(f.view, 'Betrag in Euro').value = '12,50';
     await requireField(f.view, 'Betrag in Euro').fire('input');
@@ -206,11 +206,11 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
     await click(f.view, 'Jetzt zuweisen');
     assert.equal(f.app.store.getData().envelopes.allocations[0].amountCents, 6000);
     assert.match(f.view.textContent, /Noch unzugewiesen[\s\S]*630,00/);
-    await f.navigate('Ziele');
+    await f.navigate('Ziele & Rücklagen');
     assert.match(f.view.textContent, /Durch Umschlag für dieses Ziel nachgewiesen[\s\S]*60,00/);
     assert.match(f.view.textContent, /Virtuell zugewiesen[\s\S]*50,00/);
 
-    await f.navigate('Ausgaben');
+    await f.navigate('Buchungen & Zuordnung');
     const expenseCards = () => descendants(f.view).filter(node => node.tagName === 'article' && node.dataset.transactionId);
     assert.deepEqual(expenseCards().map(node => node.dataset.transactionId).sort(), [IDs.expense, IDs.otherExpense].sort());
     assert.doesNotMatch(f.view.textContent, /Einnahme\s*\+50,00/);
@@ -295,7 +295,7 @@ test('real six-screen journey through native mock retains mobile ledger and IDs'
 test('invalid input and native save failure leave last confirmed root in place', async () => {
   const f = fixture();
   try {
-    await settle(); await click(f.view, 'Backup importieren'); await f.navigate('Budget');
+    await settle(); await click(f.view, 'Backup importieren'); await f.navigate('Monatsbudget');
     const baseline = f.app.store.getData();
     const saves = f.calls.filter(call => call.operation === 'saveState').length;
     requireField(f.view, 'Gesamtlimit in Euro').value = '100,00';

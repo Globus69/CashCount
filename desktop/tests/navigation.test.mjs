@@ -28,15 +28,16 @@ test('Die linke Leiste ist nach Aufgaben gegliedert', async () => {
     const groups = descendants(f.navigation)
       .filter(node => node.className === 'nav-group')
       .map(node => node.textContent);
-    assert.deepEqual(groups, ['Eingaben', 'Prüfen', 'Planen', 'Verwalten']);
+    assert.deepEqual(groups, ['Erfassen', 'Buchungen', 'Auswerten', 'Planen', 'Einrichten']);
     const buttons = descendants(f.navigation)
       .filter(node => node.tagName === 'button')
       .map(node => node.textContent);
     assert.deepEqual(buttons, [
       'TODO & Ideen',
-      'Erfassen', 'Belege', 'Import',
-      'Ausgaben', 'Auswertungen', 'Erstattungen', 'Verträge',
-      'Budget', 'Verteilung', 'Umschläge', 'Ziele', 'Planung',
+      'Neue Buchung', 'Belege', 'Kontoauszug',
+      'Buchungen & Zuordnung', 'Erstattungen',
+      'Auswertungen', 'Verträge & Fixkosten',
+      'Monatsbudget', 'Verteilung', 'Umschläge', 'Ziele & Rücklagen', 'Prognose',
       'Kategorien', 'Einstellungen',
     ]);
   } finally { f.close(); }
@@ -49,7 +50,7 @@ test('TODO & Ideen steht getrennt ganz oben vor den Arbeitsbereichen', async () 
     const order = descendants(f.navigation);
     const separator = order.findIndex(node => node.className === 'nav-separator');
     const todo = order.findIndex(node => node.tagName === 'button' && node.textContent === 'TODO & Ideen');
-    const erfassen = order.findIndex(node => node.tagName === 'button' && node.textContent === 'Erfassen');
+    const erfassen = order.findIndex(node => node.tagName === 'button' && node.textContent === 'Neue Buchung');
     assert.ok(separator >= 0, 'die Trennlinie fehlt');
     assert.ok(todo >= 0 && todo < separator, 'TODO & Ideen steht vor der Trennlinie');
     assert.ok(erfassen > separator, 'die Arbeitsbereiche stehen dahinter');

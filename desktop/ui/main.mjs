@@ -9,41 +9,46 @@ if (typeof globalThis.structuredClone !== 'function') {
   globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));
 }
 
-// Die Navigation ist nach Aufgaben gegliedert: erst die Eingaben, dann das
-// Prüfen, dann das Planen, dann das Verwalten. Die Gruppenüberschriften
-// orientieren nur - angeklickt wird der Eintrag darunter. "TODO & Ideen" steht
-// getrennt ganz oben: es ist kein Arbeitsbereich, sondern führt durch die
-// Iterationen.
+// Die Navigation ist nach Aufgaben gegliedert (B0.6, freigegeben am
+// 2026-12-12): erst Erfassen, dann die Buchungen, dann Auswerten, Planen und
+// Einrichten. Die Gruppenüberschriften orientieren nur - angeklickt wird der
+// Eintrag darunter. "TODO & Ideen" steht getrennt ganz oben: es ist kein
+// Arbeitsbereich, sondern führt durch die Iterationen.
 const NAV_GROUPS = [
   {
-    id: 'eingaben', label: 'Eingaben',
+    id: 'erfassen', label: 'Erfassen',
     items: [
-      ['entries', 'Erfassen', './entries-ui.mjs'],
+      ['entries', 'Neue Buchung', './entries-ui.mjs'],
       ['receipts', 'Belege', './receipts-ui.mjs'],
-      ['import', 'Import', './import-ui.mjs'],
+      ['import', 'Kontoauszug', './import-ui.mjs'],
     ],
   },
   {
-    id: 'pruefen', label: 'Prüfen',
+    id: 'buchungen', label: 'Buchungen',
     items: [
-      ['expenses', 'Ausgaben', './expenses-ui.mjs'],
-      ['analytics', 'Auswertungen', './analytics-ui.mjs'],
+      ['expenses', 'Buchungen & Zuordnung', './expenses-ui.mjs'],
       ['refunds', 'Erstattungen', './refunds-ui.mjs'],
-      ['contracts', 'Verträge', './contracts-ui.mjs'],
+    ],
+  },
+  {
+    id: 'auswerten', label: 'Auswerten',
+    items: [
+      ['analytics', 'Auswertungen', './analytics-ui.mjs'],
+      ['contracts', 'Verträge & Fixkosten', './contracts-ui.mjs'],
     ],
   },
   {
     id: 'planen', label: 'Planen',
     items: [
-      ['budget', 'Budget', './budgets-ui.mjs'],
+      ['budget', 'Monatsbudget', './budgets-ui.mjs'],
       ['distribution', 'Verteilung', './distribution-ui.mjs'],
       ['envelopes', 'Umschläge', './envelopes-ui.mjs'],
-      ['goals', 'Ziele', './goals-ui.mjs'],
-      ['planning', 'Planung', './planning-ui.mjs'],
+      ['goals', 'Ziele & Rücklagen', './goals-ui.mjs'],
+      ['planning', 'Prognose', './planning-ui.mjs'],
     ],
   },
   {
-    id: 'verwalten', label: 'Verwalten',
+    id: 'einrichten', label: 'Einrichten',
     items: [
       ['categories', 'Kategorien', './categories-ui.mjs'],
       ['settings', 'Einstellungen', './settings-ui.mjs'],

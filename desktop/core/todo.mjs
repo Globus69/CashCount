@@ -49,11 +49,11 @@ const schritt = (strand, id, stufe, title, detail, status = TODO_STATUS.offen) =
 /** Die einzelnen Punkte je Strang. */
 export const TODO_ITEMS = Object.freeze([
   schritt('b0', 'B0.1', 'L', 'TODO & Ideen oben im Menü', 'Nächster Schritt, Fortschritt je Etappe und Ideenliste in der Mac-App.', TODO_STATUS.fertig),
-  schritt('b0', 'B0.2', 'L', 'Originaltext fehlt', 'Prüfen, ob die strukturierte Ausgabe greift oder der Rückfall ohne Schema läuft; beheben. Abnahme: griechischer Bon zeigt den Originaltext.'),
-  schritt('b0', 'B0.3', 'L', 'Liste springt beim Zusammenfassen', 'Feste Reihenfolge nach Bon, Hervorhebung statt Sprung.'),
+  schritt('b0', 'B0.2', 'L', 'Originaltext fehlt', 'Umgesetzt: keine doppelte Auswertung mehr, max_tokens 16000, Diagnose im Belegprotokoll, Nachforderung im Rückfall. Abnahme am Gerät offen: griechischer Bon zeigt den Originaltext.', TODO_STATUS.laeuft),
+  schritt('b0', 'B0.3', 'L', 'Liste springt beim Zusammenfassen', 'Umgesetzt: Scrollposition bleibt, geänderte Zeile leuchtet kurz auf. Abnahme am Mac offen.', TODO_STATUS.laeuft),
   schritt('b0', 'B0.4', 'L', 'Gerätetest-Reste Phase 2/3', 'PIN nach Neustart, Vordergrund, Sync-Rückfrage, Export, Hinweise am Gerät abhaken.'),
-  schritt('b0', 'B0.5', 'M', 'Kompakteres Layout', 'Die ganze Mac-App kompakter: weniger Abstände und Leerraum, dichtere Tabellen und Formulare, Scrollen minimieren.'),
-  schritt('b0', 'B0.6', 'M', 'Linkes Menü neu ordnen und benennen', 'Bessere Struktur und klarere Namen der Bereiche und Gruppen; Vorschlag zuerst zur Freigabe zeigen.'),
+  schritt('b0', 'B0.5', 'M', 'Kompakteres Layout', 'Umgesetzt (nur CSS): Schrift 13px, dichtere Tabellen, Felder und Karten, schmaleres Menü. Sichtprüfung am Mac offen.', TODO_STATUS.laeuft),
+  schritt('b0', 'B0.6', 'M', 'Linkes Menü neu ordnen und benennen', 'Vorschlag A freigegeben und umgesetzt: Erfassen, Buchungen, Auswerten, Planen, Einrichten. Abnahme am Mac offen.', TODO_STATUS.laeuft),
   schritt('b1', 'B1.1', 'L', 'Mehr Felder aus dem Bon', 'Prompt und Schema: Uhrzeit, Adresse, Zahlart, Belegnummer, MwSt., Rabatt, Pfand, Menge und Einheit; in receipts[] speichern.'),
   schritt('b1', 'B1.2', 'L', 'Grundpreis je Position', 'Euro je kg, l oder Stück als reine Funktion in desktop/core, mit Tests.'),
   schritt('b1', 'B1.3', 'L', 'Kopfzeile zeigt die neuen Felder', 'Uhrzeit, Adresse und Zahlart im Prüfbildschirm (nur Anzeige).'),
