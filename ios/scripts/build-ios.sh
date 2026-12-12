@@ -5,6 +5,10 @@
 # xcodebuild gebaut. Standardmaessig fuer den Simulator und ohne Signatur - so
 # laeuft der Build ohne Team-ID. Mit --run wird die App zusaetzlich im
 # Simulator installiert und gestartet.
+#
+# Mit --device [UDID] wird stattdessen fuer ein echtes iPhone gebaut (mit
+# Signatur), installiert und gestartet. Die Team-ID kommt aus der Umgebung
+# CASHCOUNT_DEVELOPMENT_TEAM - sie steht nie im Repository.
 set -euo pipefail
 
 project_root="${0:A:h:h:h}"
@@ -12,10 +16,17 @@ ios_root="$project_root/ios"
 build_root="${CASHCOUNT_IOS_BUILD_ROOT:-$ios_root/build}"
 run=0
 test=0
-for argument in "$@"; do
-  case "$argument" in
-    --run) run=1 ;;
-    --test) test=1 ;;
+device=0
+udid=""
+while (( $# )); do
+  case "$1" in
+    --run) run=1; shift ;;
+    --test) test=1; shift ;;
+    --device)
+      device=1; shift
+      if (( $# )) && [[ "$1" != -* ]]; then udid="$1"; shift; fi
+      ;;
+    *) print -u2 "Unbekanntes Argument: $1"; exit 2 ;;
   esac
 done
 
@@ -31,6 +42,37 @@ IGNORE
 
 cd "$ios_root"
 xcodegen generate --spec "$ios_root/project.yml" --project "$ios_root"
+
+# Der Geraetebuild: mit Signatur, damit die App aufs iPhone passt. Xcode
+# legt das Profil dafuer selbst an (kostenloses Team: sieben Tage gueltig).
+if (( device )); then
+  team="${CASHCOUNT_DEVELOPMENT_TEAM:-}"
+  [[ -n "$team" ]] || { print -u2 'Fuer den Geraetebuild wird CASHCOUNT_DEVELOPMENT_TEAM gebraucht (die Team-ID aus Xcode).'; exit 2; }
+  destination='generic/platform=iOS'
+  [[ -n "$udid" ]] && destination="id=$udid"
+  xcodebuild \
+    -project "$ios_root/CashCountiOS.xcodeproj" \
+    -scheme CashCountiOS \
+    -configuration Debug \
+    -sdk iphoneos \
+    -destination "$destination" \
+    -derivedDataPath "$build_root/DerivedData-device" \
+    DEVELOPMENT_TEAM="$team" \
+    CODE_SIGN_STYLE=Automatic \
+    -allowProvisioningUpdates \
+    build
+  device_app="$build_root/DerivedData-device/Build/Products/Debug-iphoneos/CashCount.app"
+  [[ -d "$device_app" ]] || { print -u2 "Die App wurde nicht gebaut: $device_app fehlt."; exit 2; }
+  print "Gebaut: $device_app"
+  if [[ -n "$udid" ]]; then
+    xcrun devicectl device install app --device "$udid" "$device_app"
+    if ! xcrun devicectl device process launch --device "$udid" de.sws.cashcount.ios; then
+      print -u2 'Der Start klappte nicht - das Geraet ist gesperrt? Die App ist installiert.'
+    fi
+    print "Installiert auf dem Geraet ($udid): de.sws.cashcount.ios"
+  fi
+  exit 0
+fi
 
 xcodebuild \
   -project "$ios_root/CashCountiOS.xcodeproj" \
