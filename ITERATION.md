@@ -104,6 +104,20 @@ Start ist nichts mehr einzutippen. Die native App liegt auf einem echten iPhone 
 Sieben-Tage-Profil) und ist dort installiert; ein echter Beleg ist am Mac angekommen und im
 Prüfbildschirm ausgewertet worden.
 
+**Stand 12.12.2026 (E13, E14):** Der lange Kopplungs-Code ist einem **sechsstelligen PIN**
+gewichen — der Mac zeigt ihn im Bereich „Belege“, das iPhone trägt ihn einmal ein und merkt ihn.
+Die **iPhone-App zeigt jetzt die PWA aus `src/`** statt der Desktop-Oberfläche: der lokale
+Server hört auf einem **festen Port** (54322), damit der IndexedDB-Bestand der PWA über den
+Start hinaus erhalten bleibt; der Webdatenspeicher bleibt bestehen, und in der App wird kein
+Service Worker registriert. Die PWA bekommt den Knopf „Beleg scannen“ — er ruft über die
+Brücke die native Kamera; in der Live-Version im Browser bleibt er verborgen. Die
+Belegauswertung bleibt am Mac.
+
+**Noch offen:** Die Übertragungsmethode (direktes WLAN oder Cloud) ist **nicht entschieden** —
+der Vorschlag und die Vor-/Nachteile stehen in `docs/receipts/UEBERTRAGUNG.md`. Das bezahlte
+Apple-Entwicklerkonto ist ein **eigener** nächster Schritt:
+`docs/account/KONTO-NACHSTE-SCHRITTE.md`.
+
 **Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 
 Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.

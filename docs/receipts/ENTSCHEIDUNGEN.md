@@ -227,6 +227,66 @@ im Netz erreichen können.
 **E3 bleibt unberührt:** Der Weg bleibt lokal. Der Bildinhalt reist nur zwischen den beiden
 Geräten — nicht ins Ledger, nicht in den Geräte-Sync, nicht in den Export.
 
+> **Überholt durch E13 (12.12.2026):** Der lange Code ist einem **sechsstelligen PIN** gewichen.
+> Die Suche im Netz (Bonjour) bleibt, die Adress- und Portangabe entfällt.
+
+## E13 — Die Kopplung: ein sechsstelliger PIN statt des langen Codes
+
+**Entschieden (12.12.2026):** Der Kopplungs-Code aus E12 wird durch einen **sechsstelligen PIN**
+ersetzt: reine Ziffern, keine Adresse, kein Port, kein Kennwort mit Buchstaben.
+
+**Wie der PIN aussieht:** sechs Ziffern, zum Beispiel `471823`. Er wird **einmal** vom Mac im
+Bereich „Belege“ gezeigt und **einmal** am iPhone eingetragen — danach bleibt er gemerkt.
+
+- **Warum PIN statt Code:** Der lange Code (`CC-192.168.1.112-54321-PPGHRR`) musste abgetippt
+  werden; jedes Zeichen eine Fehlerquelle. Sechs Ziffern sind in einem Blick erfassbar und mit
+  einer Hand einzugeben. Die Adress- und Portangabe entfällt: der Mac meldet sich im Netz
+  (Bonjour), das iPhone sucht ihn.
+- **Was der PIN leistet:** Er wandert in die Ableitung des Sitzungsschlüssels (HKDF über das
+  ECDH-Geheimnis). Zwei Seiten mit unterschiedlichem PIN kommen auf verschiedene Schlüssel —
+  die erste Nachricht scheitert, es entsteht keine Sitzung. Der Mac nimmt also nur Belege von
+  einem Gerät an, das den PIN kennt.
+- **Wie lange er gilt:** Der Mac merkt ihn (UserDefaults `cashcount.transfer.pin`) und behält ihn
+  über Starts hinweg. Ein neuer PIN entsteht nur, wenn er neu erzeugt wird.
+- **Der Port bleibt fest** (54321). Er ist nicht mehr Teil des Codes, hält die Kopplung aber
+  wiederauffindbar.
+
+**Fehlerbild:** Stimmt der PIN nicht, schlägt die Entschlüsselung der ersten Nachricht fehl. Die
+Meldung lautet „Der PIN passt nicht zu diesem Mac.“
+
+**E3 bleibt unberührt:** Der Weg bleibt lokal, der Bildinhalt reist nur zwischen den beiden
+Geräten.
+
+## E14 — Die iPhone-App zeigt die PWA (Ordner `src/`) statt der Desktop-Oberfläche
+
+**Entschieden (12.12.2026):** Die native Hülle liefert nicht mehr die Desktop-Oberfläche aus,
+sondern **die PWA aus `src/`** — dieselbe, die auch auf GitHub Pages läuft. Die App zeigt damit
+dieselben Ansichten wie die Live-Version; die Auswertung der Belege bleibt am Mac.
+
+**Folgen für die App:**
+
+- Der lokale Server hört auf einem **festen Port** (54322). Nur bei gleichem Ursprung
+  (`http://127.0.0.1:54322`) findet die WebView ihren IndexedDB-Bestand wieder — sonst wäre die
+  App nach jedem Start leer. Der Webdatenspeicher bleibt deshalb bestehen statt zu verfallen.
+- Die Auslieferung erlaubt zusätzlich die **GitHub-API** (`connect-src`), damit die PWA ihren
+  Bestand über das private Repository mit dem Mac abgleichen kann.
+- In der App wird der **Service Worker nicht registriert**: die App liefert ihre Dateien aus dem
+  Bundle und ist damit immer aktuell. Im Browser bleibt er der Grund, warum die PWA offline
+  startet.
+- Unter der PWA liegt die native Leiste (Scan, Stand der Belege, Zustand, Menü). Die
+  PWA-Tab-Leiste sitzt darüber.
+
+**Die PWA bekommt die Scan-Funktion.** In der Erfassen-Ansicht steht der Knopf „Beleg
+scannen“. Er ruft über die Brücke (`receipt.scan`) die native Hülle: dort öffnet sich die
+Dokumentenkamera, der Beleg wird aufbereitet und geht an den Mac. Daneben zeigt der Knopf, wie
+viele Belege warten und ob der Mac da ist (`receipt.status`).
+
+**In der Live-Version im Browser bleibt der Knopf verborgen** — dort gibt es keine native
+Kamera und keinen Mac. Der Knopf verspricht nichts, was die Live-Version nicht leisten kann.
+
+**Der Mac bleibt die einzige Stelle, an der ausgewertet wird.** Die App liefert Bild und
+Bestand; die Auswertung (Claude-API, Prüfbildschirm, Buchen) läuft am Mac.
+
 ## Offen
 
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den
@@ -238,10 +298,8 @@ Geräten — nicht ins Ledger, nicht in den Geräte-Sync, nicht in den Export.
   braucht eine eigene Entscheidung (E11).
 - Der **Erwerb des bezahlten Apple-Entwicklerprogramms** — Voraussetzung für Stufe 2 (CloudKit)
   und für Teil E (Developer ID, Notarisierung). Stand 12.12.2026: noch nicht aktiv, die Team-ID
-  ist leer. R8a–R8c (Hülle, VisionKit, lokale Übertragung) laufen ohne Konto.
-- **Multipeer Connectivity ist in macOS/iOS 27 als veraltet markiert** („Use Network Framework
-  instead“). Die App baut und funktioniert, erzeugt aber Deprecation-Warnungen. Ein Nachbau auf
-  das Network-Framework wäre der Ausweichpfad — offen.
+  ist leer. R8a–R8g (Hülle, VisionKit, lokale Übertragung, PWA in der App) laufen ohne Konto.
+  **Eigener nächster Schritt, im Detail: `docs/account/KONTO-NACHSTE-SCHRITTE.md`.**
 - Die **Freigabe des lokalen Netzes** auf einem echten Gerät: das System fragt sie beim ersten
   Verbindungsversuch. Im Simulator lässt sie sich nicht setzen.
 - Der iCloud-Container-Name und die Freigabe der beiden Bundle-IDs im Container
