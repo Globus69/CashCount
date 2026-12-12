@@ -1,6 +1,6 @@
 # Entscheidungen — Belegerfassung
 
-Stand: 11.12.2026 · Branch `receipt-scan` · Geltung für die Iteration „Belegerfassung“
+Stand: 12.12.2026 · Branch `account-prep` · Geltung für die Iteration „Belegerfassung“
 
 ## E1 — Die Auswertung ist plattformneutral, der Mac kommt zuerst
 
@@ -142,6 +142,29 @@ Das ist eine befristete, ausdrückliche Ausnahme von E3 für genau diesen Weg.
 (Continuity Camera) bleiben der direkte Mac-Weg für den Fall, dass das iPhone neben dem Mac
 liegt und die native Hülle noch nicht installiert ist.
 
+## E10 — Die lokale Übertragung: Multipeer, Löschen erst nach der Bestätigung
+
+**Entschieden (12.12.2026):** Stufe 1 von W5 (E9) wird über **Multipeer Connectivity** gebaut:
+der Mac meldet sich als Bonjour-Dienst (`_cc-receipts._tcp`) an, das iPhone sucht ihn und lädt
+ihn ein. Kein Konto, keine Cloud, kein Server — nur das lokale Netz.
+
+**Beleg → Quittung.** Der Beleg wird auf dem iPhone **erst gelöscht, wenn der Mac bestätigt
+hat**, dass er ihn angenommen und abgelegt hat. Bis dahin liegt er auf beiden Geräten: ein
+Verlust ist so nicht möglich, und eine abgebrochene Verbindung kostet nichts.
+
+**Protokoll und Zustand liegen im `CashCountKit`, die Ablage ist injiziert.** Der Ablauf
+(senden, ablegen, bestätigen, löschen) steht damit plattformneutral im Paket und lässt sich
+ohne Geräte prüfen — die Tests setzen eine Attrappe ein. Die Ablage selbst bleibt Sache des
+Empfängers (auf dem Mac der `ReceiptService`).
+
+**Der Mac nimmt jede Einladung an.** Eine alte Verbindung kann noch in der Sitzung stehen,
+obwohl das Gerät längst weg ist; würde der Mac solche Einladungen ablehnen, käme kein Beleg
+mehr an. Jeder Beleg wird einzeln bestätigt, mehrere Geräte stören sich deshalb nicht.
+
+**E3 bleibt unberührt.** Der Bildinhalt reist nur im lokalen Netz vom iPhone zum Mac — nicht
+ins Ledger, nicht in den Geräte-Sync, nicht in den Export. Für den Cloud-Weg (Stufe 2) gilt
+die in E9 ausdrücklich entschiedene Ausnahme.
+
 ## Offen
 
 - Die Anbindung eines fotografierten Belegs an den CSV-Import (Dublettenschutz über den
@@ -150,9 +173,14 @@ liegt und die native Hülle noch nicht installiert ist.
 - Der Probelauf mit 3–5 echten Belegen (Nutzernahme: Continuity Camera).
 - W6 (PWA-Kamera + GitHub-Upload) ist als Alternative zum Cloud-Weg dokumentiert
   (`docs/receipts/UEBERTRAGUNG.md`), aber **nicht entschieden** — der Weg bricht E3 und
-  braucht eine eigene Entscheidung (E10).
+  braucht eine eigene Entscheidung (E11).
 - Der **Erwerb des bezahlten Apple-Entwicklerprogramms** — Voraussetzung für Stufe 2 (CloudKit)
   und für Teil E (Developer ID, Notarisierung). Stand 12.12.2026: noch nicht aktiv, die Team-ID
   ist leer. R8a–R8c (Hülle, VisionKit, lokale Übertragung) laufen ohne Konto.
+- **Multipeer Connectivity ist in macOS/iOS 27 als veraltet markiert** („Use Network Framework
+  instead“). Die App baut und funktioniert, erzeugt aber Deprecation-Warnungen. Ein Nachbau auf
+  das Network-Framework wäre der Ausweichpfad — offen.
+- Die **Freigabe des lokalen Netzes** auf einem echten Gerät: das System fragt sie beim ersten
+  Verbindungsversuch. Im Simulator lässt sie sich nicht setzen.
 - Der iCloud-Container-Name und die Freigabe der beiden Bundle-IDs im Container
   (`de.sws.cashcount.budget` für macOS, `de.sws.cashcount.ios` für iOS) — hängt an Teil E.

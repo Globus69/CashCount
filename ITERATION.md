@@ -81,6 +81,16 @@ VisionKit, die Qualitätsbeurteilung, die Bestätigung und die Aufbereitung (JPE
 Beleg liegt danach lokal in der App und wird gezählt. Die Brücke antwortet weiterhin nur mit
 einem leeren Bestand — Datenhaltung und Übertragung (R8c) folgen.
 
+**Stand 12.12.2026:** **R8c ist umgesetzt** — die Belege gehen vom iPhone über Multipeer
+Connectivity an den Mac: ohne Konto, ohne Cloud, nur im lokalen Netz. Das Protokoll (Beleg,
+Bestätigung, Zustand), der Sender und der Empfänger liegen im `CashCountKit`; die Ablage ist
+injiziert, deshalb lässt sich der Ablauf ohne Geräte prüfen (6 Tests). Der Mac nimmt an, legt
+ab, wertet aus und bestätigt — erst danach löscht das iPhone seine Kopie (Beleg → Quittung).
+Die Leiste zeigt den Stand der Verbindung und hat einen Sendeknopf. End-to-End im Simulator
+geprüft: der Mac hat den Beleg angenommen und abgelegt, das iPhone hat seine Kopie danach
+gelöscht. Offen bleiben die Freigabe des lokalen Netzes am echten Gerät und die Deprecation
+von MultipeerConnectivity in macOS/iOS 27 (Ausweichpfad: Network-Framework).
+
 **Leitplanken:** CloudKit Private Database (kein Dritter) · Bilder verlassen das Gerät nur beim Cloud-Weg und werden nach dem Buchen gelöscht (E3-Ausnahme, ausdrücklich entschieden) · bestehende Tests bleiben grün · kein neues Datenmodell in der PWA · API-Key bleibt in der Keychain, API-Aufrufe ausschließlich in Swift.
 
 Die Iterationsliste steht außerdem in der Mac-App: Navigation -> **TODO**.
