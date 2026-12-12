@@ -93,6 +93,9 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
             bar.onSend = { [weak self] in
                 self?.transfer.sendAll()
             }
+            bar.onConnect = { [weak self] in
+                self?.presentCodeDialog()
+            }
             transfer.onStateChange = { [weak self] state in
                 guard let self else { return }
                 self.transferState = state
@@ -111,6 +114,36 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
         } catch {
             showFailure(error)
         }
+    }
+
+    /// Der Code vom Mac: damit wird der Mac direkt verbunden — ohne Suche im
+    /// Netz. Der Code bleibt gemerkt, nach dem Start muss nichts mehr getan
+    /// werden.
+    private func presentCodeDialog() {
+        let hinweis = "Der Mac zeigt seinen Code im Bereich „Belege“. Code hier\neintragen — oder „Suche im Netz“ wählen."
+        let dialog = UIAlertController(title: "Mit dem Mac verbinden",
+                                       message: hinweis,
+                                       preferredStyle: .alert)
+        dialog.addTextField { [weak self] feld in
+            feld.placeholder = "CC-192.168.1.24-54321-A7B2C3"
+            feld.text = self?.transfer.code
+            feld.autocapitalizationType = .allCharacters
+            feld.autocorrectionType = .no
+            feld.clearButtonMode = .whileEditing
+        }
+        dialog.addAction(UIAlertAction(title: "Verbinden", style: .default) { [weak self, weak dialog] _ in
+            guard let self, let text = dialog?.textFields?.first?.text else { return }
+            do {
+                try self.transfer.setCode(text)
+            } catch {
+                self.scanBar?.show(message: error.localizedDescription)
+            }
+        })
+        dialog.addAction(UIAlertAction(title: "Suche im Netz", style: .default) { [weak self] _ in
+            self?.transfer.clearCode()
+        })
+        dialog.addAction(UIAlertAction(title: "Abbrechen", style: .cancel))
+        present(dialog, animated: true)
     }
 
     /// Nur der eigene Server darf besucht werden - alles andere wird verworfen.

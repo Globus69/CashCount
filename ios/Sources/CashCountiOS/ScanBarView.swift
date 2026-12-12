@@ -12,6 +12,9 @@ final class ScanBarView: UIView {
     var onScan: (() -> Void)?
     /// Wird ausgelöst, wenn der Nutzer die wartenden Belege senden will.
     var onSend: (() -> Void)?
+    /// Wird ausgelöst, wenn der Nutzer die Verbindung zum Mac herstellen will
+    /// (Code eintragen).
+    var onConnect: (() -> Void)?
 
     /// Die Höhe der Leiste.
     static let height: CGFloat = 56
@@ -19,6 +22,7 @@ final class ScanBarView: UIView {
     private let content = UIView()
     private let button = UIButton(type: .system)
     private let status = UILabel()
+    private let linkButton = UIButton(type: .system)
     private let sendButton = UIButton(type: .system)
 
     override init(frame: CGRect) {
@@ -45,6 +49,13 @@ final class ScanBarView: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in self?.onScan?() }, for: .touchUpInside)
 
+        // Der Weg zum Mac ohne Suche: der Code kommt vom Mac.
+        linkButton.setImage(UIImage(systemName: "link"), for: .normal)
+        linkButton.tintColor = .tintColor
+        linkButton.accessibilityLabel = "Verbindung zum Mac (Code)"
+        linkButton.translatesAutoresizingMaskIntoConstraints = false
+        linkButton.addAction(UIAction { [weak self] _ in self?.onConnect?() }, for: .touchUpInside)
+
         sendButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
         sendButton.setTitleColor(.tintColor, for: .normal)
         sendButton.setTitleColor(.tertiaryLabel, for: .disabled)
@@ -68,6 +79,8 @@ final class ScanBarView: UIView {
         // die Statuszeile weicht ihm: sie schrumpft und kuerzt ihren Text.
         sendButton.setContentHuggingPriority(.required, for: .horizontal)
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        linkButton.setContentHuggingPriority(.required, for: .horizontal)
+        linkButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -77,6 +90,7 @@ final class ScanBarView: UIView {
         addSubview(content)
         content.addSubview(button)
         content.addSubview(status)
+        content.addSubview(linkButton)
         content.addSubview(sendButton)
         NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: topAnchor),
@@ -86,8 +100,11 @@ final class ScanBarView: UIView {
             button.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             button.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             status.leadingAnchor.constraint(equalTo: button.trailingAnchor, constant: 8),
-            status.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            status.trailingAnchor.constraint(equalTo: linkButton.leadingAnchor, constant: -6),
             status.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            linkButton.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
+            linkButton.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            linkButton.widthAnchor.constraint(equalToConstant: 28),
             sendButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             sendButton.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             sendButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
