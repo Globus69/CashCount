@@ -200,8 +200,8 @@ Entscheidungen:
 
 ### Abschluss
 
-- [ ] `cd desktop && ./scripts/verify-release.sh` → `STATUS=PASS`
-- [ ] ITERATION.md: Abschnitt „Ordnungsschema“ mit Verweis auf diese Datei; docs/KONZEPT.md: Felder `coicop`, `tags`, `placeIds` im Datenmodell nachtragen
+- [x] `cd desktop && ./scripts/verify-release.sh` → `STATUS=PASS` (12.12.2026)
+- [x] ITERATION.md: Abschnitt „Ordnungsschema“ mit Verweis auf diese Datei; docs/KONZEPT.md: Felder `coicop`, `tags`, `placeIds` im Datenmodell nachtragen
 - [ ] Gerätetest auf dem iPhone (Stefan): Schlagwort erfassen → Sync → Mac zeigt es in „Nach Zweck“ bzw. bei den Schlagworten
 
 ## Bewusst nicht enthalten

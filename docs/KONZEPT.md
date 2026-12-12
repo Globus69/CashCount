@@ -99,6 +99,8 @@ Object Stores:
 }
 ```
 
+**Ordnungsschema (seit 12.12.2026, alle optional):** `categories[].coicop` (COICOP-Abteilung „01“–„13“, Kinder erben vom Elternteil), `transactions[].tags` (höchstens 12 Schlagworte, je 1–40 Zeichen, ohne Dubletten). Am Mac zusätzlich `catalog.merchants[].placeIds` (Orte des iPhones, höchstens 50) und `receipts[].positions[].coicop`. Siehe [UMSETZUNGSPLAN-2026-12-12.md](UMSETZUNGSPLAN-2026-12-12.md).
+
 ### `transfers` (seit DB v2 — Umbuchungen zwischen Konten)
 ```
 {

@@ -172,6 +172,8 @@ private Repo `Globus69/cashcount-daten` ist eingerichtet und läuft.
 
 ## Erledigte Iterationen (Kurzfassung)
 
+- **Ordnungsschema (12.12.2026):** Zweck (COICOP) an Kategorien, Auswertung nach Zweck und Geschäftsart, Orte am Händler, Schlagworte vom iPhone, Zweck-Vorschlag je Belegposition. Plan: [docs/UMSETZUNGSPLAN-2026-12-12.md](docs/UMSETZUNGSPLAN-2026-12-12.md). Gerätetest offen.
+
 ### Iteration 0–3 (2026-06-10) — Grundgerüst & MVP
 PWA-Setup (Manifest, Service-Worker, Icons) · Erfassen/Verlauf/Bearbeiten ·
 eigene Kategorien · wiederkehrende Regeln (täglich/wöchentlich/monatlich) mit
