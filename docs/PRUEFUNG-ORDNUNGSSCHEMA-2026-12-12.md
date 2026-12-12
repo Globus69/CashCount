@@ -73,5 +73,5 @@ Nur lesend geprüft, nichts umgesetzt.
 
 ## Offene Fragen an Stefan (einzeln stellen)
 
-- Korrektur 6: COICOP im Mac-Kern als eigene Kopie (empfohlen) oder per `createRequire` aus `src/`?
+- ~~Korrektur 6~~ **Entschieden 12.12. (Stefan): A** – eigene Kopie `desktop/core/coicop.mjs`, Gleichheitstest gegen `src/js/coicop.js`.
 - Etappe 4 auf `placeIds` umplanen (empfohlen) oder beide Wege getrennt lassen?
