@@ -2,11 +2,11 @@ import Foundation
 
 /// Der Empfänger auf dem Mac: nimmt Belege vom iPhone an.
 ///
-/// Der Mac meldet sich im lokalen Netz an und nimmt ein iPhone an. Die Belege
-/// werden lokal abgelegt und wie ein Bild aus der Zwischenablage ausgewertet —
-/// der Weg zum Prüfbildschirm ist derselbe.
+/// Der Mac meldet sich im lokalen Netz an (Bonjour) und nimmt ein iPhone an.
+/// Die Belege werden lokal abgelegt und wie ein Bild aus der Zwischenablage
+/// ausgewertet — der Weg zum Prüfbildschirm ist derselbe.
 final class MacReceiptTransfer {
-    private let client: MultipeerReceiptTransfer
+    private let client: NetworkReceiptTransfer
     private let receiver: ReceiptTransferReceiver
 
     /// Wird aufgerufen, wenn ein Beleg angenommen wurde (der Name auf dem iPhone).
@@ -20,7 +20,7 @@ final class MacReceiptTransfer {
     /// entscheidet, ob er bestätigt wird.
     init(onImage: @escaping (Data, String) throws -> Void) {
         let rechner = Host.current().localizedName ?? "Mac"
-        client = MultipeerReceiptTransfer(role: .receiver, peerName: "CashCount auf \(rechner)")
+        client = NetworkReceiptTransfer(role: .receiver, peerName: "CashCount auf \(rechner)")
         receiver = ReceiptTransferReceiver(client: client, store: onImage)
     }
 

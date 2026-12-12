@@ -3,7 +3,7 @@ import XCTest
 
 /// Die lokale Übertragung: das Protokoll, das Senden und das Annehmen.
 ///
-/// Die Verbindung selbst (Multipeer) wird nicht getestet — sie braucht ein
+/// Die Verbindung selbst (Netz-Framework) wird nicht getestet — sie braucht ein
 /// zweites Gerät und eine Freigabe für das lokale Netz. Getestet wird, was
 /// daneben passiert: was gesendet wird, was bestätigt wird und was der Mac
 /// mit einer Nachricht macht.

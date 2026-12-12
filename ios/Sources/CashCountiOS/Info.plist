@@ -27,8 +27,8 @@
 	<!-- Die Dokumentenkamera von VisionKit braucht diese Freigabe. -->
 	<key>NSCameraUsageDescription</key>
 	<string>CashCount fotografiert Belege, die auf diesem iPhone erfasst und an die Mac-App übertragen werden.</string>
-	<!-- Multipeer nutzt Bonjour: fuer die Suche nach dem Mac braucht die
-	     App diese Angabe und den Dienst in NSBonjourServices. -->
+	<!-- Die Suche nach dem Mac laeuft ueber Bonjour (Netz-Framework): fuer die
+	     Suche braucht die App diese Angabe und den Dienst in NSBonjourServices. -->
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CashCount sucht den Mac im lokalen Netz, um aufgenommene Belege zu übertragen.</string>
 	<key>NSBonjourServices</key>

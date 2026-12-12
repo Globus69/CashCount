@@ -87,8 +87,8 @@ public enum ReceiptTransferState: Equatable {
 
 /// Die Schnittstelle der Übertragung.
 ///
-/// Im Einsatz ist die Multipeer-Variante. Die Schnittstelle hält den Ablauf
-/// trotzdem prüfbar: die Tests setzen eine Attrappe ein.
+/// Im Einsatz ist die Variante auf Basis des Netz-Frameworks. Die Schnittstelle
+/// hält den Ablauf trotzdem prüfbar: die Tests setzen eine Attrappe ein.
 public protocol ReceiptTransferClient: AnyObject {
     var state: ReceiptTransferState { get }
     /// Wird aufgerufen, wenn sich der Zustand aendert.

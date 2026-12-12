@@ -4,11 +4,11 @@ import UIKit
 
 /// Die Übertragung auf dem iPhone.
 ///
-/// Der Sender sucht den Mac im lokalen Netz und schickt die wartenden Belege,
-/// sobald er sich gemeldet hat. Ein Beleg wird erst gelöscht, wenn der Mac
-/// bestätigt hat, dass er ihn angenommen hat.
+/// Der Sender sucht den Mac im lokalen Netz (Bonjour) und schickt die wartenden
+/// Belege, sobald er sich gemeldet hat. Ein Beleg wird erst gelöscht, wenn der
+/// Mac bestätigt hat, dass er ihn angenommen hat.
 final class TransferController {
-    private let client: MultipeerReceiptTransfer
+    private let client: NetworkReceiptTransfer
     private let sender: ReceiptTransferSender
     private let pending: PendingReceipts
 
@@ -21,7 +21,7 @@ final class TransferController {
 
     init(pending: PendingReceipts) {
         self.pending = pending
-        let client = MultipeerReceiptTransfer(role: .sender, peerName: UIDevice.current.name)
+        let client = NetworkReceiptTransfer(role: .sender, peerName: UIDevice.current.name)
         self.client = client
         sender = ReceiptTransferSender(client: client,
                                         loadPending: { [pending] in
