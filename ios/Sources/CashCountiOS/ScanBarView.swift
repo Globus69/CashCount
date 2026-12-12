@@ -1,7 +1,8 @@
+import CashCountKit
 import UIKit
 
-/// Die native Leiste über der Web-Oberfläche: der Auslöser für den Scan und
-/// der Stand der Belege, die auf die Übertragung warten.
+/// Die native Leiste über der Web-Oberfläche: der Auslöser für den Scan, der
+/// Stand der Belege und der Weg zum Mac.
 ///
 /// Die Leiste sitzt auf dem sicheren Bereich des Bildschirms (oberhalb der
 /// Home-Anzeige). Der Streifen darunter trägt dieselbe Hintergrundfarbe und
@@ -9,6 +10,8 @@ import UIKit
 final class ScanBarView: UIView {
     /// Wird ausgelöst, wenn der Nutzer den Scan startet.
     var onScan: (() -> Void)?
+    /// Wird ausgelöst, wenn der Nutzer die wartenden Belege senden will.
+    var onSend: (() -> Void)?
 
     /// Die Höhe der Leiste.
     static let height: CGFloat = 56
@@ -16,6 +19,7 @@ final class ScanBarView: UIView {
     private let content = UIView()
     private let button = UIButton(type: .system)
     private let status = UILabel()
+    private let sendButton = UIButton(type: .system)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -41,16 +45,39 @@ final class ScanBarView: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addAction(UIAction { [weak self] _ in self?.onScan?() }, for: .touchUpInside)
 
+        sendButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        sendButton.setTitleColor(.tintColor, for: .normal)
+        sendButton.setTitleColor(.tertiaryLabel, for: .disabled)
+        sendButton.translatesAutoresizingMaskIntoConstraints = false
+        sendButton.addAction(UIAction { [weak self] _ in self?.onSend?() }, for: .touchUpInside)
+
+        sendButton.titleLabel?.adjustsFontSizeToFitWidth = true
+        sendButton.titleLabel?.minimumScaleFactor = 0.8
+        sendButton.titleLabel?.lineBreakMode = .byClipping
+
         status.font = .preferredFont(forTextStyle: .footnote)
         status.textColor = .secondaryLabel
-        status.textAlignment = .right
-        status.numberOfLines = 2
+        status.textAlignment = .center
+        status.numberOfLines = 1
+        status.lineBreakMode = .byTruncatingTail
+        status.adjustsFontSizeToFitWidth = true
+        status.minimumScaleFactor = 0.8
         status.translatesAutoresizingMaskIntoConstraints = false
+
+        // Die Leiste ist schmal. Der Sendeknopf darf nie beschneiden werden,
+        // die Statuszeile weicht ihm: sie schrumpft und kuerzt ihren Text.
+        sendButton.setContentHuggingPriority(.required, for: .horizontal)
+        sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        status.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         content.addSubview(button)
         content.addSubview(status)
+        content.addSubview(sendButton)
         NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: topAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -58,22 +85,32 @@ final class ScanBarView: UIView {
             content.bottomAnchor.constraint(equalTo: bottomAnchor),
             button.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             button.centerYAnchor.constraint(equalTo: content.centerYAnchor),
-            status.leadingAnchor.constraint(equalTo: button.trailingAnchor, constant: 12),
-            status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            status.leadingAnchor.constraint(equalTo: button.trailingAnchor, constant: 8),
+            status.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
             status.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            sendButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            sendButton.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            sendButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
         ])
-        update(pending: 0)
+        update(pending: 0, state: .idle)
     }
 
-    /// Der Stand: wie viele Belege warten auf die Übertragung.
-    func update(pending: Int) {
+    /// Der Stand: wie viele Belege warten und ob der Mac da ist.
+    func update(pending: Int, state: ReceiptTransferState) {
         switch pending {
         case 0:
-            status.text = "Kein Beleg wartet"
+            sendButton.setTitle("Senden", for: .normal)
         case 1:
-            status.text = "1 Beleg wartet"
+            sendButton.setTitle("1 senden", for: .normal)
         default:
-            status.text = "\(pending) Belege warten"
+            sendButton.setTitle("\(pending) senden", for: .normal)
         }
+        sendButton.isEnabled = pending > 0 && state == .connected
+        status.text = state.label
+    }
+
+    /// Eine Meldung zum Vorgang (etwa „wird gesendet …“).
+    func show(message: String) {
+        status.text = message
     }
 }

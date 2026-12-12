@@ -1,3 +1,4 @@
+import CashCountKit
 import UIKit
 import WebKit
 
@@ -17,6 +18,8 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
     private var scanBar: ScanBarView?
     private let bridge = IOSBridge()
     private let scanner = ReceiptScanner()
+    private let transfer = TransferController(pending: PendingReceipts())
+    private var transferState: ReceiptTransferState = .idle
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -70,13 +73,30 @@ final class WebHostViewController: UIViewController, WKNavigationDelegate {
             self.webView = webView
             bridge.attach(webView: webView, port: server.port)
             scanner.onChange = { [weak self] count in
-                self?.scanBar?.update(pending: count)
+                guard let self else { return }
+                self.scanBar?.update(pending: count, state: self.transferState)
             }
             bar.onScan = { [weak self] in
                 guard let self else { return }
                 self.scanner.start(from: self)
             }
-            bar.update(pending: scanner.pendingCount())
+            bar.onSend = { [weak self] in
+                self?.transfer.sendAll()
+            }
+            transfer.onStateChange = { [weak self] state in
+                guard let self else { return }
+                self.transferState = state
+                self.scanBar?.update(pending: self.transfer.pendingCount(), state: state)
+            }
+            transfer.onProgress = { [weak self] message in
+                self?.scanBar?.show(message: message)
+            }
+            transfer.onPendingChange = { [weak self] count in
+                guard let self else { return }
+                self.scanBar?.update(pending: count, state: self.transferState)
+            }
+            bar.update(pending: scanner.pendingCount(), state: transferState)
+            transfer.start()
             webView.load(URLRequest(url: entry, cachePolicy: .reloadIgnoringLocalCacheData))
         } catch {
             showFailure(error)

@@ -41,6 +41,25 @@ struct PendingReceipts {
         return contents.filter { $0.hasSuffix(".jpg") }.sorted()
     }
 
+    /// Die wartenden Belege mit ihrem Inhalt - das, was gesendet wird.
+    func pendingFiles() -> [(name: String, data: Data)] {
+        names().compactMap { name in
+            guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)) else { return nil }
+            return (name: name, data: data)
+        }
+    }
+
+    /// Entfernt einen Beleg. Das passiert erst, wenn der Mac bestaetigt hat,
+    /// dass er ihn angenommen und abgelegt hat.
+    func remove(named name: String) throws {
+        guard !name.isEmpty, !name.contains("/"), !name.contains(".."), name.hasSuffix(".jpg") else {
+            throw ReceiptStoreError.invalidName
+        }
+        let url = directory.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.removeItem(at: url)
+    }
+
     var count: Int { names().count }
 
     /// Der Name einer neuen Aufnahme: `beleg-<Kürzel>.jpg`.

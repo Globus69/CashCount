@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		044A578ED67D8D754A586838 /* ScanBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA92BC4297B31CEBFE858F25 /* ScanBarView.swift */; };
+		128443D0C5370F59A526831B /* TransferController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644EE7CF280B7DEABDD744DD /* TransferController.swift */; };
 		1543005138F64D7118FC0DC7 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = 1ED0DD44C5BE050FB0849C39 /* index.html */; };
 		17D122D2F02E87C8AE3E0637 /* CashCountKit in Frameworks */ = {isa = PBXBuildFile; productRef = 324751C0DED251DC4010A8BF /* CashCountKit */; };
 		1B8F9CB0EDD38DFBB40D6818 /* PendingReceipts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4006C13E162F8C090786D5B3 /* PendingReceipts.swift */; };
@@ -59,6 +60,7 @@
 		5902450AC421D13ADEB4D939 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5DF619296518D9A16D14E471 /* ui */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ui; path = ../desktop/ui; sourceTree = SOURCE_ROOT; };
 		61984A8E8AFA758A17E0BEBD /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		644EE7CF280B7DEABDD744DD /* TransferController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferController.swift; sourceTree = "<group>"; };
 		68FD434594BB4CBBDE6FE47B /* CashCountiOSTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CashCountiOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7977856E93F062295B66A4AF /* CashCountiOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CashCountiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		870332FECFEA349C8F220F73 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 				1C07ED671B392B0FB66693C2 /* ScanConfirmationViewController.swift */,
 				AD73A76E0C3673688F039D86 /* ScanQuality.swift */,
 				BB6D7F7A95EDF9802B30E2AD /* SceneDelegate.swift */,
+				644EE7CF280B7DEABDD744DD /* TransferController.swift */,
 				F6C2D0038055469455E37535 /* WebHostViewController.swift */,
 			);
 			path = CashCountiOS;
@@ -366,6 +369,7 @@
 				87D837949E80CE71CB5AD554 /* ScanConfirmationViewController.swift in Sources */,
 				FCCBE588597D25148622DFFD /* ScanQuality.swift in Sources */,
 				88CB6C6D57216AA5E388DF13 /* SceneDelegate.swift in Sources */,
+				128443D0C5370F59A526831B /* TransferController.swift in Sources */,
 				52F3BC7B2C4766870F85A24A /* WebHostViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

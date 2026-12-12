@@ -18,8 +18,12 @@ final class ScanFlowUITests: XCTestCase {
 
         let taste = app.buttons["Beleg scannen"]
         XCTAssertTrue(taste.waitForExistence(timeout: 20), "Die Scan-Leiste muss erscheinen.")
-        XCTAssertTrue(app.staticTexts["Kein Beleg wartet"].exists,
-                      "Die Leiste muss den Stand der wartenden Belege zeigen.")
+        XCTAssertTrue(app.buttons["Senden"].exists, "Die Leiste muss den Weg zum Mac zeigen.")
+
+        // Die Leiste zeigt den Zustand der Verbindung zum Mac.
+        let zustand = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'Mac' OR label == 'Bereit'")).firstMatch
+        XCTAssertTrue(zustand.waitForExistence(timeout: 10),
+                      "Die Leiste muss den Zustand der Verbindung zeigen.")
 
         taste.tap()
 
