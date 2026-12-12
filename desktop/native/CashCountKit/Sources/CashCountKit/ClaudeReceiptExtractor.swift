@@ -68,13 +68,23 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
 
     Die Antwort hat genau diese Form (die Werte sind nur ein Beispiel):
     {"store":"Markt","date":"2026-01-31","totalCents":1250,"currency":"EUR","direction":"expense",
-     "positions":[{"product":"Produktname","originalName":"Originalname","amountCents":500,"quantity":2,"language":"en","confidence":0.8}]}
+     "time":"14:32","address":"Hauptstr. 1, 12345 Musterstadt","paymentMethod":"card","receiptNumber":"0123/45","vatCents":200,"discountCents":50,"depositCents":25,
+     "positions":[{"product":"Produktname","originalName":"Originalname","amountCents":500,"quantity":2,"unit":"piece","vatRatePercent":19,"discountCents":50,"language":"en","confidence":0.8},
+                  {"product":"Pfand","originalName":"PFAND","amountCents":25,"isDeposit":true}]}
 
     - "store" ist der Laden, "date" der Tag als YYYY-MM-DD, "totalCents" die Belegsumme in Cent.
     - "direction" gehoert immer dazu: "expense" (Eingangsrechnung - der Kunde schuldet dem Laden)
       oder "income" (Ausgangsrechnung - das Geschaeft stellt dem Kunden eine Rechnung).
     - Jede lesbare Position auf dem Beleg gehoert in "positions" - die letzte genauso wie die erste,
       und es sind so viele, wie auf dem Beleg stehen. Die Werte im Beispiel sind NICHT die des Belegs.
+    - Weitere Angaben, nur wenn sie auf dem Bon stehen (nichts raten, sonst weglassen):
+      "time" die Uhrzeit als HH:MM, "address" die Anschrift des Geschaefts, "paymentMethod" die Zahlart
+      ("cash" bar, "card" Karte, "other" sonst), "receiptNumber" die Bon- oder Belegnummer,
+      "vatCents" die enthaltene MwSt. gesamt in Cent, "discountCents" die Rabatte gesamt und "depositCents"
+      das Pfand gesamt, beides als positive Centbetraege.
+    - Je Position, wenn angegeben: "unit" die Einheit zur Menge ("piece", "kg", "g", "l" oder "ml"),
+      "vatRatePercent" der MwSt.-Satz in Prozent (zum Beispiel 7 oder 19), "discountCents" der Rabatt
+      auf die Position als positiver Centbetrag, "isDeposit": true bei einer Pfandzeile.
     - Fehlt eine Angabe, lasse das Feld weg - schreibe kein null und keine leere Liste. Ausnahme: "originalName" steht immer da.
     """
 
@@ -90,6 +100,13 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
             "totalCents": ["type": "integer"],
             "currency": ["type": "string"],
             "direction": ["type": "string", "enum": ["expense", "income"]],
+            "time": ["type": "string"],
+            "address": ["type": "string"],
+            "paymentMethod": ["type": "string", "enum": ["cash", "card", "other"]],
+            "receiptNumber": ["type": "string"],
+            "vatCents": ["type": "integer"],
+            "discountCents": ["type": "integer"],
+            "depositCents": ["type": "integer"],
             "positions": [
                 "type": "array",
                 "items": [
@@ -104,6 +121,10 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                         "language": ["type": "string"],
                         "confidence": ["type": "number"],
                         "categoryHint": ["type": "string"],
+                        "unit": ["type": "string", "enum": ["piece", "kg", "g", "l", "ml"]],
+                        "vatRatePercent": ["type": "number"],
+                        "discountCents": ["type": "integer"],
+                        "isDeposit": ["type": "boolean"],
                     ],
                     "required": ["product", "originalName", "amountCents"],
                 ],
@@ -123,6 +144,10 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         var language: String?
         var confidence: Double?
         var categoryHint: String?
+        var unit: String?
+        var vatRatePercent: Double?
+        var discountCents: Int?
+        var isDeposit: Bool?
     }
 
     private struct RawExtraction: Decodable {
@@ -132,6 +157,39 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
         var currency: String?
         var direction: String?
         var positions: [RawPosition]
+        var time: String?
+        var address: String?
+        var paymentMethod: String?
+        var receiptNumber: String?
+        var vatCents: Int?
+        var discountCents: Int?
+        var depositCents: Int?
+    }
+
+    /// Text trimmen und kuerzen; leer wird zu nil.
+    private static func cleanText(_ value: String?, max: Int) -> String? {
+        guard let value else { return nil }
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : String(text.prefix(max))
+    }
+
+    /// Nur "HH:MM" von 00:00 bis 23:59.
+    private static func cleanTime(_ value: String?) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              text.range(of: "^([01][0-9]|2[0-3]):[0-5][0-9]$", options: .regularExpression) != nil else { return nil }
+        return text
+    }
+
+    /// Centbetrag nur, wenn nicht negativ.
+    private static func cleanCents(_ value: Int?) -> Int? {
+        guard let value, value >= 0 else { return nil }
+        return value
+    }
+
+    /// Satz 0 bis 100, auf hoechstens zwei Nachkommastellen gerundet.
+    private static func cleanRate(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value >= 0, value <= 100 else { return nil }
+        return (value * 100).rounded() / 100
     }
 
     private let configuration: Configuration
@@ -377,7 +435,11 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                               unitPriceCents: position.unitPriceCents,
                               language: position.language,
                               confidence: position.confidence ?? 1,
-                              categoryHint: position.categoryHint)
+                              categoryHint: position.categoryHint,
+                              unit: position.unit.flatMap { ["piece", "kg", "g", "l", "ml"].contains($0) ? $0 : nil },
+                              vatRatePercent: ClaudeReceiptExtractor.cleanRate(position.vatRatePercent),
+                              discountCents: ClaudeReceiptExtractor.cleanCents(position.discountCents),
+                              isDeposit: position.isDeposit == true ? true : nil)
         }
         guard !positions.isEmpty else {
             throw ReceiptExtractionError.invalidResponse("auf dem Beleg wurde keine Position gelesen")
@@ -389,6 +451,13 @@ public struct ClaudeReceiptExtractor: ReceiptExtractor {
                                  totalCents: raw.totalCents,
                                  currency: raw.currency ?? "EUR",
                                  direction: direction,
-                                 positions: positions)
+                                 positions: positions,
+                                 time: ClaudeReceiptExtractor.cleanTime(raw.time),
+                                 address: ClaudeReceiptExtractor.cleanText(raw.address, max: 200),
+                                 paymentMethod: raw.paymentMethod.flatMap { ["cash", "card", "other"].contains($0) ? $0 : nil },
+                                 receiptNumber: ClaudeReceiptExtractor.cleanText(raw.receiptNumber, max: 60),
+                                 vatCents: ClaudeReceiptExtractor.cleanCents(raw.vatCents),
+                                 discountCents: ClaudeReceiptExtractor.cleanCents(raw.discountCents),
+                                 depositCents: ClaudeReceiptExtractor.cleanCents(raw.depositCents))
     }
 }

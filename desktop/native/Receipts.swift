@@ -277,6 +277,13 @@ final class ReceiptService {
         if let date = extraction.date { out["date"] = date }
         if let total = extraction.totalCents { out["totalCents"] = total }
         if let direction = extraction.direction { out["direction"] = direction }
+        if let time = extraction.time { out["time"] = time }
+        if let address = extraction.address { out["address"] = address }
+        if let method = extraction.paymentMethod { out["paymentMethod"] = method }
+        if let number = extraction.receiptNumber { out["receiptNumber"] = number }
+        if let vat = extraction.vatCents { out["vatCents"] = vat }
+        if let discount = extraction.discountCents { out["discountCents"] = discount }
+        if let deposit = extraction.depositCents { out["depositCents"] = deposit }
         out["positions"] = extraction.positions.map { position -> [String: Any] in
             var row: [String: Any] = ["product": position.product, "amountCents": position.amountCents,
                                       "confidence": position.confidence]
@@ -285,6 +292,10 @@ final class ReceiptService {
             if let unit = position.unitPriceCents { row["unitPriceCents"] = unit }
             if let language = position.language { row["language"] = language }
             if let hint = position.categoryHint { row["categoryHint"] = hint }
+            if let unit = position.unit { row["unit"] = unit }
+            if let rate = position.vatRatePercent { row["vatRatePercent"] = rate }
+            if let discount = position.discountCents { row["discountCents"] = discount }
+            if position.isDeposit == true { row["isDeposit"] = true }
             return row
         }
         return out

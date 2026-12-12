@@ -16,6 +16,47 @@ const MAX_STORE = 120;
 const MAX_PRODUCT = 120;
 const MAX_ORIGINAL = 200;
 const MAX_PHOTO_NAME = 200;
+const MAX_ADDRESS = 200;
+const MAX_RECEIPT_NUMBER = 60;
+const PAYMENT_METHODS = ['cash', 'card', 'other'];
+const POSITION_UNITS = ['piece', 'kg', 'g', 'l', 'ml'];
+
+const isBlank = value => value === undefined || value === null || (typeof value === 'string' && !value.trim());
+
+/**
+ * Die optionalen Belegangaben (Uhrzeit, Anschrift, Zahlart, Belegnummer, MwSt.,
+ * Rabatt, Pfand). Fehlt eine Angabe, wird das Feld weggelassen; ein ungueltiger
+ * Wert bricht mit einer verstaendlichen Meldung ab. Mit `clear` entfernt eine
+ * leere Angabe ein vorhandenes Feld (Bearbeiten).
+ */
+const applyReceiptExtras = (target, source, clear = false) => {
+  const set = (key, produce) => {
+    if (source?.[key] === undefined) return;
+    if (isBlank(source[key])) { if (clear) delete target[key]; return; }
+    target[key] = produce(source[key]);
+  };
+  set('time', value => {
+    if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim())) fail('Die Uhrzeit muss im Format HH:MM zwischen 00:00 und 23:59 stehen.');
+    return value.trim();
+  });
+  set('address', value => {
+    const text = trimmed(value, MAX_ADDRESS);
+    if (!text) fail('Die Anschrift darf hoechstens ' + MAX_ADDRESS + ' Zeichen lang sein.');
+    return text;
+  });
+  set('paymentMethod', value => {
+    if (!PAYMENT_METHODS.includes(value)) fail('Die Zahlart muss Bar, Karte oder Sonstige sein.');
+    return value;
+  });
+  set('receiptNumber', value => {
+    const text = trimmed(value, MAX_RECEIPT_NUMBER);
+    if (!text) fail('Die Belegnummer darf hoechstens ' + MAX_RECEIPT_NUMBER + ' Zeichen lang sein.');
+    return text;
+  });
+  set('vatCents', value => checkCents(value, 'Die enthaltene MwSt.'));
+  set('discountCents', value => checkCents(value, 'Der Rabatt'));
+  set('depositCents', value => checkCents(value, 'Das Pfand'));
+};
 
 const fail = message => { throw new Error(message); };
 
@@ -97,6 +138,21 @@ const normalizePosition = (position, index) => {
     if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) fail(where + ': Konfidenz muss zwischen 0 und 1 liegen.');
     out.confidence = confidence;
   }
+  if (!isBlank(position.unit)) {
+    if (!POSITION_UNITS.includes(position.unit)) fail(where + ': Einheit muss Stueck, kg, g, l oder ml sein.');
+    out.unit = position.unit;
+  }
+  if (!isBlank(position.vatRatePercent)) {
+    const rate = position.vatRatePercent;
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 100 || Math.abs(rate * 100 - Math.round(rate * 100)) > 1e-6)
+      fail(where + ': Der MwSt.-Satz muss zwischen 0 und 100 liegen, mit hoechstens zwei Nachkommastellen.');
+    out.vatRatePercent = rate;
+  }
+  if (!isBlank(position.discountCents)) out.discountCents = checkCents(position.discountCents, where + ': Rabatt');
+  if (position.isDeposit !== undefined && position.isDeposit !== null) {
+    if (typeof position.isDeposit !== 'boolean') fail(where + ': Pfand muss ja oder nein sein.');
+    if (position.isDeposit) out.isDeposit = true;
+  }
   return out;
 };
 
@@ -125,6 +181,7 @@ export function createReceipt(data, input) {
   };
   const photoFileName = trimmed(input?.photoFileName, MAX_PHOTO_NAME);
   if (photoFileName) receipt.photoFileName = photoFileName;
+  applyReceiptExtras(receipt, input);
   root.receipts.push(receipt);
   return normalizeDesktopData(root);
 }
@@ -147,6 +204,7 @@ export function updateReceipt(data, receiptId, patch) {
   if (patch?.totalCents !== undefined) receipt.totalCents = checkCents(patch.totalCents, 'Die Belegsumme');
   if (patch?.source !== undefined && RECEIPT_SOURCES.includes(patch.source)) receipt.source = patch.source;
   if (patch?.direction !== undefined && RECEIPT_DIRECTIONS.includes(patch.direction)) receipt.direction = patch.direction;
+  applyReceiptExtras(receipt, patch, true);
   if (patch?.positions !== undefined) {
     const positions = Array.isArray(patch.positions) ? patch.positions : [];
     if (!positions.length) fail('Ein Beleg braucht mindestens eine Position.');

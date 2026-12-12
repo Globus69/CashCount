@@ -140,10 +140,12 @@ enum NativeJSON {
         }
         guard let rows = rawReceipts as? [Any] else { throw bad("kein Array") }
         let allowed: Set<String> = ["id", "date", "store", "currency", "totalCents", "source", "direction",
-                                    "photoFileName", "fingerprint", "bookedAt", "accountId", "positions"]
+                                    "photoFileName", "fingerprint", "bookedAt", "accountId", "positions",
+                                    "time", "address", "paymentMethod", "receiptNumber",
+                                    "vatCents", "discountCents", "depositCents"]
         let positionAllowed: Set<String> = ["id", "product", "originalName", "language", "qty",
                                             "unitPriceCents", "amountCents", "categoryId", "categoryIds",
-                                            "confidence", "transactionId"]
+                                            "confidence", "transactionId", "unit", "vatRatePercent", "discountCents", "isDeposit"]
         var seenIds = Set<String>()
         for raw in rows {
             guard let receipt = raw as? [String: Any] else { throw bad("Eintrag ist kein Objekt") }
@@ -169,6 +171,18 @@ enum NativeJSON {
                 guard let text = value as? String, !text.isEmpty else { throw bad("bookedAt") }
             }
             try optional(receipt, "accountId") { _ = try trimmed($0, max: Int.max, "accountId") }
+            try optional(receipt, "time") { value in
+                guard let text = value as? String,
+                      text.range(of: "^([01][0-9]|2[0-3]):[0-5][0-9]$", options: .regularExpression) != nil else { throw bad("time") }
+            }
+            try optional(receipt, "address") { _ = try trimmed($0, max: 200, "address") }
+            try optional(receipt, "paymentMethod") { value in
+                guard let text = value as? String, ["cash", "card", "other"].contains(text) else { throw bad("paymentMethod") }
+            }
+            try optional(receipt, "receiptNumber") { _ = try trimmed($0, max: 60, "receiptNumber") }
+            try optional(receipt, "vatCents") { try centsValue($0, positive: false, "vatCents") }
+            try optional(receipt, "discountCents") { try centsValue($0, positive: false, "discountCents") }
+            try optional(receipt, "depositCents") { try centsValue($0, positive: false, "depositCents") }
             guard let positions = receipt["positions"] as? [Any] else { throw bad("positions") }
             guard !positions.isEmpty, positions.count <= 200 else { throw bad("positions") }
             var seenPositionIds = Set<String>()
@@ -212,6 +226,25 @@ enum NativeJSON {
                     guard d.isFinite, d >= 0, d <= 1 else { throw bad("Position: confidence") }
                 }
                 try optional(position, "transactionId") { _ = try trimmed($0, max: Int.max, "Position: transactionId") }
+                try optional(position, "unit") { value in
+                    guard let text = value as? String, ["piece", "kg", "g", "l", "ml"].contains(text) else { throw bad("Position: unit") }
+                }
+                try optional(position, "vatRatePercent") { value in
+                    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+                        throw bad("Position: vatRatePercent")
+                    }
+                    let d = number.doubleValue
+                    guard d.isFinite, d >= 0, d <= 100, abs(d * 100 - (d * 100).rounded()) < 0.000001 else {
+                        throw bad("Position: vatRatePercent")
+                    }
+                }
+                try optional(position, "discountCents") { try centsValue($0, positive: false, "Position: discountCents") }
+                try optional(position, "isDeposit") { value in
+                    // Nur true wird gespeichert; false oder Zahlen sind ungueltig.
+                    guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(), number.boolValue else {
+                        throw bad("Position: isDeposit")
+                    }
+                }
             }
         }
     }

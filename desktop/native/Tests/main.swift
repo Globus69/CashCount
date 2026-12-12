@@ -684,6 +684,38 @@ rejects("Beleg mit ungueltiger Buchungsart abgewiesen", message: receiptStructur
     try store.save(receiptRoot([receipt]))
 }
 
+// Belegdetails (B1): neue optionale Felder, Werte nach Feldvertrag.
+var detailReceipt = validReceipt
+detailReceipt["time"] = "14:32"
+detailReceipt["address"] = "Hauptstr. 1, 12345 Musterstadt"
+detailReceipt["paymentMethod"] = "card"
+detailReceipt["receiptNumber"] = "0123/45"
+detailReceipt["vatCents"] = 20
+detailReceipt["discountCents"] = 0
+detailReceipt["depositCents"] = 25
+detailReceipt["positions"] = [["id": "p1", "product": "Milch", "amountCents": 129, "unit": "piece",
+                               "vatRatePercent": 7, "discountCents": 10, "isDeposit": true]]
+try store.save(receiptRoot([detailReceipt]))
+check((try store.load()?["receipts"] as? [[String: Any]])?[0]["paymentMethod"] as? String == "card", "Beleg mit Detailfeldern erhalten")
+for (name, key, value) in [("time", "time", "24:00"), ("paymentMethod", "paymentMethod", "bitcoin"),
+                           ("vatCents", "vatCents", -1), ("address", "address", ""),
+                           ("receiptNumber", "receiptNumber", String(repeating: "x", count: 61))] as [(String, String, Any)] {
+    rejects("Beleg mit ungueltigem \(name) abgewiesen", message: receiptStructural) {
+        var receipt = validReceipt
+        receipt[key] = value
+        try store.save(receiptRoot([receipt]))
+    }
+}
+for (name, key, value) in [("unit", "unit", "bunch"), ("vatRatePercent", "vatRatePercent", 101),
+                           ("vatRatePercent Nachkomma", "vatRatePercent", 7.123), ("discountCents", "discountCents", -5),
+                           ("isDeposit false", "isDeposit", false)] as [(String, String, Any)] {
+    rejects("Position mit ungueltigem \(name) abgewiesen", message: receiptStructural) {
+        var receipt = validReceipt
+        receipt["positions"] = [["id": "p1", "product": "Milch", "amountCents": 129, key: value]]
+        try store.save(receiptRoot([receipt]))
+    }
+}
+
 // S1: Vorgängerversionen (backups/) und Quarantäne; S2: Temp-Reste. Nur Testordner.
 let genStore = NativeStore(directory: sandbox.appendingPathComponent("generations"))
 try genStore.save(empty)

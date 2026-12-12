@@ -32,10 +32,19 @@ public struct ExtractedPosition: Codable, Equatable {
     public var confidence: Double
     /// Ein unverbindlicher Kategorievorschlag aus dem Beleg.
     public var categoryHint: String?
+    /// Die Einheit zur Menge: "piece", "kg", "g", "l" oder "ml".
+    public var unit: String?
+    /// Der MwSt.-Satz in Prozent (0 bis 100), wenn auf dem Beleg angegeben.
+    public var vatRatePercent: Double?
+    /// Der Rabatt auf diese Position in Cent (positiver Betrag).
+    public var discountCents: Int?
+    /// true bei einer Pfandposition; sonst nil.
+    public var isDeposit: Bool?
 
     public init(product: String, originalName: String? = nil, amountCents: Int, quantity: Double? = nil,
                 unitPriceCents: Int? = nil, language: String? = nil, confidence: Double = 1,
-                categoryHint: String? = nil) {
+                categoryHint: String? = nil, unit: String? = nil, vatRatePercent: Double? = nil,
+                discountCents: Int? = nil, isDeposit: Bool? = nil) {
         self.product = product
         self.originalName = originalName
         self.amountCents = amountCents
@@ -44,6 +53,10 @@ public struct ExtractedPosition: Codable, Equatable {
         self.language = language
         self.confidence = confidence
         self.categoryHint = categoryHint
+        self.unit = unit
+        self.vatRatePercent = vatRatePercent
+        self.discountCents = discountCents
+        self.isDeposit = isDeposit
     }
 }
 
@@ -59,15 +72,39 @@ public struct ReceiptExtraction: Codable, Equatable {
     /// (Ausgangsrechnung). Fehlt sie, ist der Beleg eine Ausgabe.
     public var direction: String?
     public var positions: [ExtractedPosition]
+    /// Die Uhrzeit vom Bon als "HH:MM".
+    public var time: String?
+    /// Die Anschrift des Geschaefts vom Bon.
+    public var address: String?
+    /// Die Zahlart: "cash", "card" oder "other".
+    public var paymentMethod: String?
+    /// Die Bon- oder Belegnummer.
+    public var receiptNumber: String?
+    /// Die enthaltene MwSt. gesamt in Cent.
+    public var vatCents: Int?
+    /// Die Rabatte gesamt in Cent (positiver Betrag).
+    public var discountCents: Int?
+    /// Das Pfand gesamt in Cent (positiver Betrag).
+    public var depositCents: Int?
 
     public init(store: String, date: String? = nil, totalCents: Int? = nil, currency: String = "EUR",
-                direction: String? = nil, positions: [ExtractedPosition]) {
+                direction: String? = nil, positions: [ExtractedPosition],
+                time: String? = nil, address: String? = nil, paymentMethod: String? = nil,
+                receiptNumber: String? = nil, vatCents: Int? = nil, discountCents: Int? = nil,
+                depositCents: Int? = nil) {
         self.store = store
         self.date = date
         self.totalCents = totalCents
         self.currency = currency
         self.direction = direction
         self.positions = positions
+        self.time = time
+        self.address = address
+        self.paymentMethod = paymentMethod
+        self.receiptNumber = receiptNumber
+        self.vatCents = vatCents
+        self.discountCents = discountCents
+        self.depositCents = depositCents
     }
 
     /// Die Summe der gelesenen Positionen in Cent.

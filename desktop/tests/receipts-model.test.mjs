@@ -86,3 +86,48 @@ test('Eine ungueltige Buchungsart wird abgewiesen', () => {
   root.receipts = [receipt({ direction: 'beides' })];
   assert.throws(() => normalizeDesktopData(root), /ENUM/);
 });
+
+const detailed = () => receipt({
+  time: '09:30', address: 'Beispielweg 1', paymentMethod: 'cash', receiptNumber: 'B-1',
+  vatCents: 20, discountCents: 10, depositCents: 25,
+  positions: [{ id: 'p1', product: 'Milch', amountCents: 129, unit: 'l', vatRatePercent: 7, discountCents: 5, isDeposit: true }],
+});
+
+test('Ein Beleg mit allen neuen Einzelheiten wird angenommen', () => {
+  const root = withLedger();
+  root.receipts = [detailed()];
+  const r = normalizeDesktopData(root).receipts[0];
+  assert.equal(r.time, '09:30');
+  assert.equal(r.paymentMethod, 'cash');
+  assert.equal(r.positions[0].unit, 'l');
+  assert.equal(r.positions[0].vatRatePercent, 7);
+  assert.equal(r.positions[0].isDeposit, true);
+});
+
+test('Ungueltige neue Beleg- und Positionsfelder werden abgewiesen', () => {
+  const badReceipt = [
+    { time: '24:00' }, { time: '9:30' }, { address: '' }, { address: 'x'.repeat(201) },
+    { paymentMethod: 'bitcoin' }, { receiptNumber: ' B1' }, { vatCents: -1 }, { discountCents: 1.5 }, { depositCents: -5 },
+  ];
+  for (const patch of badReceipt) {
+    const root = withLedger();
+    root.receipts = [receipt(patch)];
+    assert.throws(() => normalizeDesktopData(root), /./, JSON.stringify(patch));
+  }
+  const badPosition = [
+    { unit: 'lb' }, { vatRatePercent: 101 }, { vatRatePercent: 7.123 }, { discountCents: -1 }, { isDeposit: false },
+  ];
+  for (const patch of badPosition) {
+    const root = withLedger();
+    root.receipts = [receipt({ positions: [{ id: 'p1', product: 'Milch', amountCents: 129, ...patch }] })];
+    assert.throws(() => normalizeDesktopData(root), /./, JSON.stringify(patch));
+  }
+});
+
+test('Die Desktop-Budgetdatei traegt die neuen Belegfelder', () => {
+  const root = withLedger();
+  root.receipts = [detailed()];
+  const part = budgetPart(normalizeDesktopData(root));
+  assert.equal(part.receipts[0].receiptNumber, 'B-1');
+  assert.equal(part.receipts[0].positions[0].discountCents, 5);
+});

@@ -279,6 +279,72 @@ final class ClaudeReceiptExtractorTests: XCTestCase {
         XCTAssertNil(result.direction)
     }
 
+    private func extractRaw(_ inner: String) async throws -> ReceiptExtraction {
+        let object: [String: Any] = ["content": [["type": "text", "text": inner]]]
+        let payload = String(data: try JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        let transport = MockTransport()
+        transport.responses = [response(payload)]
+        return try await extractor(transport).extract(image)
+    }
+
+    func testLiestDieBelegdetails() async throws {
+        let result = try await extractRaw(#"{"store":"Rewe","time":" 14:32 ","address":"  Hauptstr. 1, 12345 Musterstadt ","paymentMethod":"card","receiptNumber":"0123/45","vatCents":200,"discountCents":50,"depositCents":25,"positions":[{"product":"Milch","amountCents":129,"quantity":1.5,"unit":"kg","vatRatePercent":7,"discountCents":10},{"product":"Pfand","amountCents":25,"isDeposit":true}]}"#)
+        XCTAssertEqual(result.time, "14:32")
+        XCTAssertEqual(result.address, "Hauptstr. 1, 12345 Musterstadt")
+        XCTAssertEqual(result.paymentMethod, "card")
+        XCTAssertEqual(result.receiptNumber, "0123/45")
+        XCTAssertEqual(result.vatCents, 200)
+        XCTAssertEqual(result.discountCents, 50)
+        XCTAssertEqual(result.depositCents, 25)
+        XCTAssertEqual(result.positions[0].unit, "kg")
+        XCTAssertEqual(result.positions[0].vatRatePercent, 7)
+        XCTAssertEqual(result.positions[0].discountCents, 10)
+        XCTAssertNil(result.positions[0].isDeposit)
+        XCTAssertEqual(result.positions[1].isDeposit, true)
+    }
+
+    func testUngueltigeBelegdetailsWerdenVerworfen() async throws {
+        let result = try await extractRaw(#"{"store":"Rewe","time":"25:99","address":"   ","paymentMethod":"bitcoin","receiptNumber":"","vatCents":-5,"discountCents":-1,"depositCents":-2,"positions":[{"product":"Milch","amountCents":129,"unit":"bunch","vatRatePercent":150,"discountCents":-3,"isDeposit":false}]}"#)
+        XCTAssertNil(result.time)
+        XCTAssertNil(result.address)
+        XCTAssertNil(result.paymentMethod)
+        XCTAssertNil(result.receiptNumber)
+        XCTAssertNil(result.vatCents)
+        XCTAssertNil(result.discountCents)
+        XCTAssertNil(result.depositCents)
+        let position = result.positions[0]
+        XCTAssertNil(position.unit)
+        XCTAssertNil(position.vatRatePercent)
+        XCTAssertNil(position.discountCents)
+        XCTAssertNil(position.isDeposit)
+    }
+
+    func testLangeTexteWerdenGekuerzt() async throws {
+        let long = String(repeating: "a", count: 300)
+        let result = try await extractRaw("{\"store\":\"Rewe\",\"address\":\"\(long)\",\"receiptNumber\":\"\(long)\",\"positions\":[{\"product\":\"Milch\",\"amountCents\":129}]}")
+        XCTAssertEqual(result.address?.count, 200)
+        XCTAssertEqual(result.receiptNumber?.count, 60)
+    }
+
+    func testDasSchemaEnthaeltDieBelegdetails() throws {
+        let schema = ClaudeReceiptExtractor.schema
+        let properties = schema["properties"] as? [String: Any] ?? [:]
+        for key in ["time", "address", "paymentMethod", "receiptNumber", "vatCents", "discountCents", "depositCents"] {
+            XCTAssertNotNil(properties[key], key)
+        }
+        let method = properties["paymentMethod"] as? [String: Any] ?? [:]
+        XCTAssertEqual(method["enum"] as? [String], ["cash", "card", "other"])
+        XCTAssertEqual(schema["required"] as? [String], ["store", "positions", "direction"])
+        let items = (properties["positions"] as? [String: Any])?["items"] as? [String: Any] ?? [:]
+        let itemProps = items["properties"] as? [String: Any] ?? [:]
+        for key in ["unit", "vatRatePercent", "discountCents", "isDeposit"] { XCTAssertNotNil(itemProps[key], key) }
+        let unit = itemProps["unit"] as? [String: Any] ?? [:]
+        XCTAssertEqual(unit["enum"] as? [String], ["piece", "kg", "g", "l", "ml"])
+        XCTAssertEqual(items["required"] as? [String], ["product", "originalName", "amountCents"])
+        XCTAssertEqual(items["additionalProperties"] as? Bool, false)
+        XCTAssertTrue(ClaudeReceiptExtractor.prompt.contains("isDeposit"))
+    }
+
     func testDasSchemaVerlangtOriginalName() throws {
         let properties = ClaudeReceiptExtractor.schema["properties"] as? [String: Any] ?? [:]
         let positions = properties["positions"] as? [String: Any] ?? [:]

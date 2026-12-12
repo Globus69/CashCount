@@ -232,3 +232,66 @@ test('Die Auswertung trennt Ausgaben und Einnahmen', async () => {
   assert.equal(summary.totals.amountCents, 5158);
   assert.equal(summary.receipts.find(row => row.id === 'receipt-2').direction, 'income');
 });
+
+test('Neue Einzelheiten von Beleg und Position werden gespeichert und normalisiert', () => {
+  const next = createReceipt(fixture(), {
+    id: 'receipt-x', date: '2026-03-10', store: 'Lidl', totalCents: 129, source: 'manual',
+    time: '07:05', address: '  Beispielweg 1  ', paymentMethod: 'card', receiptNumber: ' 42 ',
+    vatCents: 8, discountCents: 0, depositCents: 25,
+    positions: [{ ...position('Milch', 129), unit: 'l', vatRatePercent: 7, discountCents: 10, isDeposit: true }],
+  });
+  const r = next.receipts[0];
+  assert.equal(r.time, '07:05');
+  assert.equal(r.address, 'Beispielweg 1');
+  assert.equal(r.receiptNumber, '42');
+  assert.equal(r.paymentMethod, 'card');
+  assert.equal(r.vatCents, 8);
+  assert.equal(r.discountCents, 0);
+  assert.equal(r.depositCents, 25);
+  assert.deepEqual([r.positions[0].unit, r.positions[0].vatRatePercent, r.positions[0].discountCents, r.positions[0].isDeposit], ['l', 7, 10, true]);
+});
+
+test('Leere Angaben werden weggelassen, isDeposit false wird nicht gespeichert', () => {
+  const next = createReceipt(fixture(), {
+    id: 'receipt-y', date: '2026-03-10', store: 'Lidl', totalCents: 129, source: 'manual',
+    time: '', address: null, paymentMethod: undefined, receiptNumber: '  ',
+    positions: [{ ...position('Milch', 129), unit: '', vatRatePercent: null, isDeposit: false }],
+  });
+  const r = next.receipts[0];
+  for (const key of ['time', 'address', 'paymentMethod', 'receiptNumber', 'vatCents']) assert.equal(key in r, false, key);
+  for (const key of ['unit', 'vatRatePercent', 'discountCents', 'isDeposit']) assert.equal(key in r.positions[0], false, key);
+});
+
+test('Ungueltige neue Angaben brechen mit deutscher Meldung ab', () => {
+  const make = extra => () => createReceipt(fixture(), {
+    date: '2026-03-10', store: 'Lidl', totalCents: 129, positions: [position('Milch', 129)], ...extra,
+  });
+  assert.throws(make({ time: '25:61' }), /Uhrzeit/);
+  assert.throws(make({ paymentMethod: 'bitcoin' }), /Zahlart/);
+  assert.throws(make({ address: 'x'.repeat(201) }), /Anschrift/);
+  assert.throws(make({ receiptNumber: 'x'.repeat(61) }), /Belegnummer/);
+  assert.throws(make({ vatCents: -1 }), /MwSt/);
+  assert.throws(make({ discountCents: 1.5 }), /Rabatt/);
+  assert.throws(make({ depositCents: -3 }), /Pfand/);
+  const pos = extra => make({ positions: [{ ...position('Milch', 129), ...extra }] });
+  assert.throws(pos({ unit: 'lb' }), /Einheit/);
+  assert.throws(pos({ vatRatePercent: 101 }), /MwSt/);
+  assert.throws(pos({ vatRatePercent: 7.123 }), /MwSt/);
+  assert.throws(pos({ discountCents: -1 }), /Rabatt/);
+  assert.throws(pos({ isDeposit: 'ja' }), /Pfand/);
+});
+
+test('Bearbeiten aendert und entfernt die neuen Angaben, Buchen behaelt sie', async () => {
+  let data = createReceipt(fixture(), {
+    id: 'receipt-z', date: '2026-03-10', store: 'Lidl', totalCents: 129, time: '10:00', paymentMethod: 'cash',
+    positions: [{ ...position('Milch', 129), unit: 'l' }],
+  });
+  data = updateReceipt(data, 'receipt-z', { time: '11:15', paymentMethod: '', receiptNumber: 'N1' });
+  assert.equal(data.receipts[0].time, '11:15');
+  assert.equal('paymentMethod' in data.receipts[0], false);
+  assert.equal(data.receipts[0].receiptNumber, 'N1');
+  assert.throws(() => updateReceipt(data, 'receipt-z', { time: 'abc' }), /Uhrzeit/);
+  const booked = await bookReceipt(data, 'receipt-z', { accountId: 'bank' });
+  assert.equal(booked.data.receipts[0].time, '11:15');
+  assert.equal(booked.data.receipts[0].positions[0].unit, 'l');
+});

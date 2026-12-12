@@ -577,7 +577,7 @@ export function normalizeDesktopData(input) {
   // Kategorie und Buchung einer Position sind Provenienz und werden bewusst
   // NICHT auf Existenz geprueft: eine geloeschte Kategorie oder Buchung macht
   // den Beleg wirkungslos, aber nicht ungueltig (Muster importRules).
-  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','positions'],(r,p) => {
+  rows(d.receipts,'receipts','id',['id','date','store','currency','totalCents','source','direction','photoFileName','fingerprint','bookedAt','accountId','time','address','paymentMethod','receiptNumber','vatCents','discountCents','depositCents','positions'],(r,p) => {
     id(r.id,`${p}.id`);
     day(r.date,`${p}.date`);
     trimmedText(120)(r.store,`${p}.store`);
@@ -593,6 +593,13 @@ export function normalizeDesktopData(input) {
     optional(r,'fingerprint',trimmedText(64),p);
     optional(r,'bookedAt',(v,q)=>{ if (typeof v !== 'string' || !Number.isFinite(Date.parse(v))) fail('STRING',q); },p);
     optional(r,'accountId',id,p);
+    optional(r,'time',(v,q)=>{ if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) fail('STRING',q); },p);
+    optional(r,'address',trimmedText(200),p);
+    optional(r,'paymentMethod',(v,q)=>enumValue(v,['cash','card','other'],q),p);
+    optional(r,'receiptNumber',trimmedText(60),p);
+    optional(r,'vatCents',nonnegative,p);
+    optional(r,'discountCents',nonnegative,p);
+    optional(r,'depositCents',nonnegative,p);
     array(r.positions,`${p}.positions`);
     if (r.positions.length === 0) fail('ARRAY',`${p}.positions`,'at least one position required');
     if (r.positions.length > 200) fail('ARRAY',`${p}.positions`,'at most 200 positions allowed');
@@ -600,7 +607,7 @@ export function normalizeDesktopData(input) {
     r.positions.forEach((position,index) => {
       const q = `${p}.positions[${index}]`;
       object(position,q);
-      fields(position,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId'],q);
+      fields(position,['id','product','originalName','language','qty','unitPriceCents','amountCents','categoryId','categoryIds','confidence','transactionId','unit','vatRatePercent','discountCents','isDeposit'],q);
       id(position.id,`${q}.id`);
       if (positionIds.has(position.id)) fail('DUPLICATE',`${q}.id`);
       positionIds.add(position.id);
@@ -622,6 +629,12 @@ export function normalizeDesktopData(input) {
       },q);
       optional(position,'confidence',(v,z)=>{ if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) fail('INTEGER',z); },q);
       optional(position,'transactionId',id,q);
+      optional(position,'unit',(v,z)=>enumValue(v,['piece','kg','g','l','ml'],z),q);
+      optional(position,'vatRatePercent',(v,z)=>{
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100 || Math.abs(v * 100 - Math.round(v * 100)) > 1e-6) fail('INTEGER',z);
+      },q);
+      optional(position,'discountCents',nonnegative,q);
+      optional(position,'isDeposit',(v,z)=>{ if (v !== true) fail('BOOLEAN',z); },q);
     });
   });
   rows(d.annotations,'annotations','transactionId',['transactionId','costType','scope','merchant','location','tags','note'],(a,p) => {
