@@ -408,7 +408,8 @@ for operation in ["loadAccountConfig", "loadSyncState", "loadSyncJournal", "clea
     check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": operation, "payload": NSNull()], expectedNonce: nonce).operation == operation, "Bridge \(operation)")
 }
 check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "replaceState", "payload": ["data": empty]], expectedNonce: nonce).operation == "replaceState", "Bridge-Vollersatz erlaubt")
-for operation in ["receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.queue", "receipt.pairing"] {
+for operation in ["receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.queue", "receipt.pairing",
+               "receipt.scan", "receipt.status"] {
     check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": operation, "payload": NSNull()], expectedNonce: nonce).operation == operation, "Bridge \(operation)")
 }
 check(try BridgeValidation.parse(["id": id, "nonce": nonce, "operation": "receipt.extract", "payload": ["imageRef": "beleg-ab12cd34.jpg"]], expectedNonce: nonce).operation == "receipt.extract", "Bridge receipt.extract mit Bildnamen")

@@ -29,6 +29,10 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
 
     /// Wird nach jeder Änderung aufgerufen — für die Statusanzeige.
     var onChange: ((Int) -> Void)?
+    /// Wird am Ende eines Laufs aufgerufen: true, wenn ein Beleg aufgenommen
+    /// wurde, false bei Abbruch und bei einem Fehler. Die Oberfläche wartet
+    /// damit auf das Ende, statt auf die nächste Änderung.
+    var onFinish: ((Bool) -> Void)?
 
     private let pending = PendingReceipts()
     private weak var presenter: UIViewController?
@@ -103,7 +107,9 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
     }
 
     func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
-        controller.dismiss(animated: true)
+        controller.dismiss(animated: true) { [weak self] in
+            self?.onFinish?(false)
+        }
     }
 
     func documentCameraViewController(_ controller: VNDocumentCameraViewController,
@@ -162,8 +168,10 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
                 try pending.store(prepared.data, name: prepared.fileName)
             }
             onChange?(pending.count)
+            onFinish?(true)
         } catch {
             presenter.dismiss(animated: true) { [weak self] in
+                self?.onFinish?(false)
                 self?.presentFailure(.failed(error.localizedDescription), retry: true)
             }
         }
@@ -171,6 +179,7 @@ final class ReceiptScanner: NSObject, VNDocumentCameraViewControllerDelegate {
 
     private func presentFailure(_ error: ScannerError, retry: Bool) {
         guard let presenter else { return }
+        onFinish?(false)
         let alert = UIAlertController(title: "Scan fehlgeschlagen",
                                       message: error.localizedDescription,
                                       preferredStyle: .alert)

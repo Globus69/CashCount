@@ -8,7 +8,8 @@ struct BridgeCall {
 
 enum BridgeValidation {
     static let operations: Set<String> = ["loadState", "saveState", "replaceState", "importBackup", "exportBackup", "loadAccountConfig", "saveAccountConfig", "loadSyncState", "saveSyncState", "loadSyncJournal", "beginSyncJournal", "confirmSyncJournal", "clearSyncJournal", "discardSyncJournal", "github",
-                                    "receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.extract", "receipt.queue", "receipt.pairing"]
+                                    "receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.extract", "receipt.queue", "receipt.pairing",
+                                    "receipt.scan", "receipt.status"]
 
     static func parse(_ body: Any, expectedNonce: String) throws -> BridgeCall {
         guard let object = body as? [String: Any],
@@ -21,7 +22,8 @@ enum BridgeValidation {
         let payload = object["payload"] ?? NSNull()
         switch operation {
         case "loadState", "importBackup", "loadAccountConfig", "loadSyncState", "loadSyncJournal", "clearSyncJournal", "discardSyncJournal",
-             "receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.queue", "receipt.pairing":
+             "receipt.keyStatus", "receipt.setKey", "receipt.pickImage", "receipt.queue", "receipt.pairing",
+             "receipt.scan", "receipt.status":
             guard payload is NSNull else { throw NativeError.invalid("Payload muss null sein") }
         case "saveState", "replaceState", "exportBackup":
             guard let value = payload as? [String: Any],

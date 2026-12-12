@@ -3,18 +3,31 @@ import WebKit
 
 /// Die Bruecke der iOS-Huelle.
 ///
-/// R8a liefert das Geruest: die Oberflaeche braucht zum Start genau zwei
-/// Antworten - loadState und loadAccountConfig. Beide liefern noch nichts (null),
-/// also startet die Oberflaeche mit leerem Bestand. Jeder weitere Aufruf wird
-/// sauber abgelehnt, bis die Pakete R8b (Scan) und R8c (Daten, Uebertragung)
-/// folgen.
-///
 /// Der Vertrag ist derselbe wie auf dem Mac: dieselbe Pruefung, dieselbe
-/// Allowlist, dieselbe Antwortform. Nur die dahinterliegende Funktion fehlt.
+/// Allowlist, dieselbe Antwortform. loadState und loadAccountConfig liefern
+/// noch nichts (null) - die PWA in src/ bringt ihren Bestand selbst mit
+/// (IndexedDB) und liest sich ueber den GitHub-Abgleich vom Mac.
+///
+/// Zwei Aufrufe kommen zur PWA dazu:
+/// - `receipt.scan` startet die Dokumentenkamera. Die Antwort kommt erst
+///   spaeter: der Nutzer fotografiert, bestaetigt, und erst dann antwortet
+///   die Bruecke.
+/// - `receipt.status` meldet den Stand der Uebertragung (wartende Belege,
+///   Verbindung zum Mac).
+protocol IOSBridgeHost: AnyObject {
+    /// Startet den Scan. Die Antwort folgt ueber settle, wenn der Nutzer
+    /// fertig ist.
+    func bridgeStartScan(callId: String)
+    /// Der Stand der Uebertragung fuer die Oberflaeche.
+    func bridgeTransferStatus() -> [String: Any]
+}
+
 final class IOSBridge: NSObject, WKScriptMessageHandler {
     private let nonce = UUID().uuidString
     private weak var webView: WKWebView?
     private var expectedPort: UInt16 = 0
+    /// Die Huelle, die den Scan startet und den Stand liefert.
+    weak var host: IOSBridgeHost?
 
     /// Das Boot-Skript: derselbe Text wie in der Mac-Huelle.
     var bootstrapScript: String { BridgeBootstrap.script(nonce: nonce) }
@@ -36,8 +49,17 @@ final class IOSBridge: NSObject, WKScriptMessageHandler {
             let call = try BridgeValidation.parse(message.body, expectedNonce: nonce)
             switch call.operation {
             case "loadState", "loadAccountConfig":
-                // Der Bestand folgt mit R8c. Bis dahin startet die Oberflaeche leer.
+                // Der Bestand der PWA liegt in ihrem eigenen IndexedDB.
                 settle(id: call.id, result: NSNull(), error: nil)
+            case "receipt.status":
+                settle(id: call.id, result: host?.bridgeTransferStatus() ?? [:], error: nil)
+            case "receipt.scan":
+                guard let host else {
+                    settle(id: call.id, result: nil, error: .unavailable)
+                    return
+                }
+                // Die Antwort kommt spaeter: erst fotografiert der Nutzer.
+                host.bridgeStartScan(callId: call.id)
             default:
                 settle(id: call.id, result: nil,
                        error: .invalid("Diese Funktion steht in der iOS-Huelle noch nicht zur Verfuegung."))
@@ -49,7 +71,9 @@ final class IOSBridge: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func settle(id: String, result: Any?, error: NativeError?) {
+    /// Die Antwort auf einen Aufruf. Die Huelle ruft sie auch von aussen,
+    /// wenn der Scan erst spaeter fertig ist.
+    func settle(id: String, result: Any?, error: NativeError?) {
         guard let webView else { return }
         let errorValue: Any = error.map { ["code": $0.code, "message": $0.message] } ?? NSNull()
         webView.callAsyncJavaScript("window.cashCountNative.__settle(id, result, error)",

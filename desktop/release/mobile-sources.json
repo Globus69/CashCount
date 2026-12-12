@@ -2,15 +2,15 @@
   "format": "CashCountMobileSourceManifest",
   "version": 1,
   "baseline": "16cdb72",
-  "reason": "Zwei explizite Nutzeraufträge. 09.12.2026: gemeinsame Kategorien und iOS-Ortslernen; Betrag bleibt leer, übernommene Notiz wird rot hervorgehoben. 10.12.2026: Geraeteabgleich iOS-Mac ueber das private GitHub-Repository pruefen und Fehler beheben - Loeschen einer Kategorie loescht abhaengige Regeln mit, der mobile Schreiber schreibt nur bei echter Aenderung, Dateien groesser als 1 MB werden ueber dieselbe Contents-Adresse roh gelesen, Cacheversion auf v15. Kein Live-Deployment ohne Freigabe. 11.12.2026: Revolut-Import - der iPhone materialisiert Vertraege aus dem Import nicht (autoBook: false), damit die bereits gebuchten Zahlungen des Mac nicht doppelt entstehen. 11.12.2026: Revolut-Restarbeit - der iPhone zaehlt bei einer Mehrwaehrungs-Umbuchung den umgerechneten Betrag im Zielkonto und materialisiert Regeln mit quarterly und halfyearly.",
+  "reason": "Zwei explizite Nutzeraufträge. 09.12.2026: gemeinsame Kategorien und iOS-Ortslernen; Betrag bleibt leer, übernommene Notiz wird rot hervorgehoben. 10.12.2026: Geraeteabgleich iOS-Mac ueber das private GitHub-Repository pruefen und Fehler beheben - Loeschen einer Kategorie loescht abhaengige Regeln mit, der mobile Schreiber schreibt nur bei echter Aenderung. 12.12.2026: Die iPhone-App zeigt die PWA aus src/ statt der Desktop-Oberflaeche; die PWA bekommt den Knopf 'Beleg scannen' (Bruecke zur nativen Kamera, nur in der App sichtbar) und ruft den Uebertragungsstand ab; in der App wird der Service Worker nicht registriert (die App liefert ihre Dateien aus dem Bundle). Cacheversion auf v16. Kein Live-Deployment ohne Freigabe., Dateien groesser als 1 MB werden ueber dieselbe Contents-Adresse roh gelesen, Cacheversion auf v15. Kein Live-Deployment ohne Freigabe. 11.12.2026: Revolut-Import - der iPhone materialisiert Vertraege aus dem Import nicht (autoBook: false), damit die bereits gebuchten Zahlungen des Mac nicht doppelt entstehen. 11.12.2026: Revolut-Restarbeit - der iPhone zaehlt bei einer Mehrwaehrungs-Umbuchung den umgerechneten Betrag im Zielkonto und materialisiert Regeln mit quarterly und halfyearly.",
   "files": {
-    "src/css/styles.css": "fbb87bece447fde7d80b9d259904b820f48f600318c4a25252d0a5958e894084",
-    "src/index.html": "5fa60b4eb894cd60c7b5bf74427d84fb0072ec8b64cae76de002f2c56431e41c",
-    "src/js/app.js": "7c5aa60ea45a0503d84fdadc865507e2e6bf82c534ab2699748b0a920c9870c3",
+    "src/css/styles.css": "4a49e9452b7cebe24fe9113768c2995ec7e865c09ffb0ba1eab146169a39dd4d",
+    "src/index.html": "67f383511aec0fdd76793feaa0447ea0cd688df51d5a61a9940784d89a6f7b6c",
+    "src/js/app.js": "521733dc3ed37c1c05bdb3adc7a0c7fcd1dd477a73422e8ad0c4e90d8491a6b8",
     "src/js/catconfig.js": "186979904c672db6a2ec37ededfd11c0a7a541fd5479ef1dcb64e8f5c48210e2",
     "src/js/db.js": "675df8bf0b10d3fc3758b4ecf4a75456b7045328bd22001ba6321eb620a18485",
     "src/js/places.js": "a6789a27c0ceba5042525bd27cfd73e1cd5e26994ca40391773eeac16307f5bf",
     "src/js/sync.js": "0b924d3bc050f146a2186584c085666d3369314bf32b1b74ef0b48e1bab03673",
-    "src/service-worker.js": "77a4b0f1cc5845127f22d7eee78188eeb06bbb88b169f8e187540d9045fef1ad"
+    "src/service-worker.js": "fda04b6be201d5e9b6a44b5c7690e60eba46f14074c91ba4f8705a47197d67e3"
   }
 }

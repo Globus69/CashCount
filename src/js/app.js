@@ -1295,6 +1295,62 @@
     });
   }
 
+  // ---------- Beleg scannen (nur in der App) ----------
+  // Die PWA ruft die native Huelle ueber die Bruecke: dort oeffnet sich die
+  // Dokumentenkamera, der Beleg wird aufbereitet und geht an den Mac. Im
+  // Browser (Live-Version auf GitHub Pages) gibt es diese Funktion nicht -
+  // der Knopf bleibt dann verborgen, statt etwas zu versprechen.
+  function nativeBridge() {
+    return window.cashCountNative || null;
+  }
+
+  function initReceiptScan() {
+    const knopf = $('#scanReceiptBtn');
+    if (!knopf) return;
+    const native = nativeBridge();
+    if (!native) return;               // Live-Version im Browser
+    knopf.hidden = false;
+    knopf.addEventListener('click', async () => {
+      knopf.disabled = true;
+      try {
+        const stand = await native.request('receipt.scan', null);
+        if (stand && stand.scanned === false) {
+          toast('Kein Beleg aufgenommen.');
+        } else if (stand && stand.connected) {
+          toast('Beleg aufgenommen — er ist beim Mac.');
+        } else {
+          toast('Beleg aufgenommen — er geht an den Mac, sobald der Mac da ist.');
+        }
+      } catch (e) {
+        toast('Scan nicht möglich: ' + (e && e.message ? e.message : 'unbekannter Fehler'));
+      } finally {
+        knopf.disabled = false;
+        updateScanHint();
+      }
+    });
+    updateScanHint();
+  }
+
+  // Der Hinweis am Knopf: wie viele Belege warten und ob der Mac da ist.
+  async function updateScanHint() {
+    const hint = $('#scanReceiptHint');
+    const native = nativeBridge();
+    if (!hint || !native) return;
+    try {
+      const stand = await native.request('receipt.status', null);
+      const wartend = Number(stand && stand.pending) || 0;
+      if (wartend > 0) {
+        hint.textContent = wartend === 1 ? '1 wartet' : wartend + ' warten';
+      } else if (stand && stand.connected) {
+        hint.textContent = 'Mac bereit';
+      } else {
+        hint.textContent = 'Mac suchen';
+      }
+    } catch (e) {
+      hint.textContent = '';
+    }
+  }
+
   // ---------- Init ----------
   async function init() {
     applyTheme();
@@ -1326,6 +1382,7 @@
     populateFilterCats();
     renderQuickButtons();
     wireEvents();
+    initReceiptScan();
     renderBalance();
     renderCapture();
     renderHistory();
@@ -1334,7 +1391,10 @@
 
   init().catch((e) => console.error('Init-Fehler:', e));
 
-  if ('serviceWorker' in navigator) {
+  // In der App wird der Service Worker NICHT registriert: die App liefert
+  // ihre Dateien aus dem Bundle und ist damit immer aktuell. Im Browser
+  // bleibt er der Grund, warum die App offline startet.
+  if ('serviceWorker' in navigator && !window.cashCountNative) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('service-worker.js').catch((e) =>
         console.warn('Service Worker nicht registriert:', e));
